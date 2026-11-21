@@ -1,174 +1,120 @@
 require "./spec_helper"
-require "../src/crystal_llm/model/info"
-require "../src/crystal_llm/cost"
 
-# Build a Model::Info from a ruby_llm-style registry hash (the wire shape:
-# String keys, JSON values). Mirrors the Ruby spec's `Info.new(id:, pricing: ...)`.
-private def model_info(hash : Hash) : CrystalLLM::Model::Info
-  CrystalLLM::Model::Info.new(JSON.parse(hash.to_json).as_h)
+private EPSILON = 0.0000000001
+
+private def priced(pricing : String, id = "priced-model", provider = "openai") : CrystalLLM::Model
+  model_from(%({"id": "#{id}", "name": "Model", "provider": "#{provider}", "pricing": #{pricing}}))
 end
 
-# Assert a (nilable) float cost is present and within ruby_llm's tolerance.
-private def close(actual : Float64?, expected : Float64)
-  actual.should_not be_nil
-  actual.as(Float64).should be_close(expected, 0.0000000001)
+private def standard_model : CrystalLLM::Model
+  priced(%({"text_tokens": {"standard": {"input_per_million": 1.0, "output_per_million": 2.0,
+    "cache_read_input_per_million": 0.25, "cache_write_input_per_million": 1.25}}}))
 end
 
+private def long_context_model : CrystalLLM::Model
+  priced(%({"text_tokens": {
+    "standard": {"input_per_million": 5.0, "output_per_million": 30.0, "cache_read_input_per_million": 0.5},
+    "long_context": {"input_per_million": 10.0, "output_per_million": 45.0, "cache_read_input_per_million": 1.0},
+    "long_context_threshold": 272000}}))
+end
+
+private def tokens(**counts) : CrystalLLM::Tokens
+  CrystalLLM::Tokens.new(**counts)
+end
+
+private def cost(tokens : CrystalLLM::Tokens?, model, **options) : CrystalLLM::Cost
+  CrystalLLM::Cost.new(**options, tokens: tokens, model: model)
+end
+
+# Prices one-hour cache writes at twice the input price, as Anthropic does.
+private class SpecAnthropic < CrystalLLM::Provider
+  def self.cache_write_input_multiplier(model_id : String, ttl : String) : Float64?
+    ttl == "1h" ? 2.0 : nil
+  end
+end
+
+private alias Component = CrystalLLM::Cost::Component
+
+# Ports spec/ruby_llm/cost_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Cost do
-  model = model_info({
-    "id"       => "priced-model",
-    "name"     => "Priced Model",
-    "provider" => "openai",
-    "pricing"  => {
-      "text_tokens" => {
-        "standard" => {
-          "input_per_million"             => 1.0,
-          "output_per_million"            => 2.0,
-          "cache_read_input_per_million"  => 0.25,
-          "cache_write_input_per_million" => 1.25,
-        },
-      },
-    },
-  })
-
   describe "#total" do
     it "calculates input, output, cache read, and cache write costs from normalized token buckets" do
-      tokens = CrystalLLM::Tokens.new(input: 1_000, output: 2_000, cached: 300, cache_creation: 100)
-      cost = CrystalLLM::Cost.new(tokens: tokens, model: model)
+      cost = cost(tokens(input: 1_000, output: 2_000, cache_read: 300, cache_write: 100), standard_model)
 
-      close(cost.input, 0.001)
-      close(cost.output, 0.004)
-      close(cost.cache_read, 0.000075)
-      close(cost.cache_write, 0.000125)
-      close(cost.total, 0.0052)
+      cost.input.not_nil!.should be_close(0.001, EPSILON)
+      cost.output.not_nil!.should be_close(0.004, EPSILON)
+      cost.cache_read.not_nil!.should be_close(0.000075, EPSILON)
+      cost.cache_write.not_nil!.should be_close(0.000125, EPSILON)
+      cost.total.not_nil!.should be_close(0.0052, EPSILON)
     end
 
     it "trusts input tokens as the standard input bucket" do
-      tokens = CrystalLLM::Tokens.new(input: 700, cached: 300)
-      cost = CrystalLLM::Cost.new(tokens: tokens, model: model)
+      cost = cost(tokens(input: 700, cache_read: 300), standard_model)
 
-      close(cost.input, 0.0007)
-      close(cost.cache_read, 0.000075)
-      close(cost.total, 0.000775)
-    end
-
-    it "keeps backwards-compatible cache cost aliases" do
-      tokens = CrystalLLM::Tokens.new(input: 1_000, cached: 300, cache_creation: 100)
-      cost = CrystalLLM::Cost.new(tokens: tokens, model: model)
-
-      cost.cached_input.should eq(cost.cache_read)
-      cost.cache_creation.should eq(cost.cache_write)
+      cost.input.not_nil!.should be_close(0.0007, EPSILON)
+      cost.cache_read.not_nil!.should be_close(0.000075, EPSILON)
+      cost.total.not_nil!.should be_close(0.000775, EPSILON)
     end
 
     it "calculates image costs from text and image input details" do
-      image_model = model_info({
-        "id"       => "image-model",
-        "name"     => "Image Model",
-        "provider" => "openai",
-        "pricing"  => {
-          "text_tokens" => {"standard" => {"input_per_million" => 5.0}},
-          "images"      => {"standard" => {"input_per_million" => 10.0, "output_per_million" => 40.0}},
-        },
-      })
-      tokens = CrystalLLM::Tokens.new(input: 350, output: 50)
-      cost = CrystalLLM::Cost.new(
-        tokens: tokens,
-        model: image_model,
-        category: CrystalLLM::Cost::Category::Images,
-        input_details: {"text_tokens" => 100, "image_tokens" => 250} of String => Int32?
-      )
+      image_model = priced(%({"text_tokens": {"standard": {"input_per_million": 5.0}},
+        "images": {"standard": {"input_per_million": 10.0, "output_per_million": 40.0}}}))
+      cost = cost(tokens(input: 350, output: 50), image_model, category: :images,
+        input_details: {"text_tokens" => 100, "image_tokens" => 250})
 
-      close(cost.input, 0.003)
-      close(cost.output, 0.002)
-      close(cost.total, 0.005)
+      cost.input.not_nil!.should be_close(0.003, EPSILON)
+      cost.output.not_nil!.should be_close(0.002, EPSILON)
+      cost.total.not_nil!.should be_close(0.005, EPSILON)
     end
 
     it "does not price thinking tokens separately when output already includes them" do
-      tokens = CrystalLLM::Tokens.new(input: 50, output: 1306, thinking: 1087)
-      cost = CrystalLLM::Cost.new(tokens: tokens, model: model)
+      cost = cost(tokens(input: 50, output: 1306, thinking: 1087), standard_model)
 
-      close(cost.output, 0.002612)
+      cost.output.not_nil!.should be_close(0.002612, EPSILON)
       cost.thinking.should be_nil
-      cost.reasoning.should be_nil
-      close(cost.total, 0.002662)
+      cost.total.not_nil!.should be_close(0.002662, EPSILON)
     end
 
     it "prices thinking tokens separately when the model has distinct reasoning pricing" do
-      reasoning_model = model_info({
-        "id"       => "reasoning-priced-model",
-        "name"     => "Reasoning Priced Model",
-        "provider" => "perplexity",
-        "pricing"  => {
-          "text_tokens" => {
-            "standard" => {
-              "input_per_million"            => 2.0,
-              "output_per_million"           => 8.0,
-              "reasoning_output_per_million" => 3.0,
-            },
-          },
-        },
-      })
-      tokens = CrystalLLM::Tokens.new(input: 33, output: 11_395, thinking: 193_947)
-      cost = CrystalLLM::Cost.new(tokens: tokens, model: reasoning_model)
+      reasoning_model = priced(%({"text_tokens": {"standard": {"input_per_million": 2.0,
+        "output_per_million": 8.0, "reasoning_output_per_million": 3.0}}}), provider: "perplexity")
+      cost = cost(tokens(input: 33, output: 11_395, thinking: 193_947), reasoning_model)
 
-      close(cost.input, 0.000066)
-      close(cost.output, 0.09116)
-      close(cost.thinking, 0.581841)
-      close(cost.total, 0.673067)
+      cost.input.not_nil!.should be_close(0.000066, EPSILON)
+      cost.output.not_nil!.should be_close(0.09116, EPSILON)
+      cost.thinking.not_nil!.should be_close(0.581841, EPSILON)
+      cost.total.not_nil!.should be_close(0.673067, EPSILON)
     end
 
     it "does not double-count thinking tokens when reasoning pricing matches output pricing" do
-      inclusive_model = model_info({
-        "id"       => "inclusive-reasoning-model",
-        "name"     => "Inclusive Reasoning Model",
-        "provider" => "openrouter",
-        "pricing"  => {
-          "text_tokens" => {
-            "standard" => {
-              "output_per_million"           => 12.0,
-              "reasoning_output_per_million" => 12.0,
-            },
-          },
-        },
-      })
-      tokens = CrystalLLM::Tokens.new(output: 1_000, thinking: 800)
-      cost = CrystalLLM::Cost.new(tokens: tokens, model: inclusive_model)
+      inclusive_model = priced(%({"text_tokens": {"standard": {"output_per_million": 12.0,
+        "reasoning_output_per_million": 12.0}}}), provider: "openrouter")
+      cost = cost(tokens(output: 1_000, thinking: 800), inclusive_model)
 
       cost.output.should eq(0.012)
       cost.thinking.should be_nil
       cost.total.should eq(0.012)
     end
 
-    it "reads legacy cache pricing keys" do
-      legacy_model = model_info({
-        "id"       => "legacy-priced-model",
-        "name"     => "Legacy Priced Model",
-        "provider" => "openai",
-        "pricing"  => {
-          "text_tokens" => {
-            "standard" => {
-              "cached_input_per_million"         => 0.25,
-              "cache_creation_input_per_million" => 1.25,
-            },
-          },
-        },
-      })
-      tokens = CrystalLLM::Tokens.new(cached: 300, cache_creation: 100)
-      cost = CrystalLLM::Cost.new(tokens: tokens, model: legacy_model)
+    it "uses long-context rates when the prompt exceeds the model threshold" do
+      short = cost(tokens(input: 100_000, output: 10_000), long_context_model)
+      long = cost(tokens(input: 500_000, output: 10_000), long_context_model)
 
-      close(cost.cache_read, 0.000075)
-      close(cost.cache_write, 0.000125)
+      short.total.not_nil!.should be_close(0.8, EPSILON)
+      long.total.not_nil!.should be_close(5.45, EPSILON)
+    end
+
+    it "counts cache tokens toward the long-context prompt threshold" do
+      cost = cost(tokens(input: 100_000, output: 1_000, cache_read: 200_000), long_context_model)
+
+      cost.input.not_nil!.should be_close(1.0, EPSILON)
+      cost.cache_read.not_nil!.should be_close(0.2, EPSILON)
+      cost.output.not_nil!.should be_close(0.045, EPSILON)
     end
 
     it "returns nil when pricing is missing for tokens that were used" do
-      incomplete_model = model_info({
-        "id"       => "incomplete-model",
-        "name"     => "Incomplete Model",
-        "provider" => "openai",
-        "pricing"  => {"text_tokens" => {"standard" => {"input_per_million" => 1.0}}},
-      })
-      tokens = CrystalLLM::Tokens.new(input: 10, output: 5)
-      cost = CrystalLLM::Cost.new(tokens: tokens, model: incomplete_model)
+      incomplete = priced(%({"text_tokens": {"standard": {"input_per_million": 1.0}}}))
+      cost = cost(tokens(input: 10, output: 5), incomplete)
 
       cost.input.should eq(0.00001)
       cost.output.should be_nil
@@ -176,29 +122,109 @@ describe CrystalLLM::Cost do
     end
 
     it "does not require pricing for token buckets that were not used" do
-      input_only_model = model_info({
-        "id"       => "input-only-model",
-        "name"     => "Input Only Model",
-        "provider" => "openai",
-        "pricing"  => {"text_tokens" => {"standard" => {"input_per_million" => 1.0}}},
-      })
-      tokens = CrystalLLM::Tokens.new(input: 10)
-      cost = CrystalLLM::Cost.new(tokens: tokens, model: input_only_model)
+      input_only = priced(%({"text_tokens": {"standard": {"input_per_million": 1.0}}}))
+      cost = cost(tokens(input: 10), input_only)
 
       cost.output.should be_nil
       cost.total.should eq(0.00001)
     end
 
     it "returns nil when there is no token usage" do
-      CrystalLLM::Cost.new(model: model).total.should be_nil
+      CrystalLLM::Cost.new(model: standard_model).total.should be_nil
+    end
+  end
+
+  describe "cache writes by lifetime" do
+    it "prices one-hour cache writes at the provider's multiple of the input price" do
+      CrystalLLM::Provider.register(:anthropic, SpecAnthropic)
+      claude = priced(%({"text_tokens": {"standard": {"input_per_million": 3.0,
+        "cache_write_input_per_million": 3.75}}}), provider: "anthropic")
+
+      one_hour = cost(tokens(input: 0, cache_write: 100_000, cache_write_by_ttl: {"1h" => 100_000}), claude)
+      one_hour.cache_write.not_nil!.should be_close(0.6, 0.0000001)
+
+      mixed = cost(tokens(input: 0, cache_write: 3_000, cache_write_by_ttl: {"5m" => 1_000, "1h" => 2_000}), claude)
+      expected = ((1_000 * 3.75) + (2_000 * 3.0 * 2)) / 1_000_000.0
+      mixed.cache_write.not_nil!.should be_close(expected, 0.0000001)
+      mixed.total.not_nil!.should be_close(expected, 0.0000001)
+    end
+
+    it "keeps the registry cache-write price for lifetimes the provider does not price separately" do
+      cost = cost(tokens(cache_write: 100, cache_write_by_ttl: {"1h" => 100}), standard_model)
+      cost.cache_write.not_nil!.should be_close(0.000125, EPSILON)
+    end
+
+    it "prices one-hour writes from the input price when the registry has no cache-write price" do
+      CrystalLLM::Provider.register(:anthropic, SpecAnthropic)
+      input_only = priced(%({"text_tokens": {"standard": {"input_per_million": 3.0}}}), provider: "anthropic")
+      cost = cost(tokens(cache_write: 100, cache_write_by_ttl: {"1h" => 100}), input_only)
+
+      cost.cache_write.not_nil!.should be_close(0.0006, EPSILON)
+      cost.total.not_nil!.should be_close(0.0006, EPSILON)
+    end
+
+    it "leaves the cache-write cost unknown when the input price is missing" do
+      CrystalLLM::Provider.register(:anthropic, SpecAnthropic)
+      unpriced = priced(%({"text_tokens": {"standard": {"cache_write_input_per_million": 3.75}}}),
+        provider: "anthropic")
+      cost = cost(tokens(cache_write: 100, cache_write_by_ttl: {"1h" => 100}), unpriced)
+
+      cost.cache_write.should be_nil
+      cost.total.should be_nil
+    end
+  end
+
+  describe "provider-reported cost" do
+    it "prefers the reported cost over the registry estimate" do
+      cost = cost(tokens(input: 1_000, output: 2_000, reported_cost: 0.0042), standard_model)
+
+      cost.input.not_nil!.should be_close(0.001, EPSILON)
+      cost.total.should eq(0.0042)
+    end
+
+    it "returns the reported cost when registry pricing is missing" do
+      cost = cost(tokens(input: 10, output: 5, reported_cost: 0.0042), nil)
+
+      cost.input.should be_nil
+      cost.total.should eq(0.0042)
+    end
+
+    it "reports usage even when the provider returned only a cost" do
+      cost = cost(tokens(reported_cost: 0.0042), nil)
+
+      cost.tokens?.should be_true
+      cost.total.should eq(0.0042)
+    end
+
+    it "estimates from the registry when no cost was reported" do
+      cost(tokens(input: 1_000, output: 2_000), standard_model).total.not_nil!.should be_close(0.005, EPSILON)
+    end
+
+    it "sums reported costs across aggregated attempts" do
+      first = cost(tokens(input: 10, reported_cost: 0.001), nil)
+      second = cost(tokens(input: 20, reported_cost: 0.002), nil)
+
+      CrystalLLM::Cost.aggregate([first, second]).total.not_nil!.should be_close(0.003, EPSILON)
+    end
+
+    it "mixes reported and estimated totals in an aggregate" do
+      reported = cost(tokens(input: 10, reported_cost: 0.001), nil)
+      estimated = cost(tokens(input: 1_000, output: 2_000), standard_model)
+
+      CrystalLLM::Cost.aggregate([reported, estimated]).total.not_nil!.should be_close(0.006, EPSILON)
+    end
+
+    it "round-trips the reported total through to_h" do
+      restored = CrystalLLM::Cost.from_h(cost(tokens(input: 10, output: 5, reported_cost: 0.0042), nil).to_h)
+      restored.total.should eq(0.0042)
     end
   end
 
   describe ".aggregate" do
     it "sums costs while preserving nil for missing pricing" do
-      priced = CrystalLLM::Cost.new(tokens: CrystalLLM::Tokens.new(input: 10), model: model)
-      missing = CrystalLLM::Cost.new(tokens: CrystalLLM::Tokens.new(output: 10), model: nil)
-      aggregate = CrystalLLM::Cost.aggregate([priced, missing] of CrystalLLM::Cost?)
+      priced = cost(tokens(input: 10), standard_model)
+      missing = cost(tokens(output: 10), nil)
+      aggregate = CrystalLLM::Cost.aggregate([priced, missing])
 
       aggregate.input.should eq(0.00001)
       aggregate.output.should be_nil
@@ -206,39 +232,325 @@ describe CrystalLLM::Cost do
     end
 
     it "ignores entries without token usage" do
-      priced = CrystalLLM::Cost.new(tokens: CrystalLLM::Tokens.new(input: 10), model: model)
-      empty = CrystalLLM::Cost.new(model: model)
-      aggregate = CrystalLLM::Cost.aggregate([empty, priced] of CrystalLLM::Cost?)
+      priced = cost(tokens(input: 10), standard_model)
+      empty = CrystalLLM::Cost.new(model: standard_model)
 
-      aggregate.total.should eq(0.00001)
+      CrystalLLM::Cost.aggregate([nil, empty, priced]).total.should eq(0.00001)
+      CrystalLLM::Cost.aggregate([empty]).tokens?.should be_false
+    end
+
+    it "leaves a component unknown when one call could not price it" do
+      priced = cost(tokens(input: 10), standard_model)
+      unpriced = cost(tokens(input: 10), nil)
+
+      CrystalLLM::Cost.aggregate([priced, unpriced]).input.should be_nil
     end
   end
 
-  # ruby_llm's `normalize_model`: a String model id resolves against the registry;
-  # an unknown id yields a nil model (no pricing). Mirrors
-  # `RubyLLM.models.find(model.to_s)` + the `rescue ModelNotFoundError`.
-  describe "String model id (normalize_model)" do
-    it "resolves a String id against the registry and prices with it" do
-      unless CrystalLLM::Models.instance.all.any?(&.id.== "priced-model")
-        CrystalLLM::Models.instance.all << model
-      end
+  describe ".from_h" do
+    it "reads component amounts and total from a stored breakdown" do
+      cost = CrystalLLM::Cost.from_h({"input" => 0.001, "output" => 0.004, "total" => 0.005})
 
-      tokens = CrystalLLM::Tokens.new(input: 1_000, output: 2_000)
-      cost = CrystalLLM::Cost.new(tokens: tokens, model: "priced-model")
-
-      cost.model.try(&.id).should eq("priced-model")
-      close(cost.input, 0.001)
-      close(cost.output, 0.004)
+      cost.input.should eq(0.001)
+      cost.output.should eq(0.004)
+      cost.cache_read.should be_nil
+      cost.total.should eq(0.005)
     end
 
-    it "treats an unknown String id as no model (nil), so costs are unpriced" do
-      cost = CrystalLLM::Cost.new(
-        tokens: CrystalLLM::Tokens.new(input: 1_000),
-        model: "no-such-model-xyz"
-      )
-
-      cost.model.should be_nil
-      cost.input.should be_nil # no pricing → unpriced
+    it "accepts a NamedTuple" do
+      CrystalLLM::Cost.from_h({input: 0.001, output: 0.004, total: 0.005}).total.should eq(0.005)
     end
+
+    it "reads numeric strings, as JSON encodes decimal amounts" do
+      cost = CrystalLLM::Cost.from_h({"input" => "0.001", "output" => "0.004", "total" => "0.123"})
+
+      cost.input.should eq(0.001)
+      cost.total.should eq(0.123)
+    end
+
+    it "preserves a recorded total when component costs were not stored" do
+      CrystalLLM::Cost.from_h({total: 0.005}).total.should eq(0.005)
+    end
+
+    it "preserves a recorded total when token counts were not stored" do
+      CrystalLLM::Cost.from_h({total: 0.005}, tokens: tokens).total.should eq(0.005)
+    end
+
+    it "keeps missing historical pricing missing when token usage is known" do
+      cost = CrystalLLM::Cost.from_h({} of String => JSON::Any, tokens: tokens(input: 10))
+      priced = cost(tokens(input: 10), standard_model)
+
+      cost.input.should be_nil
+      cost.total.should be_nil
+      cost.missing?(Component::Input).should be_true
+      CrystalLLM::Cost.aggregate([cost, priced]).input.should be_nil
+    end
+
+    it "totals a stored breakdown that recorded every component with tokens" do
+      CrystalLLM::Cost.from_h({input: 0.001}, tokens: tokens(input: 10, output: 0)).total.should eq(0.001)
+    end
+
+    it "reports no total for a stored breakdown whose token counts are unknown" do
+      CrystalLLM::Cost.from_h({input: 0.001}, tokens: tokens).total.should be_nil
+      CrystalLLM::Cost.from_h({} of String => JSON::Any, tokens: tokens(input: 0)).total.should be_nil
+    end
+
+    it "aggregates a restored reported cost the way it aggregated the live one" do
+      usage = tokens(input: 10, output: 5, reported_cost: 0.0042)
+      live = cost(usage, nil)
+      restored = CrystalLLM::Cost.from_h(live.to_h, tokens: usage)
+      priced = cost(tokens(input: 1_000), standard_model)
+      aggregate = CrystalLLM::Cost.aggregate([restored, priced])
+
+      aggregate.input.should be_nil
+      aggregate.total.not_nil!.should be_close(0.0052, EPSILON)
+      aggregate.to_h.should eq(CrystalLLM::Cost.aggregate([live, priced]).to_h)
+    end
+
+    it "round-trips a live cost through to_h" do
+      live = cost(tokens(input: 1_000, output: 2_000), standard_model)
+      restored = CrystalLLM::Cost.from_h(live.to_h)
+
+      restored.to_h.should eq(live.to_h)
+      restored.total.should eq(live.total)
+    end
+
+    it "returns a nil total when the stored breakdown recorded no total" do
+      cost = CrystalLLM::Cost.from_h({"input" => 0.001})
+
+      cost.input.should eq(0.001)
+      cost.total.should be_nil
+    end
+
+    it "aggregates several stored costs" do
+      a = CrystalLLM::Cost.from_h({"input" => 0.001, "output" => 0.004, "total" => 0.005})
+      b = CrystalLLM::Cost.from_h({"input" => 0.0005, "output" => 0.002, "total" => 0.0025})
+      aggregate = CrystalLLM::Cost.aggregate([a, b])
+
+      aggregate.input.not_nil!.should be_close(0.0015, EPSILON)
+      aggregate.output.not_nil!.should be_close(0.006, EPSILON)
+      aggregate.total.not_nil!.should be_close(0.0075, EPSILON)
+    end
+
+    it "aggregates stored costs that recorded different components the way it aggregated the live ones" do
+      live = [tokens(input: 1_000, output: 1_000), tokens(input: 1_000, output: 1_000, cache_read: 1_000)]
+        .map { |usage| cost(usage, standard_model) }
+      stored = live.map { |entry| CrystalLLM::Cost.from_h(entry.to_h) }
+
+      CrystalLLM::Cost.aggregate(stored).cache_read.should eq(live.last.cache_read)
+      CrystalLLM::Cost.aggregate(stored).to_h.should eq(CrystalLLM::Cost.aggregate(live).to_h)
+    end
+
+    it "keeps the components of a stored total without a breakdown unknown" do
+      stored = CrystalLLM::Cost.from_h({total: 0.005})
+      live = cost(tokens(input: 1_000), standard_model)
+
+      CrystalLLM::Cost.aggregate([stored, live]).input.should be_nil
+    end
+
+    it "aggregates a stored cost mixed with a live cost" do
+      stored = CrystalLLM::Cost.from_h({"input" => 0.001, "output" => 0.004, "total" => 0.005})
+      live = cost(tokens(input: 1_000), standard_model)
+      aggregate = CrystalLLM::Cost.aggregate([stored, live])
+
+      aggregate.input.not_nil!.should be_close(0.002, EPSILON)
+      aggregate.output.should eq(0.004)
+      aggregate.total.not_nil!.should be_close(0.006, EPSILON)
+    end
+
+    it "reports nothing when the stored breakdown is empty" do
+      cost = CrystalLLM::Cost.from_h({} of String => JSON::Any)
+
+      cost.total.should be_nil
+      cost.tokens?.should be_false
+    end
+
+    it "trusts a recorded total even when components are missing" do
+      cost = CrystalLLM::Cost.from_h({"total" => 0.005})
+
+      cost.total.should eq(0.005)
+      cost.tokens?.should be_true
+    end
+
+    it "flags components that had tokens but no recorded cost" do
+      cost = CrystalLLM::Cost.from_h({"input" => 0.001}, tokens: tokens(input: 10, output: 5))
+
+      cost.missing?(Component::Output).should be_true
+      cost.total.should be_nil
+    end
+  end
+
+  describe "incomplete aggregates" do
+    it "reports no total when one attempt is still unpriced" do
+      cost = CrystalLLM::Cost.aggregate([cost(tokens(input: 10), standard_model)], complete: false)
+
+      cost.input.not_nil!.should be_close(0.00001, EPSILON)
+      cost.total.should be_nil
+    end
+  end
+
+  describe "model resolution" do
+    it "prices against a model looked up by id" do
+      id = CrystalLLM.models.find { |model| (model.pricing.text_tokens.input || 0.0) > 0 }.not_nil!.id
+      cost(tokens(input: 1_000_000), id).input.not_nil!.should be > 0
+    end
+
+    it "reports nothing for a model id it cannot find" do
+      cost = cost(tokens(input: 1_000), "no-such-model-12345")
+
+      cost.input.should be_nil
+      cost.total.should be_nil
+    end
+  end
+
+  describe "non-text pricing categories" do
+    audio_pricing = %({"audio_tokens": {"standard": {"input_per_million": 4.0, "output_per_million": 8.0}}})
+
+    it "prices a named category" do
+      cost = cost(tokens(input: 1_000_000, output: 1_000_000), priced(audio_pricing), category: :audio_tokens)
+
+      cost.input.should eq(4.0)
+      cost.output.should eq(8.0)
+    end
+
+    it "reports nothing for a category the pricing does not know" do
+      cost(tokens(input: 1_000), priced(audio_pricing), category: :video_tokens).input.should be_nil
+    end
+  end
+
+  describe "#to_h" do
+    it "omits the components that were never priced" do
+      cost(tokens(input: 1_000), standard_model).to_h.keys.should eq(["input", "total"])
+    end
+  end
+
+  describe "pricing tiers" do
+    tiered = %({"text_tokens": {
+      "standard": {"input_per_million": 4.0, "output_per_million": 8.0, "cache_write_input_per_million": 5.0},
+      "batch": {"input_per_million": 2.0, "output_per_million": 4.0},
+      "long_context": {"input_per_million": 6.0, "output_per_million": 12.0, "cache_write_input_per_million": 7.0},
+      "long_context_threshold": 1000}})
+
+    it "prices a batch request at the batch rates" do
+      cost = cost(tokens(input: 500, output: 500), priced(tiered), tier: "batch")
+
+      cost.input.not_nil!.should be_close(0.001, EPSILON)
+      cost.output.not_nil!.should be_close(0.002, EPSILON)
+    end
+
+    it "counts cache writes toward the long-context prompt threshold" do
+      cost = cost(tokens(input: 600, output: 100, cache_write: 600), priced(tiered))
+
+      cost.input.not_nil!.should be_close(0.0036, EPSILON)
+      cost.cache_write.not_nil!.should be_close(0.0042, EPSILON)
+      cost.output.not_nil!.should be_close(0.0012, EPSILON)
+    end
+  end
+
+  describe "thinking pricing" do
+    it "prices thinking tokens when the model lists a reasoning price but no output price" do
+      reasoning_only = priced(%({"text_tokens": {"standard": {"reasoning_output_per_million": 3.0}}}))
+      cost = cost(tokens(thinking: 1_000), reasoning_only)
+
+      cost.thinking.not_nil!.should be_close(0.003, EPSILON)
+      cost.total.not_nil!.should be_close(0.003, EPSILON)
+    end
+  end
+
+  describe "zero token counts" do
+    it "costs nothing for zero tokens even when the model has no price" do
+      cost = cost(tokens(input: 0, output: 0), nil)
+
+      cost.input.should eq(0.0)
+      cost.total.should eq(0.0)
+    end
+  end
+
+  describe "image input details" do
+    it "prices image input at the image rate when the model has no text input rate" do
+      model = priced(%({"images": {"standard": {"input_per_million": 10.0, "output_per_million": 40.0}}}))
+      cost = cost(tokens(input: 250, output: 50), model, category: :images,
+        input_details: {"text_tokens" => 0, "image_tokens" => 250})
+
+      cost.input.not_nil!.should be_close(0.0025, EPSILON)
+      cost.total.not_nil!.should be_close(0.0045, EPSILON)
+    end
+
+    it "leaves image input unknown when an input part has no price" do
+      model = priced(%({"images": {"standard": {"output_per_million": 40.0}}}))
+      cost = cost(tokens(input: 250, output: 50), model, category: :images,
+        input_details: json_hash(%({"text_tokens": 100, "image_tokens": 150})))
+
+      cost.input.should be_nil
+      cost.output.not_nil!.should be_close(0.002, EPSILON)
+      cost.total.should be_nil
+    end
+
+    it "prices image input at the text rate without input details" do
+      model = priced(%({"images": {"standard": {"output_per_million": 40.0}},
+        "text_tokens": {"standard": {"input_per_million": 4.0}}}))
+
+      cost(tokens(input: 250, output: 50), model, category: :images).input.not_nil!.should be_close(0.001, EPSILON)
+    end
+
+    it "prices output for the singular image category at the image rate" do
+      model = priced(%({"images": {"standard": {"output_per_million": 40.0}},
+        "text_tokens": {"standard": {"output_per_million": 8.0}}}))
+
+      cost(tokens(input: 250, output: 50), model, category: :image).output.not_nil!.should be_close(0.002, EPSILON)
+    end
+
+    it "ignores input details for text tokens" do
+      model = priced(%({"images": {"standard": {"input_per_million": 10.0}},
+        "text_tokens": {"standard": {"input_per_million": 4.0}}}))
+      cost = cost(tokens(input: 250, output: 50), model, category: :text_tokens,
+        input_details: {"text_tokens" => 100, "image_tokens" => 150})
+
+      cost.input.not_nil!.should be_close(0.001, EPSILON)
+    end
+  end
+
+  describe "billing units" do
+    it "prices characters, audio seconds, and search units per million" do
+      model = priced(%({"characters": {"standard": {"input_per_million": 30.0}},
+        "audio_seconds": {"standard": {"input_per_million": 100.0}},
+        "search_units": {"standard": {"input_per_million": 2000.0}}}), provider: "vertexai")
+      cost = cost(tokens(characters: 1_000, audio_seconds: 60, search_units: 2), model)
+
+      cost.characters.not_nil!.should be_close(0.03, 1e-12)
+      cost.audio_seconds.not_nil!.should be_close(0.006, 1e-12)
+      cost.search_units.not_nil!.should be_close(0.004, 1e-12)
+      cost.total.not_nil!.should be_close(0.04, 1e-12)
+      cost.to_h.keys.should eq(["characters", "audio_seconds", "search_units", "total"])
+    end
+
+    it "is unknown, not free, when the registry has no price for the unit" do
+      cost = cost(tokens(characters: 1_000), priced("{}"))
+
+      cost.characters.should be_nil
+      cost.total.should be_nil
+      cost.tokens?.should be_true
+    end
+
+    it "prices batch units at the batch rate" do
+      model = priced(%({"characters": {"standard": {"input_per_million": 30.0}, "batch": {"input_per_million": 15.0}}}))
+
+      cost(tokens(characters: 1_000), model, tier: :batch).total.not_nil!.should be_close(0.015, 1e-12)
+    end
+
+    it "keeps a stored unit cost through from_h and aggregate" do
+      model = priced(%({"search_units": {"standard": {"input_per_million": 2000.0}}}))
+      usage = tokens(search_units: 1)
+      restored = CrystalLLM::Cost.from_h(cost(usage, model).to_h, tokens: usage)
+      unpriced = cost(usage, priced("{}"))
+
+      restored.search_units.not_nil!.should be_close(0.002, 1e-12)
+      CrystalLLM::Cost.aggregate([restored, restored]).total.not_nil!.should be_close(0.004, 1e-12)
+      CrystalLLM::Cost.aggregate([restored, unpriced]).total.should be_nil
+    end
+  end
+
+  it "inspects as its breakdown" do
+    cost(tokens(input: 1_000_000), standard_model).inspect.should eq("#<CrystalLLM::Cost input: 1.0, total: 1.0>")
   end
 end

@@ -6,11 +6,65 @@ work after a mechanical `RubyLLM → CrystalLLM` swap plus type annotations.
 
 ## Upstream reference
 
-- Ported from **ruby_llm v1.16.0**.
-- The port now tracks the **1.16.0** tag; `../ruby_llm-source/` is checked out
-  detached at `1.16.0` (was the `6e634fd` pre-release snapshot before this pass).
+- Last complete port: **ruby_llm v1.16.0**. A re-port to **v2.2.3** is in progress
+  (see the next section).
 - Read-only clone for reference: `../ruby_llm-source/` (`lib/ruby_llm/**`).
 - Each ported source file carries a header: `# ported from lib/ruby_llm/<x>.rb @ ruby_llm <version>`.
+
+## Re-port to ruby_llm 2.2.3 (in progress)
+
+ruby_llm 2.x rewrote the architecture (`providers/` + `protocols/` + `transport/`),
+so the port is being redone file by file against the **v2.2.3** tag. Until it is
+complete the tree is in transition:
+
+- `src/crystal_llm.cr` requires **only** files already at 2.2.3. Sources still at
+  1.16.0 stay on disk, unrequired, until they are ported (their header still says
+  `@ ruby_llm 1.16.0`).
+- `spec/` holds only specs whose subject is at 2.2.3. Everything else waits in
+  `spec_legacy/`; a spec moves back when its subject is ported. The re-port is
+  done when `spec_legacy/` is empty.
+- `src/crystal_llm/forward_declarations.cr` is temporary: it declares the part of
+  `Provider`, `Message`, and `Progress` that already-ported code calls. Move its
+  contents into the real files as they are ported, then delete it.
+- `# TODO(2.0 port): needs <Type> — <what ruby_llm does>` marks every place that
+  waits on an unported type. `grep -rn "TODO(2.0 port)" src` lists them.
+- The shard version stays `1.16.0` until the public surface matches 2.2.3.
+
+Ported so far (the data/value layer): `error`, `support/*`, `configuration`,
+`tokens`, `cost`, `model` + `model/*`, `models` + `models/*`, `accounting/usage`,
+`files/*`, and `models.json` / `aliases.json`.
+
+### Conventions the 2.x port adds
+
+- **Layout follows upstream exactly**, subdirectories and module nesting included
+  (`support/utils.rb` -> `src/crystal_llm/support/utils.cr`,
+  `CrystalLLM::Support::Utils`). Crystal-only helper files say so in their header
+  (`support/fiber_local.cr`, `support/json_value.cr`).
+- **Every `to_h` returns `Hash(String, JSON::Any)`** with String keys, and every
+  constructor that reads registry or wire data takes the same shape, so
+  `Model.new(model.to_h)` round-trips as in Ruby.
+- **Symbols as data are Strings** (`"chat"`, `"succeeded"`, `"text_tokens"`,
+  `"batch"`). Parameters that ruby_llm documents with symbols accept
+  `String | Symbol`, so `model.supports?(:vision)` and `by_provider(:openai)` read
+  the same.
+- **Keyword-only arguments stay keyword-only** (`Tokens.new(input: 10)`,
+  `Error.new("message", response: response)`).
+- **Token counts are `Int64`**, prices and costs `Float64`.
+- **Configuration options** are declared with the `option name : Type = default`
+  macro (or `nilable_string_option name`); provider files reopen `Configuration`
+  and use the same macros. Each assignment bumps `Configuration#revision`.
+- **Duck-typed collaborators become small base types**: `Instrumenter`,
+  `Models::Registry::Store`, `Accounting::Usage::Ledger`,
+  `Accounting::Usage::Owner`, `Provider::CapabilityAugmenter`. Optional methods
+  are detected with `responds_to?`.
+- **Fiber storage** (`Fiber[key]` in Ruby) is `Support::FiberLocal(T)`. Crystal
+  fibers do not inherit it: code that spawns fibers carries it across with
+  `Support::FiberStorage.snapshot` / `.inherit`.
+- **Renames**: `.ruby_llm` event names end in `.crystal_llm`,
+  `ruby_llm_usage_entries` is `crystal_llm_usage_entries`, `RUBYLLM_*` environment
+  variables are `CRYSTAL_LLM_*`, and the cache directory is `crystal_llm`.
+- **Specs** reset global state before each example (`spec/spec_helper.cr`) and
+  never touch the network or the user's cache directory.
 
 ## Versioning policy
 

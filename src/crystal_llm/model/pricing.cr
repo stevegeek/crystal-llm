@@ -1,103 +1,174 @@
-# ported from lib/ruby_llm/model/pricing.rb @ ruby_llm 1.16.0
+# ported from lib/ruby_llm/model/pricing.rb @ ruby_llm 2.2.3
 require "json"
 require "./pricing_category"
 
 module CrystalLLM
-  module Model
-    # A collection that manages and provides access to different categories of
-    # pricing information (text tokens, images, audio tokens, embeddings).
+  class Model
+    # A Pricing groups a model's prices by usage category: text tokens,
+    # images, audio tokens, embeddings, and the categories billed in other
+    # units (characters, audio seconds, search units). Each category is a
+    # PricingCategory. Prices are in USD per million. Instances come from
+    # `Model#pricing`.
     #
-    # Divergences from ruby_llm:
-    # - ruby_llm's `CATEGORIES` is a list of symbols and `data[category]` reads a
-    #   symbol-keyed registry hash. The port takes wire data as
-    #   `Hash(String, JSON::Any)` (design §11: JSON::Any on the wire) and looks up
-    #   the "text_tokens"/"images"/"audio_tokens"/"embeddings" String keys.
-    # - `@data` is keyed by `Category` (an enum mirroring `CATEGORIES`) rather than
-    #   Ruby symbols; `to_h` returns String-keyed category names.
+    #     model = CrystalLLM.models.find "claude-sonnet-5"
+    #     model.pricing.text_tokens.input  # => 3.0
+    #     model.pricing.text_tokens.output # => 15.0
     class Pricing
-      # ruby_llm's `CATEGORIES = %i[text_tokens images audio_tokens embeddings]`.
-      enum Category
-        TextTokens
-        Images
-        AudioTokens
-        Embeddings
+      # The pricing categories a model may define.
+      CATEGORIES = %w[text_tokens images audio_tokens embeddings characters audio_seconds search_units]
 
-        # Registry/wire key for this category (e.g. "text_tokens").
-        def key : String
-          to_s.underscore
+      # The prices `Configuration#price` accepts, as `{category, attribute}`.
+      private OVERRIDES = {
+        "input"         => {"text_tokens", "input_per_million"},
+        "output"        => {"text_tokens", "output_per_million"},
+        "cache_read"    => {"text_tokens", "cache_read_input_per_million"},
+        "cache_write"   => {"text_tokens", "cache_write_input_per_million"},
+        "characters"    => {"characters", "input_per_million"},
+        "audio_seconds" => {"audio_seconds", "input_per_million"},
+        "search_units"  => {"search_units", "input_per_million"},
+      }
+
+      # Validates the prices given to `Configuration#price`.
+      #
+      # :nodoc:
+      def self.override(**prices) : Hash(String, Float64)
+        names = prices.keys.map(&.to_s).to_a
+        unknown = names - OVERRIDES.keys
+        if !unknown.empty? || names.empty?
+          problem = unknown.empty? ? "No price given" : "Unknown price: #{unknown.join(", ")}"
+          raise ArgumentError.new("#{problem}. Valid prices: #{OVERRIDES.keys.join(", ")}")
         end
-      end
 
-      def initialize(data : Hash(String, JSON::Any) = {} of String => JSON::Any)
-        @data = {} of Category => PricingCategory
-
-        Category.each do |category|
-          raw = data[category.key]?
-          next unless raw
-
-          obj = raw.as_h?
-          next unless obj
-          next if empty_pricing?(obj)
-
-          @data[category] = PricingCategory.new(obj)
-        end
-      end
-
-      def text_tokens : PricingCategory
-        category(Category::TextTokens)
-      end
-
-      def images : PricingCategory
-        category(Category::Images)
-      end
-
-      def audio_tokens : PricingCategory
-        category(Category::AudioTokens)
-      end
-
-      def embeddings : PricingCategory
-        category(Category::Embeddings)
-      end
-
-      def to_h : Hash(String, Hash(String, Hash(PricingTier::Attribute, Float64)))
-        result = {} of String => Hash(String, Hash(PricingTier::Attribute, Float64))
-        @data.each do |category, value|
-          result[category.key] = value.to_h
+        result = {} of String => Float64
+        prices.each do |kind, price|
+          unless price.is_a?(Number)
+            raise ArgumentError.new("The #{kind} price must be a number, got #{price.inspect}")
+          end
+          result[kind.to_s] = price.to_f64
         end
         result
       end
 
-      # ruby_llm: `@data[name] || PricingCategory.new`.
-      private def category(name : Category) : PricingCategory
+      # Returns a copy of the pricing *data* with the configured *prices* in
+      # place of the standard ones. A reasoning price that equals the output
+      # price follows the new output price.
+      #
+      # :nodoc:
+      def self.overridden(data : Hash(String, JSON::Any), prices : Hash(String, Float64)) : Hash(String, JSON::Any)
+        data = Support::Utils.deep_dup(data)
+        standard = data["text_tokens"]?.try(&.as_h?).try(&.["standard"]?).try(&.as_h?)
+        thinking = Support::JSONValue.float?(standard.try(&.["reasoning_output_per_million"]?))
+        output = Support::JSONValue.float?(standard.try(&.["output_per_million"]?))
+        follows = prices.has_key?("output") && !thinking.nil? && thinking == output
+
+        prices.each do |kind, price|
+          category, attribute = OVERRIDES[kind]
+          standard_tier(data, category)[attribute] = JSON::Any.new(price)
+        end
+        if follows
+          standard_tier(data, "text_tokens")["reasoning_output_per_million"] = JSON::Any.new(prices["output"])
+        end
+        data
+      end
+
+      private def self.standard_tier(data : Hash(String, JSON::Any), category : String) : Hash(String, JSON::Any)
+        category_data = data[category]?.try(&.as_h?)
+        unless category_data
+          category_data = {} of String => JSON::Any
+          data[category] = JSON::Any.new(category_data)
+        end
+        standard = category_data["standard"]?.try(&.as_h?)
+        unless standard
+          standard = {} of String => JSON::Any
+          category_data["standard"] = JSON::Any.new(standard)
+        end
+        standard
+      end
+
+      # :nodoc:
+      def initialize(data : Hash(String, JSON::Any) = {} of String => JSON::Any)
+        @data = {} of String => PricingCategory
+
+        CATEGORIES.each do |category|
+          category_data = data[category]?.try(&.as_h?)
+          next if category_data.nil? || empty_pricing?(category_data)
+
+          @data[category] = PricingCategory.new(category_data)
+        end
+      end
+
+      # Returns the PricingCategory for text token prices, or an empty
+      # category if the model has none.
+      def text_tokens : PricingCategory
+        category("text_tokens")
+      end
+
+      # Returns the PricingCategory for image generation prices, or an empty
+      # category if the model has none.
+      def images : PricingCategory
+        category("images")
+      end
+
+      # Returns the PricingCategory for audio token prices, or an empty
+      # category if the model has none.
+      def audio_tokens : PricingCategory
+        category("audio_tokens")
+      end
+
+      # Returns the PricingCategory for embedding prices, or an empty category
+      # if the model has none.
+      def embeddings : PricingCategory
+        category("embeddings")
+      end
+
+      # Returns the PricingCategory for prices per million characters, or an
+      # empty category if the model has none.
+      def characters : PricingCategory
+        category("characters")
+      end
+
+      # Returns the PricingCategory for prices per million seconds of audio,
+      # or an empty category if the model has none.
+      def audio_seconds : PricingCategory
+        category("audio_seconds")
+      end
+
+      # Returns the PricingCategory for prices per million search units, or an
+      # empty category if the model has none.
+      def search_units : PricingCategory
+        category("search_units")
+      end
+
+      # Returns the category named *name*, or nil when *name* is not one of
+      # `CATEGORIES`. The Crystal analog of ruby_llm's
+      # `pricing.public_send(category) if pricing.respond_to?(category)`.
+      #
+      # :nodoc:
+      def category?(name : String) : PricingCategory?
+        category(name) if CATEGORIES.includes?(name)
+      end
+
+      # Returns the pricing data as a nested Hash keyed by category.
+      # Categories without prices are omitted.
+      def to_h : Hash(String, JSON::Any)
+        @data.transform_values { |category| JSON::Any.new(category.to_h) }
+      end
+
+      private def category(name : String) : PricingCategory
         @data[name]? || PricingCategory.new
       end
 
-      # ruby_llm: a category is empty unless some standard/batch tier has a
-      # non-zero, present value.
       private def empty_pricing?(data : Hash(String, JSON::Any)) : Bool
-        {"standard", "batch"}.each do |tier|
-          tier_value = data[tier]?
-          next unless tier_value
+        PricingCategory::TIERS.each do |tier|
+          tier_data = data[tier]?.try(&.as_h?)
+          next unless tier_data
 
-          obj = tier_value.as_h?
-          next unless obj
-
-          obj.each_value do |value|
-            num = numeric(value)
-            return false if num && num != 0.0
+          tier_data.each_value do |value|
+            return false unless value.raw.nil?
           end
         end
 
         true
-      end
-
-      private def numeric(value : JSON::Any) : Float64?
-        case raw = value.raw
-        when Float64 then raw
-        when Int64   then raw.to_f
-        when Int32   then raw.to_f
-        else              nil
-        end
       end
     end
   end

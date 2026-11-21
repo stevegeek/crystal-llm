@@ -1,7 +1,63 @@
 # Safeguard: make any real external (non-localhost) HTTP request raise loudly so a
-# test can never silently hit a live provider API (e.g. api.openai.com). The
-# connection-layer specs' in-process servers bind to 127.0.0.1 and stay allowed.
+# test can never silently hit a live provider API.
 ENV["CRYSTAL_LLM_BLOCK_EXTERNAL_NETWORK"] = "1"
 
 require "spec"
 require "../src/crystal_llm"
+
+module CrystalLLM
+  # Spec-only: forget the global configuration and everything derived from it.
+  def self.reset_for_spec! : Nil
+    @@config = nil
+    @@logger = nil
+    Models.reset!
+    Models.published_source = Models::Registry::PublishedSource.new
+    Models.models_dev_catalog_fetcher = nil
+    Accounting::Usage.ledger = nil
+    Provider.providers.clear
+    Provider.model_registry_files.clear
+    # Never read or write the cache file of whoever runs the suite.
+    config.model_registry_file = nil
+    # Quiet unless a spec captures the log.
+    config.logger = ::Log.new("spec", nil, ::Log::Severity::None)
+  end
+end
+
+Spec.before_each { CrystalLLM.reset_for_spec! }
+
+# Parses a JSON object literal into registry-shaped data.
+def json_hash(text : String) : Hash(String, JSON::Any)
+  JSON.parse(text).as_h
+end
+
+# A model built from JSON registry data.
+def model_from(text : String) : CrystalLLM::Model
+  CrystalLLM::Model.new(json_hash(text))
+end
+
+# An HTTP response to attach to an error.
+def http_response(status : Int32, body : String = "") : Crest::Response
+  request = Crest::Request.new(:get, "http://localhost/")
+  Crest::Response.new(HTTP::Client::Response.new(status, body), request)
+end
+
+# Collects every event it sees, after the instrumented work ran.
+class CaptureInstrumenter < CrystalLLM::Instrumenter
+  getter events = [] of {String, CrystalLLM::Support::Instrumentation::Payload}
+
+  def instrument(name : String, payload : CrystalLLM::Support::Instrumentation::Payload,
+                 &block : CrystalLLM::Support::Instrumentation::Payload -> T) : T forall T
+    result = block.call(payload)
+    @events << {name, payload}
+    result
+  end
+end
+
+# Captures what CrystalLLM logs while the block runs.
+def capture_log(& : ->) : String
+  io = IO::Memory.new
+  backend = Log::IOBackend.new(io, dispatcher: Log::DispatchMode::Sync)
+  CrystalLLM.config.logger = Log.new("spec", backend, Log::Severity::Debug)
+  yield
+  io.to_s
+end

@@ -1,91 +1,365 @@
-# ported from lib/ruby_llm/configuration.rb @ ruby_llm 1.16.0
+# ported from lib/ruby_llm/configuration.rb @ ruby_llm 2.2.3
 require "log"
 
 module CrystalLLM
-  # Global configuration for CrystalLLM.
+  # A Configuration holds every CrystalLLM setting: provider credentials,
+  # default models, timeouts, retries, logging, and the model registry. The
+  # global instance is yielded by `CrystalLLM.configure` and available as
+  # `CrystalLLM.config`.
   #
-  # ruby_llm's dynamic `option` DSL (attr_accessor + a defaults hash applied in
-  # `initialize`) collapses in Crystal: a typed `property` carries its own default,
-  # so construction needs no defaults loop. Provider-specific options (api keys,
-  # bases) are added by each provider file reopening this class with `option`.
+  #     CrystalLLM.configure do |config|
+  #       config.openai_api_key = ENV["OPENAI_API_KEY"]?
+  #       config.anthropic_api_key = ENV["ANTHROPIC_API_KEY"]?
+  #     end
+  #
+  # `CrystalLLM.context` yields an isolated copy for per-request or per-tenant
+  # overrides.
+  #
+  # Provider credentials such as `openai_api_key` are declared by each provider.
+  #
+  # Assigning an empty or whitespace-only string to an optional (nilable)
+  # option stores nil, so unset environment variables behave as if the option
+  # was never set.
+  #
+  # Divergences from ruby_llm:
+  # - ruby_llm's runtime `option` DSL is the compile-time `option` macro below:
+  #   a typed getter, plus a setter that normalizes blank strings and counts
+  #   the assignment in `revision`. Provider files reopen this class and
+  #   declare their options with the same macro (or `nilable_string_option`),
+  #   which replaces `register_provider_options`.
+  # - Options are statically typed. A non-nilable option (for example
+  #   `default_model`) cannot hold nil, so a blank string assigned to one is
+  #   kept as given.
+  # - Symbol values are Strings (`deprecation_behavior`, `sandbox_backend`).
+  # - Environment variables are `CRYSTAL_LLM_LOG_FILE`, `CRYSTAL_LLM_DEBUG`,
+  #   and `CRYSTAL_LLM_STREAM_DEBUG`.
+  # - Not ported because they only concern Ruby or Rails: `faraday_adapter`
+  #   and `broadcast_messages`.
   class Configuration
-    # Each option is a typed `property` with its default. ruby_llm's `option` DSL
-    # maps to plain `property` (Crystal carries the default natively). Provider
-    # files reopen this class and add their api-key/base options the same way.
+    # :nodoc:
+    SECRET_OPTION = /_(key|secret|token)\z/
 
-    # ruby_llm 93a47e3b: the `option` DSL now strips blank strings to nil in every
-    # setter (`value = nil if value.is_a?(String) && value.strip.empty?`), so an
-    # optional custom API base/credential set to "" falls back to its default and a
-    # required one is correctly reported as missing. The Crystal port has no shared
-    # setter hook to retrofit (plain typed `property`), so this is ported per-option:
-    # every `String?` option (credential/base-URL family — api keys, api bases,
-    # secrets, tokens, service-account keys, region/location/project ids) uses this
-    # macro instead of `property` to get an identical getter plus a normalizing
-    # setter. Non-nilable and non-String options (Bool, Int32, Float64, …) can't hold
-    # blank-as-nil and are untouched. Defined once here; every file that reopens
-    # `Configuration` (this file and every provider file) calls it the same way.
-    private macro nilable_string_option(name)
-      getter {{name.id}} : String? = nil
+    # Instance variables that are bookkeeping, not options.
+    private INTERNAL_STATE = %w[prices revision copy]
 
-      def {{name.id}}=(value : String?) : String?
-        @{{name.id}} = value.try { |v| v.strip.empty? ? nil : v }
+    # Declares an option: `option name : Type = default`.
+    private macro option(declaration)
+      @{{ declaration.var }} : {{ declaration.type }} = {{ declaration.value }}
+
+      def {{ declaration.var }} : {{ declaration.type }}
+        @{{ declaration.var }}
+      end
+
+      def {{ declaration.var }}=(value : {{ declaration.type }})
+        {% if declaration.type.stringify.includes?("Nil") %}
+          value = nil if value.is_a?(String) && value.strip.empty?
+        {% end %}
+        @{{ declaration.var }} = value
+        @revision += 1
+        value
       end
     end
 
-    # System-level options. Provider options live in each provider file.
-    property default_model : String = "gpt-5.4"
-    property default_embedding_model : String = "text-embedding-3-small"
-    property default_moderation_model : String = "omni-moderation-latest"
-    property default_image_model : String = "gpt-image-1.5"
-    property default_transcription_model : String = "whisper-1"
-
-    property model_registry_file : String = File.expand_path("models.json", __DIR__)
-    property model_registry_class : String = "Model"
-    property use_new_acts_as : Bool = false
-    # ruby_llm's `model_registry_source` (an ActiveRecord source object) — typed
-    # loosely until the model registry lands; the AR variant lives in crystal-llm-marten.
-    nilable_string_option model_registry_source
-
-    # The pluggable instrumentation sink (`nil` = no instrumentation, a transparent
-    # no-op). Typed `Instrumenter?` rather than ruby_llm's untyped duck-typed slot.
-    # The property is ADDED by `instrumentation.cr` reopening this class (the same
-    # late-require pattern providers use for their api-key options), so the type is
-    # known by the time it is referenced. See PORTING.md.
-
-    property request_timeout : Int32 = 300
-    property max_retries : Int32 = 3
-    property retry_interval : Float64 = 0.1
-    property retry_backoff_factor : Int32 = 2
-    property retry_interval_randomness : Float64 = 0.5
-    nilable_string_option http_proxy
-
-    # ruby_llm 6695a859 (config part): `nil`/`false` disables concurrent tool
-    # execution; `true` or a mode name (e.g. `"fibers"`) enables it. Consumed by
-    # Task 3's `Chat`/`ToolConcurrency`. Ruby's Boolean-or-Symbol becomes
-    # Bool | String here (symbols-as-runtime-data -> String, design R5).
-    property tool_concurrency : Bool | String = false
-
-    # Symbols-as-runtime-data become String here (design R5); becomes an enum when
-    # deprecator.cr is ported.
-    property deprecation_behavior : String = "warn"
-
-    property logger : ::Log? = nil
-    property log_file : IO = STDOUT
-    property log_level : ::Log::Severity = (ENV["CRYSTAL_LLM_DEBUG"]? ? ::Log::Severity::Debug : ::Log::Severity::Info)
-    property log_stream_debug : Bool = (ENV["CRYSTAL_LLM_STREAM_DEBUG"]? == "true")
-
-    # The discoverable options API. Generated from the (final, post-reopen) set of
-    # instance variables — instance_vars resolves in a method body, never a hook.
-    # NOTE: every ivar on Configuration is by construction a public option, so do
-    # NOT add a private/cache ivar here without filtering it out below.
-    def self.options : Array(String)
-      {{ @type.instance_vars.map(&.name.stringify) }}
+    # Declares an optional String option that defaults to nil. Provider files
+    # use it for credentials and endpoints.
+    private macro nilable_string_option(name)
+      option {{ name.id }} : String? = nil
     end
 
-    # Reads a String-typed option by its runtime name — the Crystal analog of
-    # ruby_llm's `@config.send(req)`. Providers query their api-key/base options
-    # (all `String?`) this way for `configured?`/`ensure_configured!`. Returns nil
-    # for an unknown key. Generated over the (post-reopen) String/String? ivars.
+    # Counts the assignments to this configuration, so that what was derived
+    # from it can tell when to derive it again.
+    #
+    # :nodoc:
+    getter revision : Int32 = 0
+
+    # The prices set with `price`, keyed by `{provider, model}`.
+    #
+    # :nodoc:
+    getter prices : Hash({String, String}, Hash(String, Float64)) = {} of {String, String} => Hash(String, Float64)
+
+    @copy : Bool = false
+
+    # System-level options are declared here. Provider-specific options are
+    # declared by each provider file.
+
+    # The model id used by `CrystalLLM.chat` when no model is given.
+    option default_model : String = "gpt-6.1-sol"
+
+    # The model id used by `CrystalLLM.embed` when no model is given.
+    option default_embedding_model : String = "text-embedding-3-small"
+
+    # The model id used by `CrystalLLM.moderate` when no model is given.
+    option default_moderation_model : String = "omni-moderation-latest"
+
+    # The model id used by `CrystalLLM.judge` and Judge when no model is given.
+    option default_judgment_model : String = "jev-latest"
+
+    # The model id used by `CrystalLLM.paint` when no model is given.
+    option default_image_model : String = "gpt-image-2"
+
+    # The model id used by `CrystalLLM.speak` when no model is given.
+    option default_speech_model : String = "gpt-4o-mini-tts-2025-12-15"
+
+    # The model id used by `CrystalLLM.transcribe` when no model is given.
+    option default_transcription_model : String = "gpt-transcribe"
+
+    # The model id used by `CrystalLLM.ocr` when no model is given.
+    option default_ocr_model : String = "mistral-ocr-latest"
+
+    # The model id used by `CrystalLLM.animate` when no model is given.
+    option default_video_model : String = "grok-imagine-video-1.5"
+
+    # Seconds `CrystalLLM.animate` waits for a video job to finish before
+    # raising an error.
+    option video_generation_timeout : Int32 | Float64 = 600
+
+    # Seconds between status polls while `CrystalLLM.animate` waits for a
+    # video job.
+    option video_generation_poll_interval : Int32 | Float64 = 5
+
+    # Path of the writable JSON cache holding the model registry. Defaults to
+    # the operating system's user cache directory. The copy compiled into the
+    # shard is used until this file exists.
+    option model_registry_file : String? = Models::Registry.cache_path
+
+    # Store object the model registry reads from and persists to. A store is a
+    # `Models::Registry::Store`: it must define `read`, returning an array of
+    # Model entries, and may define `write(registry)` to let `Models#refresh`
+    # persist. Default: nil (use `model_registry_file`).
+    option model_registry_store : Models::Registry::Store? = nil
+
+    # TODO(2.0 port): needs Batch — `option :batch_store, nil`, the optional
+    # persistence adapter for batches installed by a persistence integration.
+
+    # TODO(2.0 port): needs MCP — `option :mcp_credential_store, nil`, the
+    # store for the OAuth credentials of MCP servers (responds to `read(key)`,
+    # `write(key, data, owner:)`, `delete(key)`, and optionally
+    # `synchronize(key)`); nil keeps them in memory.
+
+    # The client name CrystalLLM gives when it registers with an MCP server's
+    # authorization server.
+    option mcp_client_name : String = "CrystalLLM"
+
+    # The HTTPS URL of your OAuth client metadata document. Authorization
+    # servers that support client ID metadata documents use it instead of
+    # registering CrystalLLM.
+    option mcp_client_id : String? = nil
+
+    # TODO(2.0 port): needs Sandbox — `option :sandbox, nil`, where code from
+    # a model runs by default (a sandbox class, its name, or anything Sandbox
+    # describes); nil means nothing runs locally.
+
+    # What isolates a sandbox on Linux: "bubblewrap", which gives each run its
+    # own namespaces, or "landlock", which only restricts the files it can
+    # open and runs without network access.
+    option sandbox_backend : String = "bubblewrap"
+
+    # Directory holding the packages declared with `Chat#with_code_execution`,
+    # installed once and reused by every run. Defaults to a `packages`
+    # directory in the operating system's user cache directory.
+    option package_cache_dir : String? = Support::Utils.cache_directory.try { |directory| File.join(directory, "packages") }
+
+    # Bytes a file that `Chat#with_code_execution`'s code writes may have and
+    # still come back with the result. Default: 10 MB.
+    option code_execution_max_file_size : Int64 = 10_i64 * 1024 * 1024
+
+    # TODO(2.0 port): needs FileStore::Converters / Attachment —
+    # `option :file_converters, -> { {} }`, a Hash of MIME types (a type may
+    # end in "/*") to converters that turn a chat's files into text, tried
+    # before the built-in ones. A copy made for a context must get its own
+    # Hash (ruby_llm's `initialize_copy` dups it).
+
+    # Keeps 1.x setup code compiling: the registry is always CrystalLLM-owned
+    # in 2.0.
+    #
+    # :nodoc:
+    def model_registry_class=(_value : String)
+      CrystalLLM.deprecator.warn(
+        "config.model_registry_class is ignored in CrystalLLM 2.0; remove it from your configuration"
+      )
+    end
+
+    # :nodoc:
+    def use_new_acts_as=(_value : Bool)
+      CrystalLLM.deprecator.warn(
+        "config.use_new_acts_as is ignored in CrystalLLM 2.0; remove it from your configuration"
+      )
+    end
+
+    # Seconds to wait for a response before timing out.
+    option request_timeout : Int32 = 300
+
+    # Seconds to wait for a connection to open before timing out, or nil to
+    # wait as long as `request_timeout`.
+    option connect_timeout : Int32 | Float64 | Nil = nil
+
+    # Seconds a streaming request may go without receiving a byte, from
+    # sending the request or since the last chunk, before it fails with a
+    # ConnectionError whose `timeout?` is true. Requests that don't stream
+    # ignore it. Default: nil, which leaves streams to `request_timeout`.
+    option stream_idle_timeout : Int32 | Float64 | Nil = nil
+
+    # Number of times to retry failed requests.
+    option max_retries : Int32 = 3
+
+    # Initial delay in seconds before the first retry.
+    option retry_interval : Float64 = 0.1
+
+    # Multiplier applied to the retry delay after each attempt.
+    option retry_backoff_factor : Int32 = 2
+
+    # Random jitter factor applied to retry delays.
+    option retry_interval_randomness : Float64 = 0.5
+
+    # Longest delay in seconds to wait between retries, including delays
+    # requested by the provider through rate-limit headers. When a provider
+    # asks for a longer wait, the request fails immediately instead of
+    # sleeping.
+    option retry_max_interval : Int32 | Float64 = 30
+
+    # Proxy URL for all requests, such as "http://proxy.example.com:8080".
+    option http_proxy : String? = nil
+
+    # TODO(2.0 port): needs Transport::Connection — `option :ssl, nil`, TLS
+    # options for all requests (ruby_llm takes a Hash of Faraday SSL option
+    # keys such as `ca_file` or `verify`; a context copies its strings but
+    # shares objects such as a cert store; WebSocket connections raise
+    # ArgumentError when it is set). Its Crystal type belongs to the transport.
+    # It must also stay out of `inspect`.
+
+    # How chats run multiple tool calls from one response: false for
+    # sequential execution, true or a mode name for concurrent execution.
+    option tool_concurrency : Bool | String = false
+
+    # TODO(2.0 port): needs Chat::ContextBudget —
+    # `option(:context_budget, nil) { |budget| Chat::ContextBudget.normalize(budget) }`,
+    # the shares of the context window every chat and agent keeps tool results
+    # within (for example `{ per_result: 0.25, per_request: 0.7 }`), normalized
+    # on assignment.
+
+    # Seconds a persisted chat's run may go without progress, or a tool call
+    # it runs may take, before another process treats it as crashed and
+    # resumes it.
+    option max_run_time : Int32 = 600
+
+    # Whether oversized local attachments are uploaded to provider file
+    # storage automatically.
+    option auto_upload_large_files : Bool = true
+
+    # Logger receiving CrystalLLM output. When set, it overrides `log_file`
+    # and `log_level`.
+    option logger : ::Log? = nil
+
+    # Object receiving instrumentation events: an `Instrumenter`.
+    option instrumenter : Instrumenter? = nil
+
+    # How deprecation warnings are handled: "warn", "silence", or "raise".
+    option deprecation_behavior : String = "warn"
+
+    # Whether `Error#message` leaves out what the provider wrote. When true, a
+    # provider's error reads as its HTTP status, provider, and error code
+    # only, because providers often quote the request back. The text stays on
+    # `Error#provider_message` and the raw body on `Error#response_body`.
+    option redact_error_messages : Bool = false
+
+    # Whether Chat Completions responses that open with a
+    # `<think>...</think>` block move that block into the message's thinking.
+    option split_think_tags : Bool = false
+
+    # Destination for the built-in logger, a path or an IO. Defaults to the
+    # `CRYSTAL_LLM_LOG_FILE` environment variable when set, STDOUT otherwise.
+    option log_file : String | IO = ENV["CRYSTAL_LLM_LOG_FILE"]?.try { |path| path.strip.empty? ? nil : path } || STDOUT
+
+    # Severity of the built-in logger. Defaults to debug when the
+    # `CRYSTAL_LLM_DEBUG` environment variable says yes ("true", "1", "yes",
+    # or "on"), info otherwise.
+    option log_level : ::Log::Severity = Configuration.env_says_yes?("CRYSTAL_LLM_DEBUG") ? ::Log::Severity::Debug : ::Log::Severity::Info
+
+    # Whether raw streaming chunks are logged. Defaults to true when the
+    # `CRYSTAL_LLM_STREAM_DEBUG` environment variable says yes.
+    option log_stream_debug : Bool = Configuration.env_says_yes?("CRYSTAL_LLM_STREAM_DEBUG")
+
+    # Whether request and response bodies are logged, including the bodies of
+    # failed requests. Defaults to nil, which logs them when the logger is at
+    # debug level. Set it to false to keep bodies out of a debug log.
+    option log_bodies : Bool? = nil
+
+    # Timeout in seconds for the regular expressions that scrub logged
+    # payloads.
+    #
+    # Divergence: Ruby has a global `Regexp.timeout` to default to and to
+    # enforce this; Crystal's Regex has neither, so the value is advisory.
+    option log_regexp_timeout : Float64? = 1.0
+
+    # Returns the names of all declared options, including options declared
+    # by providers.
+    def self.options : Array(String)
+      {{ @type.instance_vars.map(&.name.stringify) }} - INTERNAL_STATE
+    end
+
+    # Sets what *model* costs on *provider*, in USD per million, in place of
+    # the registry's prices. Use it when you pay another price than the list
+    # price, or when the registry has none:
+    #
+    #     CrystalLLM.configure do |config|
+    #       config.price "gpt-5.6-luna", provider: "azure", input: 0.24, output: 1.44
+    #     end
+    #
+    # The prices are `input`, `output`, `cache_read`, and `cache_write` per
+    # million tokens, and `characters`, `audio_seconds`, and `search_units`
+    # per million of those units. Prices you leave out stay as the registry
+    # has them, and so do the batch and long-context rates. A model takes its
+    # prices under the id you call it by, including an id the registry does
+    # not list.
+    #
+    # `Model#pricing`, `Model#price`, and every Cost use the prices from then
+    # on, and a registry refresh keeps them. They belong to the global
+    # configuration: a context raises ConfigurationError.
+    def price(model : String, *, provider : String | Symbol, **prices) : Nil
+      if @copy
+        raise ConfigurationError.new(
+          "Set prices in CrystalLLM.configure: a context cannot price a model differently"
+        )
+      end
+
+      key = {provider.to_s, model}
+      override = Model::Pricing.override(**prices)
+      updated = @prices.dup
+      updated[key] = (@prices[key]? || {} of String => Float64).merge(override)
+      @prices = updated
+      @revision += 1
+    end
+
+    # A copy, as `CrystalLLM.context` makes one, may not set prices.
+    def dup : self
+      copy = super
+      copy.mark_as_copy
+      copy
+    end
+
+    protected def mark_as_copy : Nil
+      @copy = true
+    end
+
+    # The values of the credential options set on this configuration, which
+    # logging replaces before writing a line.
+    #
+    # :nodoc:
+    def secret_values : Array(String)
+      values = [] of String
+      {% for ivar in @type.instance_vars %}
+        {% if ivar.name.stringify =~ /_(key|secret|token)\z/ %}
+          if (value = @{{ ivar.name }}).is_a?(String)
+            values << value
+          end
+        {% end %}
+      {% end %}
+      values
+    end
+
+    # Reads a String-typed option by its runtime name, or nil for an unknown
+    # name or a non-String option. The Crystal analog of ruby_llm's
+    # `config.public_send(option)`, for providers reading their own options.
     def []?(key : String) : String?
       {% begin %}
         case key
@@ -99,36 +373,43 @@ module CrystalLLM
       {% end %}
     end
 
-    # True when the named option is present (non-nil) — provider configuration check.
+    # True when the named option is set (neither nil nor false): the Crystal
+    # analog of ruby_llm's `config.send(requirement)` truthiness check.
     def configured?(key : String) : Bool
-      !self[key]?.nil?
+      {% begin %}
+        case key
+        {% for ivar in @type.instance_vars %}
+          when {{ ivar.name.stringify }}
+            value = @{{ ivar.name }}
+            !value.nil? && value != false
+        {% end %}
+        else false
+        end
+      {% end %}
     end
 
-    # Secure inspect: redacts any property whose name contains "key", "secret", or
-    # "token" (ruby_llm mirrors this by filtering `_key`/`_secret`/`_token` ivars
-    # from `instance_variables`). Generated over the full post-reopen ivar set via
-    # `@type.instance_vars` so provider-added api-key properties are automatically
-    # covered without manual maintenance.
+    # Credentials stay out of console and log output: options whose names end
+    # in `_id`, `_key`, `_secret`, `_token`, `_credential_provider`, or
+    # `_proxy` are left out.
+    #
+    # :nodoc:
     def inspect(io : IO) : Nil
-      io << "#<" << {{@type.name}} << " "
+      io << "#<" << self.class.name
       {% begin %}
-        first = true
-        {% for ivar in @type.instance_vars %}
-          name = {{ ivar.name.stringify }}
-          if first
-            first = false
-          else
-            io << ", "
-          end
-          io << name << "="
-          if name.includes?("key") || name.includes?("secret") || name.includes?("token")
-            io << (@{{ ivar.name }}.nil? ? "nil" : "[REDACTED]")
-          else
-            @{{ ivar.name }}.inspect(io)
-          end
+        {% shown = @type.instance_vars.reject { |ivar| ivar.name.stringify =~ /(_id|_key|_secret|_token|_credential_provider|_proxy)\z/ || ivar.name.stringify == "ssl" } %}
+        {% for ivar, index in shown %}
+          io << {{ index == 0 ? " " : ", " }} << "@" << {{ ivar.name.stringify }} << "="
+          @{{ ivar.name }}.inspect(io)
         {% end %}
       {% end %}
       io << ">"
+    end
+
+    # Whether the *name* environment variable is set to something that means
+    # yes, so that `CRYSTAL_LLM_DEBUG=false` reads as off rather than as
+    # merely set.
+    protected def self.env_says_yes?(name : String) : Bool
+      %w[true 1 yes on].includes?(ENV[name]?.to_s.strip.downcase)
     end
   end
 end

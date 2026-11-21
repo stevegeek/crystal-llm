@@ -1,543 +1,317 @@
 require "./spec_helper"
-require "../src/crystal_llm/models"
+require "./support/fake_providers"
+require "file_utils"
 
-module CrystalLLM
-  describe Models do
-    before_each do
-      Models.reset!
+private def sample_models : CrystalLLM::Models
+  CrystalLLM::Models.new([
+    registry_model("chat-a", "openai", %({"family": "gpt", "modalities": {"input": ["text", "image"], "output": ["text"]},
+      "capabilities": ["vision", "streaming"]})),
+    registry_model("embed-a", "openai", %({"family": "embedding", "modalities": {"input": ["text"], "output": ["embeddings"]}})),
+    registry_model("image-a", "gemini", %({"family": "imagen", "modalities": {"input": ["text"], "output": ["image"]}})),
+    registry_model("voice-a", "gemini", %({"family": "tts", "modalities": {"input": ["text"], "output": ["text", "audio"]}})),
+    registry_model("old-a", "openai", %({"family": "gpt", "unlisted_at": "2026-01-01 00:00:00 UTC"})),
+  ])
+end
+
+private class SpecStore < CrystalLLM::Models::Registry::Store
+  def initialize(@models : Array(CrystalLLM::Model))
+  end
+
+  def read : Array(CrystalLLM::Model)
+    @models
+  end
+end
+
+# Needs no model to moderate, the way a provider with a fixed endpoint does.
+private class SpecModeration < CrystalLLM::Provider
+  def self.model_required?(*, operation : String) : Bool
+    operation != "moderation"
+  end
+end
+
+private class SpecOpenWorld < CrystalLLM::Provider
+  def self.assume_models_exist? : Bool
+    true
+  end
+end
+
+# Ports spec/ruby_llm/models_spec.rb @ ruby_llm 2.2.3.
+describe CrystalLLM::Models do
+  describe "the global registry" do
+    it "loads the bundled registry once" do
+      CrystalLLM.models.should be(CrystalLLM::Models.instance)
+      CrystalLLM.models.all.size.should be > 1000
     end
 
-    describe ".all" do
-      it "returns a non-empty array of Model::Info" do
-        models = Models.all
-        models.should_not be_empty
-        models.first.should be_a(Model::Info)
-      end
+    it "preserves class-level delegation, Enumerable included" do
+      first = CrystalLLM.models.all.first
+      CrystalLLM::Models.all.size.should eq(CrystalLLM.models.all.size)
+      CrystalLLM::Models.first.should be(first)
+      CrystalLLM::Models.find(first.id, provider: first.provider).should be(first)
+      CrystalLLM::Models.count { |model| model.provider == first.provider }
+        .should eq(CrystalLLM::Models.by_provider(first.provider).all.size)
+      CrystalLLM::Models.select(&.supports?(:vision)).should_not be_empty
+      CrystalLLM::Models.chat_models.all.should_not be_empty
+      CrystalLLM::Models.embedding_models.all.should_not be_empty
+      CrystalLLM::Models.listed.size.should eq(CrystalLLM::Models.all.size)
+      CrystalLLM::Models.unlisted.should be_empty
+    end
 
-      it "loads roughly the expected number of models (>=1000)" do
-        Models.all.size.should be >= 1000
+    it "finds a bundled model through its alias" do
+      name, providers = CrystalLLM::Models::Aliases.aliases.find! do |name, providers|
+        providers.any? { |provider, id| CrystalLLM.models.any? { |model| model.id == id && model.provider == provider } }
+      end
+      found = CrystalLLM.models.find(name)
+
+      providers[found.provider]?.should eq(found.id)
+    end
+
+    it "forgets itself on reset" do
+      before = CrystalLLM::Models.instance
+      CrystalLLM::Models.reset!
+      CrystalLLM::Models.instance.should_not be(before)
+    end
+  end
+
+  describe "filters" do
+    it "filters models by provider" do
+      sample_models.by_provider(:openai).map(&.id).should eq(%w[chat-a embed-a])
+      sample_models.by_provider("gemini").map(&.id).should eq(%w[image-a voice-a])
+    end
+
+    it "filters models by family" do
+      sample_models.by_family(:gpt).map(&.id).should eq(%w[chat-a])
+    end
+
+    it "filters by what models produce" do
+      sample_models.chat_models.map(&.id).should eq(%w[chat-a])
+      sample_models.embedding_models.map(&.id).should eq(%w[embed-a])
+      sample_models.image_models.map(&.id).should eq(%w[image-a])
+      sample_models.audio_models.map(&.id).should eq(%w[voice-a])
+    end
+
+    it "chains filters in any order with the same result" do
+      first = sample_models.by_provider(:openai).chat_models.map(&.id)
+      second = sample_models.chat_models.by_provider(:openai).map(&.id)
+      first.should eq(second)
+    end
+
+    it "supports Enumerable methods" do
+      models = sample_models
+      models.map(&.id).size.should eq(4)
+      models.select(&.supports?(:vision)).map(&.id).should eq(%w[chat-a])
+      models.group_by(&.provider).keys.should eq(%w[openai gemini])
+      models.first.id.should eq("chat-a")
+    end
+
+    it "leaves unlisted models out of every listing method but still finds them" do
+      models = sample_models
+      models.all.map(&.id).should_not contain("old-a")
+      models.listed.should eq(models.all)
+      models.unlisted.map(&.id).should eq(%w[old-a])
+      models.by_provider(:openai).unlisted.map(&.id).should eq(%w[old-a])
+      models.by_family(:gpt).find("old-a").unlisted?.should be_true
+      models.all_including_unlisted.size.should eq(5)
+    end
+  end
+
+  describe ".resolve" do
+    it "resolves a model and builds its provider" do
+      CrystalLLM::Provider.register(:alpha, SpecAlphaProvider)
+      CrystalLLM.config.model_registry_store = SpecStore.new([registry_model("alpha-1", "alpha")])
+      CrystalLLM::Models.reset!
+
+      model, provider = CrystalLLM::Models.resolve("alpha-1")
+
+      model.not_nil!.id.should eq("alpha-1")
+      provider.should be_a(SpecAlphaProvider)
+      provider.slug.should eq("alpha")
+      provider.config.should be(CrystalLLM.config)
+    end
+
+    it "resolves to a configured provider when a preferred one is not configured" do
+      CrystalLLM::Provider.register(:openai, SpecAlphaProvider)
+      CrystalLLM::Provider.register(:openrouter, SpecBetaProvider)
+      config = CrystalLLM.config.dup
+      config.spec_beta_api_key = "key"
+      CrystalLLM.config.model_registry_store = SpecStore.new(
+        [registry_model("shared", "openai"), registry_model("shared", "openrouter")]
+      )
+      CrystalLLM::Models.reset!
+
+      model, provider = CrystalLLM.models.resolve("shared", config: config)
+
+      model.not_nil!.provider.should eq("openrouter")
+      provider.should be_a(SpecBetaProvider)
+      provider.config.should be(config)
+    end
+
+    it "requires the provider of a resolved model to be registered" do
+      CrystalLLM.config.model_registry_store = SpecStore.new([registry_model("lonely", "nowhere")])
+      CrystalLLM::Models.reset!
+
+      expect_raises(CrystalLLM::Error, %(Unknown provider: "nowhere". Available providers: )) do
+        CrystalLLM::Models.resolve("lonely")
       end
     end
 
-    describe ".find" do
-      it "finds a known model by id" do
-        model = Models.find("gpt-4o")
-        model.id.should eq("gpt-4o")
-      end
-
-      it "returns a Model::Info" do
-        Models.find("gpt-4o").should be_a(Model::Info)
-      end
-
-      it "raises ModelNotFoundError for an unknown model id" do
-        expect_raises(ModelNotFoundError, /Unknown model: "nonexistent-xyz"/) do
-          Models.find("nonexistent-xyz")
-        end
-      end
-
-      it "raises ModelNotFoundError with helpful refresh guidance" do
-        expect_raises(ModelNotFoundError, /refresh/) do
-          Models.find("nonexistent-xyz")
-        end
-      end
-
-      it "finds a model when provider is specified" do
-        model = Models.find("gpt-4o", "openai")
-        model.id.should eq("gpt-4o")
-        model.provider.should eq("openai")
-      end
-
-      it "raises ModelNotFoundError with provider context when provider given" do
-        expect_raises(ModelNotFoundError, /for provider: "openai"/) do
-          Models.find("nonexistent-xyz", "openai")
-        end
-      end
-
-      it "resolves an alias to its concrete id (no provider)" do
-        # claude-3-5-haiku -> claude-3-5-haiku-20241022 on anthropic
-        model = Models.find("claude-3-5-haiku")
-        model.id.should eq("claude-3-5-haiku-20241022")
-      end
-
-      it "resolves an alias for a specific provider" do
-        model = Models.find("claude-3-5-haiku", "anthropic")
-        model.id.should eq("claude-3-5-haiku-20241022")
-        model.provider.should eq("anthropic")
-      end
-
-      it "prioritizes exact id over alias" do
-        # gpt-4o exists exactly in the registry — should not redirect via alias
-        model = Models.find("gpt-4o")
-        model.id.should eq("gpt-4o")
+    it "requires a provider when assuming the model exists" do
+      expect_raises(ArgumentError, "Provider must be specified if assume_model_exists is true") do
+        CrystalLLM::Models.resolve("anything", assume_model_exists: true)
       end
     end
 
-    describe ".by_provider" do
-      it "returns models for a given provider" do
-        openai_models = Models.by_provider("openai")
-        openai_models.should_not be_empty
-        openai_models.all.each(&.provider.should(eq("openai")))
-      end
+    it "assumes capabilities for an id the registry does not list" do
+      CrystalLLM::Provider.register(:alpha, SpecAlphaProvider)
 
-      it "returns a Models instance" do
-        Models.by_provider("anthropic").should be_a(Models)
-      end
+      model, provider = CrystalLLM::Models.resolve("brand-new", provider: :alpha, assume_model_exists: true)
 
-      it "returns an empty Models for an unknown provider" do
-        Models.by_provider("unknown-provider-xyz").all.should be_empty
+      model.not_nil!.id.should eq("brand-new")
+      model.not_nil!.provider.should eq("alpha")
+      model.not_nil!.metadata.has_key?("warning").should be_true
+      provider.should be_a(SpecAlphaProvider)
+    end
+
+    it "uses registry metadata before assuming" do
+      CrystalLLM::Provider.register(:alpha, SpecAlphaProvider)
+      CrystalLLM.config.model_registry_store = SpecStore.new([registry_model("known", "alpha", %({"context_window": 99}))])
+      CrystalLLM::Models.reset!
+
+      model, _provider = CrystalLLM::Models.resolve("known", provider: :alpha, assume_model_exists: true)
+
+      model.not_nil!.context_window.should eq(99)
+    end
+
+    it "assumes models exist for local providers and providers that say so" do
+      CrystalLLM::Provider.register(:ollama, SpecLocalProvider)
+      CrystalLLM::Provider.register(:open, SpecOpenWorld)
+
+      CrystalLLM::Models.resolve("llama-next", provider: :ollama)[0].not_nil!.id.should eq("llama-next")
+      CrystalLLM::Models.resolve("anything", provider: :open)[0].not_nil!.provider.should eq("open")
+    end
+
+    it "falls back to the default model" do
+      CrystalLLM::Provider.register(:ollama, SpecLocalProvider)
+      CrystalLLM::Models.resolve(nil, provider: :ollama, default_model: "llama-default")[0].not_nil!.id
+        .should eq("llama-default")
+    end
+
+    it "needs no model for an operation the provider runs without one" do
+      CrystalLLM::Provider.register(:moderator, SpecModeration)
+
+      model, provider = CrystalLLM::Models.resolve(nil, provider: :moderator, operation: :moderation)
+      model.should be_nil
+      provider.should be_a(SpecModeration)
+
+      expect_raises(ArgumentError, "moderation does not accept a model") do
+        CrystalLLM::Models.resolve("some-model", provider: :moderator, operation: :moderation)
       end
     end
 
-    describe ".by_family" do
-      it "returns models for a known family" do
-        # Pick whatever family the first model belongs to
-        family = Models.all.first.family.to_s
-        result = Models.by_family(family)
-        result.should_not be_empty
-        result.all.each(&.family.should(eq(family)))
+    it "reports a missing model id as an unknown model" do
+      expect_raises(CrystalLLM::ModelNotFoundError, "Unknown model: nil") { CrystalLLM::Models.resolve(nil) }
+    end
+  end
+
+  describe "loading" do
+    it "uses a valid registry file when one exists" do
+      path = File.tempname("crystal_llm_models", ".json")
+      begin
+        CrystalLLM::Models::Registry::FileStore.new(path).write([registry_model("from-file", "openai")])
+        CrystalLLM.config.model_registry_file = path
+        CrystalLLM::Models.reset!
+
+        CrystalLLM.models.map(&.id).should eq(["from-file"])
+      ensure
+        File.delete?(path)
       end
     end
 
-    describe ".chat_models" do
-      it "returns only chat models" do
-        Models.chat_models.all.each do |info|
-          info.type.should eq("chat")
-        end
-      end
+    it "falls back to the bundle when the registry file is corrupt, with a warning" do
+      path = File.tempname("crystal_llm_models", ".json")
+      begin
+        File.write(path, "{ not json")
+        CrystalLLM.config.model_registry_file = path
+        CrystalLLM::Models.reset!
 
-      it "returns a non-empty Models" do
-        Models.chat_models.should_not be_empty
-      end
-    end
-
-    describe ".embedding_models" do
-      it "returns only embedding-capable models" do
-        Models.embedding_models.all.each do |info|
-          (info.type == "embedding" || info.modalities.output.includes?("embeddings")).should be_true
-        end
-      end
-
-      it "returns a non-empty Models" do
-        Models.embedding_models.should_not be_empty
+        output = capture_log { CrystalLLM.models.all.size.should be > 1000 }
+        output.should contain("Ignoring invalid model registry file #{path}")
+      ensure
+        File.delete?(path)
       end
     end
 
-    describe ".audio_models" do
-      it "returns only audio-capable models" do
-        Models.audio_models.all.each do |info|
-          (info.type == "audio" || info.modalities.output.includes?("audio")).should be_true
-        end
-      end
+    it "prefers the configured store, and ignores an empty one" do
+      CrystalLLM.config.model_registry_store = SpecStore.new([registry_model("from-store", "openai")])
+      CrystalLLM::Models.reset!
+      CrystalLLM.models.map(&.id).should eq(["from-store"])
+
+      CrystalLLM.config.model_registry_store = SpecStore.new([] of CrystalLLM::Model)
+      CrystalLLM::Models.reset!
+      CrystalLLM.models.all.size.should be > 1000
+      CrystalLLM::Models.models_from_store(nil).should be_nil
     end
 
-    describe ".image_models" do
-      it "returns only image-capable models" do
-        Models.image_models.all.each do |info|
-          (info.type == "image" || info.modalities.output.includes?("image")).should be_true
-        end
-      end
-    end
-
-    describe "#each / Enumerable" do
-      it "supports select" do
-        openai = Models.instance.select { |info| info.provider == "openai" }
-        openai.should_not be_empty
-        openai.each(&.provider.should(eq("openai")))
-      end
-
-      it "supports size" do
-        Models.instance.size.should be >= 1000
-      end
-
-      it "supports map" do
-        ids = Models.instance.map(&.id)
-        ids.should_not be_empty
-        ids.first.should be_a(String?)
-      end
-    end
-
-    describe "filter_models (vertexai slash models excluded)" do
-      it "excludes vertexai models with slash in id" do
-        slash_model = Model::Info.build(
-          id: "deepseek-ai/deepseek-v3.1-maas",
-          provider: "vertexai",
-          name: "DeepSeek"
+    it "merges the catalogs providers ship into the registry, keeping only their own models" do
+      path = File.tempname("crystal_llm_provider_models", ".json")
+      begin
+        CrystalLLM::Models::Registry::FileStore.new(path).write(
+          [registry_model("alpha-own", "alpha"), registry_model("smuggled", "openai")]
         )
-        clean_model = Model::Info.build(
-          id: "gemini-2.5-flash",
-          provider: "vertexai",
-          name: "Gemini"
-        )
-        openrouter_slash = Model::Info.build(
-          id: "deepseek-ai/deepseek-v3.1-maas",
-          provider: "openrouter",
-          name: "DeepSeek"
-        )
+        CrystalLLM::Provider.register(:alpha, SpecAlphaProvider, models: path)
+        CrystalLLM.config.model_registry_store = SpecStore.new([registry_model("base", "openai")])
+        CrystalLLM::Models.reset!
 
-        registry = Models.new([slash_model, clean_model, openrouter_slash])
-        registry.by_provider("vertexai").all.map(&.id).should eq(["gemini-2.5-flash"])
-        registry.by_provider("openrouter").all.map(&.id).should eq(["deepseek-ai/deepseek-v3.1-maas"])
+        CrystalLLM::Models.models_from_provider_gems.map(&.id).should eq(["alpha-own"])
+        CrystalLLM.models.map(&.id).should eq(%w[alpha-own base])
+      ensure
+        File.delete?(path)
       end
     end
 
-    describe ".resolve" do
-      it "resolves a known model id and returns Model::Info" do
-        info = Models.resolve("gpt-4o")
-        info.should be_a(Model::Info)
-        info.id.should eq("gpt-4o")
-      end
-
-      it "resolves with provider specified" do
-        info = Models.resolve("gpt-4o", provider: "openai")
-        info.id.should eq("gpt-4o")
-        info.provider.should eq("openai")
-      end
-
-      it "returns a synthetic default when assume_exists is true for unknown model" do
-        info = Models.resolve("my-custom-model", provider: "openai", assume_exists: true)
-        info.id.should eq("my-custom-model")
-        info.provider.should eq("openai")
-      end
-
-      it "raises ArgumentError when assume_exists is true but no provider given" do
-        expect_raises(ArgumentError, /Provider must be specified/) do
-          Models.resolve("my-custom-model", assume_exists: true)
+    describe "#load_from_store" do
+      it "raises when no store is configured" do
+        expect_raises(CrystalLLM::ModelRegistryError, "No model registry store is configured") do
+          sample_models.load_from_store
         end
+      end
+
+      it "replaces the registry with the store contents" do
+        CrystalLLM.config.model_registry_store = SpecStore.new([registry_model("stored", "openai")])
+        models = sample_models
+        models.load_from_store.should be(models)
+        models.map(&.id).should eq(["stored"])
+      end
+    end
+  end
+
+  describe "#save_to_json" do
+    it "saves to and loads from a custom file path" do
+      path = File.tempname("crystal_llm_models", ".json")
+      begin
+        models = sample_models
+        models.save_to_json(path).should be(models)
+
+        saved = JSON.parse(File.read(path)).as_a
+        saved.map(&.["id"].as_s).should eq(%w[chat-a embed-a image-a voice-a])
+        saved.first.as_h.keys.should eq(%w[id name provider family created_at context_window max_output_tokens
+          knowledge_cutoff modalities capabilities pricing metadata])
+
+        loaded = CrystalLLM::Models.new([] of CrystalLLM::Model).load_from_json(path)
+        loaded.map(&.to_h).should eq(models.map(&.to_h))
+      ensure
+        File.delete?(path)
       end
     end
 
-    describe ".refresh!" do
-      # Loads the small models.dev fixture instead of hitting the network.
-      # Stubs existing_models_hook to return [] so refresh! starts from scratch
-      # (no configured providers + empty existing → merged result == fixture models).
-      fixture = File.read(File.join(__DIR__, "fixtures", "models_dev.json"))
-
-      # CRITICAL (offline safety): `refresh!` calls `fetch_provider_models`, which
-      # invokes `list_models` (REAL HTTP) on every registered + CONFIGURED provider.
-      # In the full suite other specs register the real OpenAI provider and
-      # always-configured fakes, so without this the suite would make live API
-      # calls. Clear the registry around each test so the provider-fetch half is a
-      # no-op and these tests stay fully offline; restore it afterward.
-      saved_providers = Provider.providers.dup
-      before_each do
-        saved_providers = Provider.providers.dup
-        Provider.providers.clear
-      end
-      after_each do
-        Provider.providers.clear
-        saved_providers.each { |slug, klass| Provider.register(slug, klass) }
-      end
-
-      it "replaces the registry with models parsed from the (stubbed) fetch" do
-        Models.fetch_hook = -> { JSON.parse(fixture) }
-        Models.existing_models_hook = -> { [] of Model::Info }
-        Models.refresh!
-
-        # A model only present in the fixture is now findable.
-        model = Models.find("gpt-test-mini", "openai")
-        model.id.should eq("gpt-test-mini")
-        model.provider.should eq("openai")
-
-        # The big embedded registry has been replaced by the small fixture set.
-        Models.all.size.should be < 10
+    it "saves to the configured registry file by default" do
+      path = File.tempname("crystal_llm_models", ".json")
+      begin
+        CrystalLLM.config.model_registry_file = path
+        sample_models.save_to_json
+        File.exists?(path).should be_true
       ensure
-        Models.reset!
-      end
-
-      it "maps models.dev provider keys to slugs and skips unmapped providers" do
-        Models.fetch_hook = -> { JSON.parse(fixture) }
-        Models.existing_models_hook = -> { [] of Model::Info }
-        Models.refresh!
-
-        Models.find("claude-test").provider.should eq("anthropic")
-        # google->gemini style mapping is exercised via the map; the unmapped
-        # provider's model must NOT be present.
-        expect_raises(ModelNotFoundError) { Models.find("should-be-skipped") }
-      ensure
-        Models.reset!
-      end
-
-      it "derives capabilities and pricing from models.dev fields" do
-        Models.fetch_hook = -> { JSON.parse(fixture) }
-        Models.existing_models_hook = -> { [] of Model::Info }
-        Models.refresh!
-
-        model = Models.find("gpt-test-mini", "openai")
-        model.function_calling?.should be_true
-        model.structured_output?.should be_true
-        model.supports_vision?.should be_true
-        model.context_window.should eq(128000)
-        model.max_output_tokens.should eq(16384)
-        model.input_price_per_million.should eq(0.15)
-        model.output_price_per_million.should eq(0.6)
-      ensure
-        Models.reset!
-      end
-
-      it "normalizes embedding model modalities to output ['embeddings']" do
-        Models.fetch_hook = -> { JSON.parse(fixture) }
-        Models.existing_models_hook = -> { [] of Model::Info }
-        Models.refresh!
-
-        embed = Models.find("text-embedding-test", "openai")
-        embed.modalities.output.should eq(["embeddings"])
-        embed.type.should eq("embedding")
-      ensure
-        Models.reset!
-      end
-
-      it "keeps the existing registry when the fetch fails" do
-        original_size = Models.all.size
-        Models.fetch_hook = -> { raise IO::Error.new("network down"); JSON.parse("{}") }
-        Models.refresh!
-
-        Models.all.size.should eq(original_size)
-      ensure
-        Models.reset!
-      end
-
-      # models.dev created_at precedence: release_date wins; else last_updated;
-      # else nil (mirrors ruby_llm's `[release_date, last_updated].find(present?)`).
-      it "derives created_at with release_date > last_updated > nil precedence" do
-        Models.fetch_hook = -> { JSON.parse(fixture) }
-        Models.existing_models_hook = -> { [] of Model::Info }
-        Models.refresh!
-
-        # gpt-test-mini has BOTH release_date (2025-01-15) and last_updated
-        # (2025-02-01) — release_date wins.
-        with_both = Models.find("gpt-test-mini", "openai")
-        created = with_both.created_at
-        created.should_not be_nil
-        created.try(&.to_s("%Y-%m-%d")).should eq("2025-01-15")
-
-        # claude-test has ONLY last_updated (2025-03-10) — it is used.
-        only_updated = Models.find("claude-test", "anthropic")
-        only_updated.created_at.try(&.to_s("%Y-%m-%d")).should eq("2025-03-10")
-
-        # text-embedding-test has NEITHER — created_at is nil.
-        Models.find("text-embedding-test", "openai").created_at.should be_nil
-      ensure
-        Models.reset!
-      end
-
-      # ruby_llm 48f851db: models.dev dates arrive as date-prefixes (YYYY-MM-DD,
-      # YYYY-MM, or YYYY), not just full dates. created_at now normalizes them via
-      # Utils.iso_date_prefix_to_utc_midnight_string (Task 1) instead of a bare
-      # "#{date} 00:00:00 UTC" string concat, which would leave a YYYY-MM/YYYY
-      # value unparseable by Info.to_time.
-      it "normalizes YYYY-MM and YYYY-only models.dev dates to a UTC midnight Time" do
-        Models.fetch_hook = -> { JSON.parse(fixture) }
-        Models.existing_models_hook = -> { [] of Model::Info }
-        Models.refresh!
-
-        # release_date "2025-06" (YYYY-MM) -> first of the month
-        month_only = Models.find("gpt-reasoning-options-test", "openai")
-        month_only.created_at.try(&.to_s("%Y-%m-%d")).should eq("2025-06-01")
-
-        # release_date "2023" (YYYY) -> Jan 1st
-        year_only = Models.find("gpt-year-only-date-test", "openai")
-        year_only.created_at.try(&.to_s("%Y-%m-%d")).should eq("2023-01-01")
-      ensure
-        Models.reset!
-      end
-
-      # ruby_llm 3f27b864: `reasoning` capability is granted when EITHER the
-      # `reasoning` flag OR `reasoning_options` is present; reasoning_options
-      # round-trips into metadata and is queryable via Model::Info#reasoning_option*.
-      it "derives reasoning from reasoning_options even when the reasoning flag is false" do
-        Models.fetch_hook = -> { JSON.parse(fixture) }
-        Models.existing_models_hook = -> { [] of Model::Info }
-        Models.refresh!
-
-        model = Models.find("gpt-reasoning-options-test", "openai")
-        model.reasoning?.should be_true
-        model.reasoning_option_values("effort").should eq(["low", "medium", "high"])
-        model.metadata["reasoning_options"]?.should_not be_nil
-      ensure
-        Models.reset!
-      end
-
-      # ruby_llm 3f27b864: xai joins MODELS_DEV_PROVIDER_MAP (was previously
-      # provider-only, unmapped in models.dev merges).
-      it "maps the xai models.dev provider key to the xai slug" do
-        Models.fetch_hook = -> { JSON.parse(fixture) }
-        Models.existing_models_hook = -> { [] of Model::Info }
-        Models.refresh!
-
-        model = Models.find("grok-test", "xai")
-        model.provider.should eq("xai")
-      ensure
-        Models.reset!
-      end
-    end
-
-    describe "#save_to_json / round-trip" do
-      fixture = File.read(File.join(__DIR__, "fixtures", "models_dev.json"))
-
-      it "writes the registry and reads it back identically" do
-        Models.fetch_hook = -> { JSON.parse(fixture) }
-        Models.refresh!
-
-        path = File.tempname("models", ".json")
-        begin
-          Models.save_to_json(path)
-
-          loaded = Models.read_from_json(path)
-          loaded.map(&.id.to_s).sort!.should eq(Models.all.map(&.id.to_s).sort!)
-
-          # A specific model survives the round-trip with its fields intact.
-          reloaded = loaded.find! { |info| info.id == "gpt-test-mini" }
-          reloaded.provider.should eq("openai")
-          reloaded.context_window.should eq(128000)
-          reloaded.input_price_per_million.should eq(0.15)
-          reloaded.function_calling?.should be_true
-        ensure
-          File.delete(path) if File.exists?(path)
-        end
-      ensure
-        Models.reset!
-      end
-
-      it "produces a non-empty JSON array on disk" do
-        path = File.tempname("models", ".json")
-        begin
-          Models.save_to_json(path)
-          content = File.read(path)
-          parsed = JSON.parse(content)
-          parsed.as_a.should_not be_empty
-        ensure
-          File.delete(path) if File.exists?(path)
-        end
-      ensure
-        Models.reset!
-      end
-    end
-
-    # Task 3a: Bedrock region-prefix resolution in Models.find
-    describe "Bedrock region-prefix resolution in .find" do
-      it "prefers the region-prefixed id when bedrock_region is set and a prefixed model exists" do
-        meta_profile = {"inference_types" => JSON::Any.new([JSON::Any.new("INFERENCE_PROFILE")])}
-        unprefixed = Model::Info.build(
-          id: "anthropic.claude-3-5-sonnet-20241022-v2:0", provider: "bedrock",
-          name: "unprefixed", metadata: meta_profile
-        )
-        prefixed = Model::Info.build(
-          id: "us.anthropic.claude-3-5-sonnet-20241022-v2:0", provider: "bedrock",
-          name: "prefixed", metadata: meta_profile
-        )
-
-        registry = Models.new([unprefixed, prefixed])
-        CrystalLLM.config.bedrock_region = "us-east-1"
-
-        begin
-          result = registry.find("anthropic.claude-3-5-sonnet-20241022-v2:0", "bedrock")
-          result.id.should eq("us.anthropic.claude-3-5-sonnet-20241022-v2:0")
-        ensure
-          CrystalLLM.config.bedrock_region = nil
-        end
-      end
-
-      it "falls back to the unprefixed id when no bedrock_region is configured" do
-        meta = {"inference_types" => JSON::Any.new([JSON::Any.new("ON_DEMAND")])}
-        unprefixed = Model::Info.build(
-          id: "anthropic.claude-3-5-sonnet-20241022-v2:0", provider: "bedrock",
-          name: "unprefixed", metadata: meta
-        )
-        prefixed = Model::Info.build(
-          id: "us.anthropic.claude-3-5-sonnet-20241022-v2:0", provider: "bedrock",
-          name: "prefixed",
-          metadata: {"inference_types" => JSON::Any.new([JSON::Any.new("INFERENCE_PROFILE")])}
-        )
-
-        registry = Models.new([unprefixed, prefixed])
-        CrystalLLM.config.bedrock_region = nil
-
-        result = registry.find("anthropic.claude-3-5-sonnet-20241022-v2:0", "bedrock")
-        result.id.should eq("anthropic.claude-3-5-sonnet-20241022-v2:0")
-      end
-
-      it "falls back to the unprefixed id when no prefixed model exists in the registry" do
-        meta = {"inference_types" => JSON::Any.new([JSON::Any.new("ON_DEMAND"), JSON::Any.new("INFERENCE_PROFILE")])}
-        unprefixed = Model::Info.build(
-          id: "anthropic.claude-3-5-sonnet-20241022-v2:0", provider: "bedrock",
-          name: "unprefixed", metadata: meta
-        )
-        registry = Models.new([unprefixed])
-        CrystalLLM.config.bedrock_region = "eu-west-1"
-
-        begin
-          result = registry.find("anthropic.claude-3-5-sonnet-20241022-v2:0", "bedrock")
-          result.id.should eq("anthropic.claude-3-5-sonnet-20241022-v2:0")
-        ensure
-          CrystalLLM.config.bedrock_region = nil
-        end
-      end
-
-      it "does not apply region prefix for ON_DEMAND-only models (no INFERENCE_PROFILE candidate)" do
-        meta = {"inference_types" => JSON::Any.new([JSON::Any.new("ON_DEMAND")])}
-        model = Model::Info.build(
-          id: "anthropic.claude-small-test-v1:0", provider: "bedrock",
-          name: "on-demand", metadata: meta
-        )
-        registry = Models.new([model])
-        CrystalLLM.config.bedrock_region = "us-east-1"
-
-        begin
-          result = registry.find("anthropic.claude-small-test-v1:0", "bedrock")
-          result.id.should eq("anthropic.claude-small-test-v1:0")
-        ensure
-          CrystalLLM.config.bedrock_region = nil
-        end
-      end
-    end
-
-    # Task 3b: load_from_database! with registerable db_source
-    describe "#load_from_database!" do
-      after_each { Models.reset! }
-
-      it "raises NotImplementedError when db_source is not configured" do
-        expect_raises(NotImplementedError, /Models.db_source is not configured/) do
-          Models.instance.load_from_database!
-        end
-      end
-
-      it "replaces the registry with rows from the configured db_source" do
-        stub_model_a = Model::Info.build(id: "db-model-a", provider: "openai", name: "DB Model A")
-        stub_model_b = Model::Info.build(id: "db-model-b", provider: "anthropic", name: "DB Model B")
-
-        Models.db_source = -> { [stub_model_a, stub_model_b] of Model::Info }
-        Models.instance.load_from_database!
-
-        Models.all.map(&.id).should contain("db-model-a")
-        Models.all.map(&.id).should contain("db-model-b")
-        Models.all.size.should eq(2)
-      end
-
-      it "reset! clears the db_source hook" do
-        Models.db_source = -> { [] of Model::Info }
-        Models.reset!
-        # After reset!, db_source is nil so NotImplementedError fires again.
-        expect_raises(NotImplementedError) do
-          Models.instance.load_from_database!
-        end
-      end
-    end
-
-    describe "Aliases" do
-      it "resolves a known alias without provider" do
-        Aliases.resolve("claude-3-5-haiku").should_not eq("claude-3-5-haiku")
-      end
-
-      it "resolves a known alias with a provider" do
-        Aliases.resolve("claude-3-5-haiku", "anthropic").should eq("claude-3-5-haiku-20241022")
-      end
-
-      it "returns the original id when alias is unknown" do
-        Aliases.resolve("definitely-not-an-alias-xyz").should eq("definitely-not-an-alias-xyz")
-      end
-
-      it "returns the original id when alias exists but provider has no entry" do
-        Aliases.resolve("claude-3-5-haiku", "unknown-provider").should eq("claude-3-5-haiku")
+        File.delete?(path)
       end
     end
   end

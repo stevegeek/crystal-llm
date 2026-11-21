@@ -1,166 +1,116 @@
 require "../spec_helper"
-require "../../src/crystal_llm/model/pricing_category"
 
-private def json(hash : Hash) : Hash(String, JSON::Any)
-  JSON.parse(hash.to_json).as_h
+private def category(text : String) : CrystalLLM::Model::PricingCategory
+  CrystalLLM::Model::PricingCategory.new(json_hash(text))
 end
 
 describe CrystalLLM::Model::PricingCategory do
-  describe "#initialize" do
-    it "builds no tiers from empty data" do
-      cat = CrystalLLM::Model::PricingCategory.new
-      cat.standard.should be_nil
-      cat.batch.should be_nil
+  it "builds the tiers that have prices" do
+    pricing = category(%({"standard": {"input_per_million": 3, "output_per_million": 15},
+      "batch": {"input_per_million": 1.5}, "long_context": {"input_per_million": null}}))
+
+    pricing.standard.not_nil!.input_per_million.should eq(3.0)
+    pricing.batch.not_nil!.input_per_million.should eq(1.5)
+    pricing.long_context.should be_nil
+    pricing.long_context_threshold.should be_nil
+  end
+
+  it "reads the standard-tier prices" do
+    pricing = category(%({"standard": {"input_per_million": 3, "output_per_million": 15,
+      "cache_read_input_per_million": 0.3, "cache_write_input_per_million": 3.75, "reasoning_output_per_million": 20}}))
+
+    pricing.input.should eq(3.0)
+    pricing.output.should eq(15.0)
+    pricing.cache_read_input.should eq(0.3)
+    pricing.cache_write_input.should eq(3.75)
+    pricing.reasoning_output.should eq(20.0)
+  end
+
+  it "is empty without data" do
+    pricing = CrystalLLM::Model::PricingCategory.new
+    pricing.standard.should be_nil
+    pricing.input.should be_nil
+    pricing.tier_for(1_000_000).should be_nil
+    pricing.to_h.should be_empty
+  end
+
+  describe "#tier_for" do
+    it "uses long-context rates above the threshold only" do
+      pricing = category(%({"standard": {"input_per_million": 5}, "long_context": {"input_per_million": 10},
+        "long_context_threshold": "272000"}))
+
+      pricing.long_context_threshold.should eq(272_000)
+      pricing.tier_for(272_000).should be(pricing.standard)
+      pricing.tier_for(272_001).should be(pricing.long_context)
     end
 
-    it "builds a standard tier from wire data" do
-      cat = CrystalLLM::Model::PricingCategory.new(json({
-        "standard" => {"input_per_million" => 3.0, "output_per_million" => 15.0},
-      }))
-      cat.standard.should_not be_nil
-      cat.batch.should be_nil
+    it "picks the tier of the largest context size the prompt exceeds" do
+      pricing = category(%({"standard": {"input_per_million": 1},
+        "context_tiers": [[1000, {"input_per_million": 2}], [5000, {"input_per_million": 4}]]}))
+
+      pricing.tier_for(1_000).not_nil!.input_per_million.should eq(1.0)
+      pricing.tier_for(1_001).not_nil!.input_per_million.should eq(2.0)
+      pricing.tier_for(9_000).not_nil!.input_per_million.should eq(4.0)
     end
 
-    it "builds both standard and batch tiers" do
-      cat = CrystalLLM::Model::PricingCategory.new(json({
-        "standard" => {"input_per_million" => 3.0},
-        "batch"    => {"input_per_million" => 1.5},
-      }))
-      cat.standard.should_not be_nil
-      cat.batch.should_not be_nil
-    end
+    it "keeps explicit long-context rates over a context tier of the same size" do
+      pricing = category(%({"standard": {"input_per_million": 1}, "long_context": {"input_per_million": 9},
+        "long_context_threshold": 1000, "context_tiers": [[1000, {"input_per_million": 2}]]}))
 
-    it "treats an all-zero/nil tier as empty" do
-      cat = CrystalLLM::Model::PricingCategory.new(json({
-        "standard" => {"input_per_million" => 0.0, "output_per_million" => 0.0},
-        "batch"    => {} of String => Float64,
-      }))
-      cat.standard.should be_nil
-      cat.batch.should be_nil
-    end
-
-    it "accepts already-built tiers via the keyword constructor" do
-      tier = CrystalLLM::Model::PricingTier.new({"input_per_million" => 2.0.as(Float64?)})
-      cat = CrystalLLM::Model::PricingCategory.new(standard: tier)
-      cat.standard.should be(tier)
-      cat.batch.should be_nil
+      pricing.tier_for(2_000).not_nil!.input_per_million.should eq(9.0)
     end
   end
 
-  describe "delegating accessors" do
-    it "reads input and output from the standard tier" do
-      cat = CrystalLLM::Model::PricingCategory.new(json({
-        "standard" => {"input_per_million" => 3.0, "output_per_million" => 15.0},
-      }))
-      cat.input.should eq(3.0)
-      cat.output.should eq(15.0)
+  it "returns its tiers and threshold, omitting what is absent" do
+    pricing = category(%({"standard": {"input_per_million": 5}, "long_context": {"input_per_million": 10},
+      "long_context_threshold": 272000, "context_tiers": [[1000, {"input_per_million": 2}]]}))
+
+    pricing.to_h.should eq(json_hash(%({"standard": {"input_per_million": 5},
+      "long_context": {"input_per_million": 10}, "long_context_threshold": 272000})))
+  end
+
+  describe ".long_context_from_cost" do
+    it "reads the first context tier" do
+      cost = json_hash(%({"input": 5, "tiers": [
+        {"input": 1, "tier": {"type": "volume", "size": 5}},
+        {"input": 10, "output": 45, "cache_read": 1, "tier": {"type": "context", "size": 272000}}]}))
+
+      rates, threshold = CrystalLLM::Model::PricingCategory.long_context_from_cost(cost)
+      rates.should eq(json_hash(
+        %({"input_per_million": 10, "output_per_million": 45, "cache_read_input_per_million": 1})
+      ))
+      threshold.should eq(272_000)
     end
 
-    it "returns nil for accessors when there is no standard tier" do
-      cat = CrystalLLM::Model::PricingCategory.new
-      cat.input.should be_nil
-      cat.output.should be_nil
-      cat.cache_read_input.should be_nil
-      cat.cache_write_input.should be_nil
-      cat.reasoning_output.should be_nil
+    it "falls back to context_over_200k" do
+      rates, threshold = CrystalLLM::Model::PricingCategory.long_context_from_cost(
+        json_hash(%({"context_over_200k": {"input": 6, "output": 22.5}}))
+      )
+      rates.should eq(json_hash(%({"input_per_million": 6, "output_per_million": 22.5})))
+      threshold.should eq(200_000)
     end
 
-    it "reads cache_read_input directly" do
-      cat = CrystalLLM::Model::PricingCategory.new(json({
-        "standard" => {"cache_read_input_per_million" => 0.3},
-      }))
-      cat.cache_read_input.should eq(0.3)
-    end
-
-    it "falls back to cached_input_per_million for cache_read_input" do
-      cat = CrystalLLM::Model::PricingCategory.new(json({
-        "standard" => {"cached_input_per_million" => 0.25},
-      }))
-      cat.cache_read_input.should eq(0.25)
-    end
-
-    it "reads cache_write_input directly" do
-      cat = CrystalLLM::Model::PricingCategory.new(json({
-        "standard" => {"cache_write_input_per_million" => 3.75},
-      }))
-      cat.cache_write_input.should eq(3.75)
-    end
-
-    it "falls back to cache_creation_input_per_million for cache_write_input" do
-      cat = CrystalLLM::Model::PricingCategory.new(json({
-        "standard" => {"cache_creation_input_per_million" => 3.5},
-      }))
-      cat.cache_write_input.should eq(3.5)
-    end
-
-    it "reads reasoning_output" do
-      cat = CrystalLLM::Model::PricingCategory.new(json({
-        "standard" => {"reasoning_output_per_million" => 60.0},
-      }))
-      cat.reasoning_output.should eq(60.0)
+    it "finds nothing in a cost without a context tier" do
+      CrystalLLM::Model::PricingCategory.long_context_from_cost(nil).should eq({nil, nil})
+      CrystalLLM::Model::PricingCategory.long_context_from_cost(json_hash(%({"input": 5}))).should eq({nil, nil})
+      CrystalLLM::Model::PricingCategory.long_context_from_cost(
+        json_hash(%({"tiers": [{"tier": {"type": "context", "size": 10}}]}))
+      ).should eq({nil, nil})
     end
   end
 
-  describe "aliases" do
-    it "cached_input mirrors cache_read_input" do
-      cat = CrystalLLM::Model::PricingCategory.new(json({
-        "standard" => {"cache_read_input_per_million" => 0.3},
-      }))
-      cat.cached_input.should eq(cat.cache_read_input)
-      cat.cached_input.should eq(0.3)
-    end
+  describe ".context_tiers_from_cost" do
+    it "lists every context tier that has a size and rates" do
+      cost = json_hash(%({"tiers": [
+        {"input": 2, "tier": {"type": "context", "size": 1000}},
+        {"input": 3, "tier": {"type": "context"}},
+        {"tier": {"type": "context", "size": 3000}},
+        {"input": 4, "tier": {"type": "context", "size": 5000}}]}))
 
-    it "cache_creation_input mirrors cache_write_input" do
-      cat = CrystalLLM::Model::PricingCategory.new(json({
-        "standard" => {"cache_write_input_per_million" => 3.75},
-      }))
-      cat.cache_creation_input.should eq(cat.cache_write_input)
-      cat.cache_creation_input.should eq(3.75)
-    end
-  end
-
-  describe "#[]" do
-    it "returns standard for any non-batch key" do
-      cat = CrystalLLM::Model::PricingCategory.new(json({
-        "standard" => {"input_per_million" => 3.0},
-        "batch"    => {"input_per_million" => 1.5},
-      }))
-      cat["standard"].should be(cat.standard)
-      cat["anything"].should be(cat.standard)
-      cat[:standard].should be(cat.standard)
-    end
-
-    it "returns batch for the batch key" do
-      cat = CrystalLLM::Model::PricingCategory.new(json({
-        "standard" => {"input_per_million" => 3.0},
-        "batch"    => {"input_per_million" => 1.5},
-      }))
-      cat["batch"].should be(cat.batch)
-      cat[:batch].should be(cat.batch)
-    end
-  end
-
-  describe "#to_h" do
-    it "is empty when no tiers are present" do
-      CrystalLLM::Model::PricingCategory.new.to_h.should be_empty
-    end
-
-    it "includes only the present tiers" do
-      cat = CrystalLLM::Model::PricingCategory.new(json({
-        "standard" => {"input_per_million" => 3.0},
-        "batch"    => {"input_per_million" => 1.5},
-      }))
-      h = cat.to_h
-      h.keys.should eq(["standard", "batch"])
-      h["standard"][CrystalLLM::Model::PricingTier::Attribute::InputPerMillion].should eq(3.0)
-      h["batch"][CrystalLLM::Model::PricingTier::Attribute::InputPerMillion].should eq(1.5)
-    end
-
-    it "omits the batch key when batch is absent" do
-      cat = CrystalLLM::Model::PricingCategory.new(json({
-        "standard" => {"input_per_million" => 3.0},
-      }))
-      cat.to_h.keys.should eq(["standard"])
+      CrystalLLM::Model::PricingCategory.context_tiers_from_cost(cost).should eq([
+        {1000_i64, json_hash(%({"input_per_million": 2}))},
+        {5000_i64, json_hash(%({"input_per_million": 4}))},
+      ])
     end
   end
 end

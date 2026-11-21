@@ -1,79 +1,142 @@
+# ported from lib/ruby_llm.rb @ ruby_llm 2.2.3
+#
 # CrystalLLM — a delightful Crystal interface to modern AI language models.
 #
-# A faithful port of ruby_llm (crmne/ruby_llm). The public API mirrors the gem:
-# `CrystalLLM.chat`, `.embed`, `.paint`, `.transcribe`, `.moderate`,
-# `.configure`, `.context`, `.models`. See docs/specs for the porting design.
+# A faithful port of ruby_llm (crmne/ruby_llm). The public API mirrors the gem;
+# see PORTING.md for the porting conventions.
+#
+# TODO(2.0 port): this file requires ONLY the sources already ported to
+# ruby_llm 2.2.3. Sources still at 1.16.0 stay on disk, unrequired, until they
+# are ported; add each back here when it is.
 require "./crystal_llm/version"
-require "./crystal_llm/sse"
-require "./crystal_llm/model/modalities"
-require "./crystal_llm/model/pricing_category"
-require "./crystal_llm/model/pricing_tier"
 require "./crystal_llm/error"
-require "./crystal_llm/error_middleware"
+require "./crystal_llm/support/fiber_local"
+require "./crystal_llm/support/json_value"
+require "./crystal_llm/support/cancellation"
+require "./crystal_llm/support/deprecated_enumerable"
+require "./crystal_llm/support/deprecated_job_predicates"
+require "./crystal_llm/support/deprecator"
+require "./crystal_llm/support/inspectable"
+require "./crystal_llm/support/instrumentation"
+require "./crystal_llm/support/process_cache"
+require "./crystal_llm/support/progress_reporter"
+require "./crystal_llm/support/utils"
+require "./crystal_llm/files/mime_type"
+require "./crystal_llm/files/saving"
 require "./crystal_llm/configuration"
-require "./crystal_llm/mime_type"
-require "./crystal_llm/attachment"
-require "./crystal_llm/content"
 require "./crystal_llm/tokens"
-require "./crystal_llm/tool_call"
-require "./crystal_llm/message"
-require "./crystal_llm/chunk"
-require "./crystal_llm/thinking"
-require "./crystal_llm/deprecator"
-require "./crystal_llm/context"
-require "./crystal_llm/stream_accumulator"
-require "./crystal_llm/schema"
-require "./crystal_llm/model/pricing"
-require "./crystal_llm/model/info"
 require "./crystal_llm/cost"
 require "./crystal_llm/model"
-require "./crystal_llm/tool"
-require "./crystal_llm/tool_concurrency"
-require "./crystal_llm/embedding"
-require "./crystal_llm/image"
-require "./crystal_llm/moderation"
-require "./crystal_llm/transcription"
-require "./crystal_llm/utils"
-require "./crystal_llm/connection"
-require "./crystal_llm/streaming"
-require "./crystal_llm/provider"
 require "./crystal_llm/models"
-require "./crystal_llm/provider_completion"
-require "./crystal_llm/provider_media"
-require "./crystal_llm/providers/openai"
-require "./crystal_llm/providers/anthropic"
-require "./crystal_llm/providers/gemini"
-require "./crystal_llm/providers/deepseek"
-require "./crystal_llm/providers/mistral"
-require "./crystal_llm/providers/ollama"
-require "./crystal_llm/providers/openrouter"
-require "./crystal_llm/providers/perplexity"
-require "./crystal_llm/providers/gpustack"
-require "./crystal_llm/providers/xai"
-require "./crystal_llm/providers/azure"
-require "./crystal_llm/providers/bedrock"
-require "./crystal_llm/providers/vertexai"
-require "./crystal_llm/chat"
-require "./crystal_llm/instrumentation"
-require "./crystal_llm/agent"
-require "./crystal_llm/facade"
+require "./crystal_llm/accounting/usage"
+require "./crystal_llm/forward_declarations"
 
 module CrystalLLM
   @@config : Configuration? = nil
   @@logger : ::Log? = nil
+  @@deprecator : Support::Deprecator? = nil
 
-  # The global configuration. `CrystalLLM.config.openai_api_key = "..."`.
-  def self.config : Configuration
-    @@config ||= Configuration.new
+  # :nodoc:
+  def self.deprecator : Support::Deprecator
+    @@deprecator ||= Support::Deprecator.new
   end
 
-  # Yields the global configuration for block-style setup.
+  # Emits the instrumentation event *name* around the block and returns the
+  # block's value. See `Support::Instrumentation.instrument`.
+  #
+  # :nodoc:
+  def self.instrument(name : String, payload : Support::Instrumentation::Payload? = nil, *,
+                      config : Configuration? = nil, **attributes,
+                      &block : Support::Instrumentation::Payload -> T) : T forall T
+    Support::Instrumentation.instrument(name, payload, **attributes, config: config, &block)
+  end
+
+  # :nodoc:
+  def self.instrument(name : String, payload : Support::Instrumentation::Payload? = nil, *,
+                      config : Configuration? = nil, **attributes) : Nil
+    Support::Instrumentation.instrument(name, payload, **attributes, config: config)
+  end
+
+  # Attributes the usage of every operation run inside the block to *owner*,
+  # a record of your application that includes `Accounting::Usage::Owner`.
+  def self.with_owner(owner : Accounting::Usage::Owner?, &)
+    Accounting::Usage.with_owner(owner) { yield }
+  end
+
+  # :nodoc:
+  def self.with_usage_owner(owner : Accounting::Usage::Owner?, &)
+    deprecator.deprecate("CrystalLLM.with_usage_owner", replacement: "CrystalLLM.with_owner", removal: "3.0")
+    with_owner(owner) { yield }
+  end
+
+  # Returns the Models registry, used to browse, find, and refresh model
+  # metadata.
+  #
+  #     CrystalLLM.models.find("claude-haiku-4-5")
+  #     CrystalLLM.models.refresh
+  def self.models : Models
+    Models.instance
+  end
+
+  # Yields the global configuration for block-style setup. Call this once at
+  # startup to set API keys and defaults.
+  #
+  #     CrystalLLM.configure do |config|
+  #       config.openai_api_key = ENV["OPENAI_API_KEY"]?
+  #     end
   def self.configure(&) : Nil
     yield config
   end
 
-  # The memoized logger: the configured `Log`, or a default `CrystalLLM` logger.
-  def self.logger : ::Log
-    @@logger ||= config.logger || ::Log.for("CrystalLLM")
+  # Returns the global Configuration instance.
+  def self.config : Configuration
+    @@config ||= Configuration.new
   end
+
+  # The configured logger, or one built from `Configuration#log_file` and
+  # `Configuration#log_level`.
+  #
+  # :nodoc:
+  def self.logger : ::Log
+    config.logger || (@@logger ||= build_logger)
+  end
+
+  private def self.build_logger : ::Log
+    destination = config.log_file
+    io = destination.is_a?(String) ? File.open(destination, "a") : destination
+    backend = ::Log::IOBackend.new(io, dispatcher: ::Log::DispatchMode::Sync)
+    ::Log.new("CrystalLLM", backend, config.log_level)
+  end
+
+  # TODO(2.0 port): restore when their subjects are ported — the rest of
+  # ruby_llm.rb's module-level entry points, each a one-line delegation:
+  #
+  #   context { |config| }   -> Context.new(config.dup), yielding the copy first
+  #   workflow(name, id:, metadata:) { |workflow| } -> Workflow.new(...).run
+  #   chat(...)              -> Chat.new(...)
+  #   count_tokens(text, model:, provider:) -> chat(...).count_tokens(text)
+  #   tokenize(...)          -> Tokenization.tokenize(...)
+  #   batch(chats)           -> Batch.submit(chats)
+  #   embed(...)             -> Embedding.embed(...)
+  #   embed_later(text, model:, provider:, dimensions:) -> EmbeddingRequest.new(...)
+  #   moderate(...)          -> Moderation.moderate(...)
+  #   research(...) / research_later(...) -> ResearchJob
+  #   paint(...)             -> Image.paint(...)
+  #   animate(...) / animate_later(...) -> Video.animate / VideoJob.animate_later
+  #   speak(...)             -> Speech.speak(...)
+  #   transcribe(...)        -> Transcription.transcribe(...)
+  #   ocr(...)               -> OCR.ocr(...)
+  #   rerank(...)            -> Rerank.rerank(...)
+  #   upload(...) / download(...) -> UploadedFile.upload / UploadedFile.download
+  #   cache(...)             -> CachedContent.create(...)
+  #   render_prompt(name, **locals) -> Prompt.render(name, **locals)
+  #   mcp(...)               -> MCP.define(...).new
+  #   judge(...)             -> Judge.judge(...)
+  #   sandbox                -> Sandbox.resolve(config.sandbox, backend: config.sandbox_backend)
+  #   providers              -> Provider.providers.values
+  #
+  # and the provider registrations (`Provider.register :openai, Providers::OpenAI`,
+  # ...), which each provider file performs when it is required. The 1.16.0
+  # versions of chat/models/providers/context live in the unrequired
+  # `crystal_llm/facade.cr` and `crystal_llm/provider_media.cr`.
 end
