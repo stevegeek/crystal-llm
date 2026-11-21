@@ -1,5 +1,8 @@
 require "./spec_helper"
 require "./support/fake_provider"
+require "./support/judge_helpers"
+
+private NO_QUESTIONS = {} of String => CrystalLLM::Judge::Question
 
 # Implements the seams of every operation FakeLLM::Chat leaves out, in a
 # wire format of its own: each operation posts a JSON object (or a form) to
@@ -142,11 +145,14 @@ private class ProtocolSpecFull < FakeLLM::Chat
     CrystalLLM::Rerank.new(results: [] of CrystalLLM::Rerank::Result, model: "#{model}:#{documents.size}")
   end
 
-  def render_judgment_payload(input : JSON::Any | String | Nil, *, questions : Payload, model : String?,
+  # Sends each question as its type.
+  def render_judgment_payload(input : JSON::Any | String | Nil, *,
+                              questions : Hash(String, CrystalLLM::Judge::Question), model : String?,
                               with attachments : Array(CrystalLLM::Attachment) = [] of CrystalLLM::Attachment,
                               provider_options : Payload = Payload.new) : Payload
     names = attachments.empty? ? nil : attachments.map(&.filename)
-    compact(json(model: model, input: input, questions: questions, attachments: names)).merge(provider_options)
+    rendered = questions.transform_values(&.type)
+    compact(json(model: model, input: input, questions: rendered, attachments: names)).merge(provider_options)
   end
 
   def judgment_url : String
@@ -154,7 +160,7 @@ private class ProtocolSpecFull < FakeLLM::Chat
   end
 
   def parse_judgment_response(response : CrystalLLM::Transport::Response, *,
-                              questions : Payload) : CrystalLLM::Judgment
+                              questions : Hash(String, CrystalLLM::Judge::Question)) : CrystalLLM::Judgment
     CrystalLLM::Judgment.new(answers: {} of String => CrystalLLM::Judgment::Answer,
       model: "#{response.body["model"].as_s}:#{questions.keys.join(",")}")
   end
@@ -499,7 +505,7 @@ private UNSUPPORTED_CALLS = {
   "transcribe"    => ->(protocol : CrystalLLM::Protocol) { protocol.transcribe(IO::Memory.new("a"), model: "x", language: nil); nil },
   "ocr"           => ->(protocol : CrystalLLM::Protocol) { protocol.ocr(IO::Memory.new("a"), model: "x"); nil },
   "rerank"        => ->(protocol : CrystalLLM::Protocol) { protocol.rerank("q", %w[a], model: "x"); nil },
-  "judge"         => ->(protocol : CrystalLLM::Protocol) { protocol.judge("hi", questions: CrystalLLM::Protocol::Payload.new, model: "x"); nil },
+  "judge"         => ->(protocol : CrystalLLM::Protocol) { protocol.judge("hi", questions: NO_QUESTIONS, model: "x"); nil },
   "cache_content" => ->(protocol : CrystalLLM::Protocol) { protocol.cache_content("text", model: "x"); nil },
   "find_cache"    => ->(protocol : CrystalLLM::Protocol) { protocol.find_cache("name"); nil },
   "delete_cache"  => ->(protocol : CrystalLLM::Protocol) { protocol.delete_cache("name"); nil },
@@ -588,9 +594,9 @@ describe CrystalLLM::Protocol do
       seam("render_rerank_payload") { bare.render_rerank_payload("q", %w[a], model: "x") }
       seam("rerank_url") { bare.rerank_url }
       seam("parse_rerank_response") { bare.parse_rerank_response(response, model: "x") }
-      seam("render_judgment_payload") { bare.render_judgment_payload("hi", questions: json_hash("{}"), model: "x") }
+      seam("render_judgment_payload") { bare.render_judgment_payload("hi", questions: NO_QUESTIONS, model: "x") }
       seam("judgment_url") { bare.judgment_url }
-      seam("parse_judgment_response") { bare.parse_judgment_response(response, questions: json_hash("{}")) }
+      seam("parse_judgment_response") { bare.parse_judgment_response(response, questions: NO_QUESTIONS) }
       seam("render_count_tokens_payload") do
         bare.render_count_tokens_payload(no_messages, tools: FakeLLM.tools, model: FakeLLM.model)
       end
@@ -1899,7 +1905,7 @@ describe CrystalLLM::Protocol do
   describe "#judge" do
     it "posts the input and the questions, and hands the questions to the parser" do
       FakeLLM.with_server(FakeLLM.json({model: "fake-judge"})) do |provider, requests|
-        questions = json_hash(%({"polite": {"type": "boolean"}, "tone": {"type": "string"}}))
+        questions = JudgeSpec.questions(%({"polite": {"type": "probability"}, "tone": {"type": "choice", "options": {"warm": null}}}))
 
         judgment = ProtocolSpecFull.new(provider).judge("Thanks a lot", questions: questions, model: "fake-judge",
           with: io_attachment("png", "photo.png"), provider_options: json_hash(%({"strict": true})))
@@ -1907,7 +1913,7 @@ describe CrystalLLM::Protocol do
         judgment.model.should eq("fake-judge:polite,tone")
         requests.first.resource.should eq("/v1/judgments")
         body(requests.first).should eq(JSON.parse(%({"model": "fake-judge", "input": "Thanks a lot",
-          "questions": {"polite": {"type": "boolean"}, "tone": {"type": "string"}},
+          "questions": {"polite": "probability", "tone": "choice"},
           "attachments": ["photo.png"], "strict": true})))
         entries_of(judgment).map { |entry| {entry.operation, entry.status} }.should eq([{"judgment", "succeeded"}])
       end
@@ -1915,7 +1921,7 @@ describe CrystalLLM::Protocol do
 
     it "takes JSON input" do
       FakeLLM.with_server(FakeLLM.json({model: "fake-judge"})) do |provider, requests|
-        ProtocolSpecFull.new(provider).judge(JSON.parse(%({"reply": "Thanks"})), questions: json_hash("{}"),
+        ProtocolSpecFull.new(provider).judge(JSON.parse(%({"reply": "Thanks"})), questions: NO_QUESTIONS,
           model: "fake-judge")
 
         body(requests.first)["input"].should eq(JSON.parse(%({"reply": "Thanks"})))

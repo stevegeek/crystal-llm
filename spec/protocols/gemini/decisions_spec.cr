@@ -1,4 +1,5 @@
 require "../interactions_helper"
+require "../../support/judge_helpers"
 
 private def j(text : String) : JSON::Any
   InteractionsSpec.json(text)
@@ -31,7 +32,7 @@ end
 private def render(input : JSON::Any | String | Nil = "Help", *, questions : String = QUESTIONS,
                    with attachments : Array(CrystalLLM::Attachment) = [] of CrystalLLM::Attachment,
                    provider_options : String = "{}") : JSON::Any
-  JSON::Any.new(protocol.render_judgment_payload(input, questions: j(questions).as_h, model: MODEL,
+  JSON::Any.new(protocol.render_judgment_payload(input, questions: JudgeSpec.questions(questions), model: MODEL,
     with: attachments, provider_options: j(provider_options).as_h))
 end
 
@@ -42,7 +43,7 @@ end
 
 private def parse(body : JSON::Any | String, questions : String = QUESTIONS) : CrystalLLM::Judgment
   response = CrystalLLM::Transport::Response.new(status: 200, body: body)
-  protocol.parse_judgment_response(response, questions: j(questions).as_h)
+  protocol.parse_judgment_response(response, questions: JudgeSpec.questions(questions))
 end
 
 # BODY with its answers changed by a block that receives them.
@@ -53,8 +54,7 @@ private def body(&) : JSON::Any
 end
 
 # Ports spec/ruby_llm/protocols/gemini/decisions_spec.rb @ ruby_llm 2.2.3.
-# A question is its definition until `Judge::Question` is ported: the Hash a
-# resolved question holds, keyed by its name.
+# Questions are built from their definitions with `JudgeSpec.questions`.
 describe CrystalLLM::Protocols::Gemini::Decisions do
   it "renders named questions with the Decisions vocabulary" do
     protocol.judgment_url.should eq("decisions")
@@ -69,7 +69,7 @@ describe CrystalLLM::Protocols::Gemini::Decisions do
   end
 
   it "names the model once however it is given" do
-    payload = protocol.render_judgment_payload("Help", questions: j(QUESTIONS).as_h, model: "models/#{MODEL}")
+    payload = protocol.render_judgment_payload("Help", questions: JudgeSpec.questions(QUESTIONS), model: "models/#{MODEL}")
 
     payload["model"].should eq("models/#{MODEL}")
   end
@@ -198,7 +198,7 @@ describe CrystalLLM::Protocols::Gemini::Decisions do
   it "matches reordered answers to declared question and option names" do
     response = CrystalLLM::Transport::Response.new(status: 200, body: j(BODY))
 
-    judgment = protocol.parse_judgment_response(response, questions: j(QUESTIONS).as_h)
+    judgment = protocol.parse_judgment_response(response, questions: JudgeSpec.questions(QUESTIONS))
 
     judgment.answers.keys.should eq(%w[urgent team severity])
     urgent = judgment["urgent"].as(CrystalLLM::Probability)
@@ -258,7 +258,7 @@ describe CrystalLLM::Protocols::Gemini::Decisions do
     invalid.each do |invalid_body|
       response = CrystalLLM::Transport::Response.new(status: 200, body: invalid_body)
       error = expect_raises(CrystalLLM::Error, /Gemini Decisions returned an invalid judgment/) do
-        protocol.parse_judgment_response(response, questions: j(QUESTIONS).as_h)
+        protocol.parse_judgment_response(response, questions: JudgeSpec.questions(QUESTIONS))
       end
       error.response.should be(response)
     end

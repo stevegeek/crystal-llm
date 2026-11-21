@@ -87,13 +87,11 @@ module CrystalLLM
       {model: model, answers: answers.keys}
     end
 
-    # TODO(2.0 port): needs Judge (judge.rb, judge/question.rb) — *questions*
-    # is a Hash of `Judge::Question` in ruby_llm, built by `Judge.judge` and
-    # `CrystalLLM.judge`. Until Judge is ported it is the rendered form the
-    # protocols take: each question's name mapped to its definition.
+    # *questions* maps each question's name to the resolved question, as
+    # `Judge#judge` builds them.
     #
     # :nodoc:
-    def self.judge(input : JSON::Any | String | Nil, *, questions : Protocol::Payload, with sources = nil,
+    def self.judge(input : JSON::Any | String | Nil, *, questions : Hash(String, Judge::Question), with sources = nil,
                    model : String? = nil, provider : String | Symbol | Nil = nil, context : Context? = nil,
                    assume_model_exists : Bool = false, provider_options = nil, metadata = nil,
                    owner : Accounting::Usage::Owner? = nil) : Judgment

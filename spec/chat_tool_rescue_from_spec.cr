@@ -6,14 +6,19 @@ require "./support/chat_helpers"
 # has those that need none, and the Tool-level forms of these). ruby_llm
 # stubs `provider.complete`; these examples script the provider instead.
 # Handlers are declared when a class is defined, so each example has its
-# own tool class. Not ported: "validates its arguments as Agent.rescue_from
-# does" and "leaves a call you make yourself to you" (no chat; the first is
-# a compile error here), "handles an exception from resume" and "resumes
-# with the model arguments as keywords" (Task is not ported yet), the
-# `:threads` form of "sends the handler result to the model" (Crystal runs
-# tool calls concurrently only as fibers: "threads" raises ArgumentError),
-# and the "MCP tools" and "code execution" groups (MCP and CodeExecution
-# are not ported yet).
+# own tool class, and each MCP example its own MCP class; the parent class
+# reopened after its subclass stands in for `parent.rescue_from` called
+# later. `resume` receives the model's arguments as a Hash. Not ported:
+# "validates its arguments as Agent.rescue_from does" and "leaves a call you
+# make yourself to you" of the Tool examples (no chat; the first is a compile
+# error here), the `:threads` form of "sends the handler result to the
+# model" (Crystal runs tool calls concurrently only as fibers: "threads"
+# raises ArgumentError), "falls back to handlers declared on MCP::Tool" and
+# "prefers the MCP class handler to the MCP::Tool one" of "MCP tools"
+# (handlers are declared at compile time, so one on MCP::Tool would apply to
+# every MCP tool of the suite, where ruby_llm restores them after the
+# example), and the "code execution" group (CodeExecution is not ported
+# yet).
 module ChatToolRescueFromSpec
   class Failing < CrystalLLM::Tool
     def self.tool_name : String
@@ -168,6 +173,120 @@ module ChatToolRescueFromSpec
 
   class Recovering < Failing
     rescue_from(RuntimeError) { "recovered" }
+  end
+
+  class Signature < CrystalLLM::Tool
+    rescue_from(RuntimeError) { |error| "Resume failed: #{error.message}" }
+
+    def self.tool_name : String
+      "signature"
+    end
+
+    def execute
+      CrystalLLM::Task.new(status: :working)
+    end
+
+    def resume(task : CrystalLLM::Task, arguments : Hash(String, JSON::Any))
+      raise RuntimeError.new("envelope missing")
+    end
+  end
+
+  class Envelope < CrystalLLM::Tool
+    parameter :envelope
+
+    def self.tool_name : String
+      "signature"
+    end
+
+    def execute(envelope : String)
+      CrystalLLM::Task.new(status: :working, data: {"envelope" => envelope})
+    end
+
+    def resume(task : CrystalLLM::Task, arguments : Hash(String, JSON::Any))
+      "Signed #{arguments["envelope"]}"
+    end
+  end
+
+  # A laptop that is asleep: it lists one tool and fails every call with a
+  # JSON-RPC error. It records the params of each call.
+  class Asleep < CrystalLLM::MCP::Transport
+    getter calls = [] of JSON::Any
+
+    def request(message : Message, *, version : String? = nil, timeout : Float64? = nil,
+                headers : Hash(String, String) = {} of String => String, &on_notification : Message ->) : Message
+      # The block is called somewhere: without that, Crystal 1.21's code
+      # generator crashes on this file.
+      on_notification.call(message) if message["method"]? == "notifications/none"
+      calls << message["params"] if message["method"]? == "tools/call"
+      case message["method"]?.try(&.as_s?)
+      when "server/discover" then result(message, JSON.parse(%({"supportedVersions": ["2026-07-28"]})))
+      when "tools/list"      then result(message, JSON.parse(%({"tools": [{"name": "read_notes", "inputSchema": {}}]})))
+      else
+        {"jsonrpc" => JSON::Any.new("2.0"), "id" => message["id"],
+         "error" => JSON.parse(%({"code": -32000, "message": "Asleep"}))}
+      end
+    end
+
+    def notify(message : Message, *, version : String? = nil) : Nil
+    end
+
+    def cancel(notification : Message, *, version : String? = nil) : Nil
+    end
+
+    def close : Nil
+    end
+
+    private def result(message : Message, value : JSON::Any) : Message
+      {"jsonrpc" => JSON::Any.new("2.0"), "id" => message["id"], "result" => value}
+    end
+  end
+
+  class_property laptop_transport = Asleep.new
+
+  class Laptop < CrystalLLM::MCP
+    transport { ChatToolRescueFromSpec.laptop_transport }
+    inputs owner : String
+    settings.default_name = "laptop"
+  end
+
+  class FailingLaptop < Laptop
+    settings.default_name = "laptop"
+    rescue_from CrystalLLM::MCP::Error, with: :laptop_failed
+
+    private def laptop_failed(error)
+      {error: "#{owner}'s laptop: #{error.message}"}
+    end
+  end
+
+  class ParentLaptop < Laptop
+    settings.default_name = "laptop"
+  end
+
+  class ChildLaptop < ParentLaptop
+    settings.default_name = "laptop"
+  end
+
+  class ParentLaptop
+    rescue_from(CrystalLLM::MCP::Error) { "from the parent" }
+  end
+
+  class HandledLaptop < Laptop
+    settings.default_name = "laptop"
+    rescue_from(CrystalLLM::MCP::Error) { "handled" }
+  end
+
+  class SwallowingLaptop < Laptop
+    settings.default_name = "laptop"
+    rescue_from(CrystalLLM::MCP::Error) { "swallowed" }
+  end
+
+  def self.mcp_result_of(mcp : CrystalLLM::MCP) : String?
+    ChatSpec.script(calls("read_notes"), answer)
+    chat = ChatSpec.scripted_chat.with_mcp(mcp)
+    chat.ask("Read my notes")
+    results = results(chat)
+    results.size.should eq(1)
+    results.first
   end
 
   def self.calls(*names : String) : CrystalLLM::Message
@@ -325,6 +444,67 @@ describe CrystalLLM::Tool do
       chat.ask("Go")
 
       seen.should eq(["recovered"])
+    end
+
+    it "handles an exception from resume" do
+      chat = ChatToolRescueFromSpec.chat_with(ChatToolRescueFromSpec::Signature, "signature")
+
+      chat.ask("Go")
+      chat.complete
+
+      ChatToolRescueFromSpec.results(chat).should eq(["Resume failed: envelope missing"])
+    end
+
+    it "resumes with the model arguments" do
+      call = CrystalLLM::ToolCall.new(id: "call_0", name: "signature", arguments: {"envelope" => JSON::Any.new("E-1")})
+      ChatSpec.script(CrystalLLM::Message.new(role: :assistant, content: "", tool_calls: [call]),
+        ChatToolRescueFromSpec.answer)
+      chat = ChatSpec.scripted_chat.with_tools(ChatToolRescueFromSpec::Envelope)
+
+      chat.ask("Go")
+      chat.complete
+
+      ChatToolRescueFromSpec.results(chat).should eq(["Signed E-1"])
+    end
+  end
+
+  describe "MCP tools" do
+    before_each { ChatToolRescueFromSpec.laptop_transport = ChatToolRescueFromSpec::Asleep.new }
+
+    it "gives the model a server error without a handler" do
+      ChatSpec.script(ChatToolRescueFromSpec.calls("read_notes"), ChatToolRescueFromSpec.answer)
+      chat = ChatSpec.scripted_chat.with_mcp(ChatToolRescueFromSpec::Laptop.new(owner: "Ada"))
+
+      chat.ask("Read my notes")
+
+      chat.messages.find!(&.role.==("tool")).content.to_s.should contain("Asleep")
+    end
+
+    it "runs a handler declared on the MCP class on the MCP instance" do
+      ChatToolRescueFromSpec.mcp_result_of(ChatToolRescueFromSpec::FailingLaptop.new(owner: "Ada"))
+        .should eq(%({"error":"Ada's laptop: Asleep"}))
+    end
+
+    it "gives MCP subclasses the handlers of their parent, even after the subclass is defined" do
+      ChatToolRescueFromSpec.mcp_result_of(ChatToolRescueFromSpec::ChildLaptop.new(owner: "Ada"))
+        .should eq("from the parent")
+    end
+
+    it "sends the server the model arguments, without the tool call" do
+      call = CrystalLLM::ToolCall.new(id: "call_0", name: "read_notes", arguments: {"day" => JSON::Any.new("today")})
+      ChatSpec.script(CrystalLLM::Message.new(role: :assistant, content: "", tool_calls: [call]),
+        ChatToolRescueFromSpec.answer)
+      chat = ChatSpec.scripted_chat.with_mcp(ChatToolRescueFromSpec::HandledLaptop.new(owner: "Ada"))
+
+      chat.ask("Read my notes")
+
+      ChatToolRescueFromSpec.laptop_transport.calls.map(&.["arguments"]).should eq([JSON.parse(%({"day": "today"}))])
+    end
+
+    it "leaves a call you make yourself to you" do
+      tool = ChatToolRescueFromSpec::SwallowingLaptop.new(owner: "Ada").tools.first
+
+      expect_raises(CrystalLLM::MCP::Error, /Asleep/) { tool.call({} of String => JSON::Any) }
     end
   end
 end

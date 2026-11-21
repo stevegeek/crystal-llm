@@ -21,10 +21,8 @@ require "./support/openai_provider"
 # name one in a tool choice", "keeps a joined-name function deferred for
 # tool search", "joins only the namespaces Anthropic has no native form for
 # in a replayed turn", and "preserves native identity while assembling input
-# fragments" (Anthropic's wire format); "restores and resumes a namespaced
-# task through its own executor" and "restores a generic task after its
-# namespaced executor is removed" (Task); "preserves an MCP task after its
-# namespaced executor is removed" (MCP).
+# fragments" (Anthropic's wire format). The tools of the Task examples are
+# subclasses of `Local`, where ruby_llm defines singleton methods.
 module ChatToolNamespacesSpec
   HALTS = {
     "computer" => "Not executed: an earlier computer action in this turn failed.",
@@ -103,6 +101,52 @@ module ChatToolNamespacesSpec
     def execute
       ChatToolNamespacesSpec.executed << "click" if ask("Unlock the display?", choices: %w[yes no]) == "yes"
       "OK"
+    end
+  end
+
+  class_property resumed = [] of Hash(String, JSON::Any)
+
+  class NamespacedTask < CrystalLLM::Task
+  end
+
+  # A computer action that pauses on a task, and finishes once resumed.
+  class PausingScreenshot < Local
+    def execute
+      CrystalLLM::Task.new(status: :input_required, data: {run_id: 7})
+    end
+
+    def task(state : Hash(String, JSON::Any), *, tool_call : CrystalLLM::ToolCall? = nil) : CrystalLLM::Task
+      NamespacedTask.load(state, tool_call: tool_call)
+    end
+
+    def resume(task : CrystalLLM::Task, arguments : Hash(String, JSON::Any))
+      ChatToolNamespacesSpec.resumed << task.data
+      "Screenshot ready"
+    end
+  end
+
+  # A computer action that pauses on a plain task it does not load itself.
+  class GenericScreenshot < Local
+    def execute
+      CrystalLLM::Task.new(status: :input_required, data: {run_id: 7})
+    end
+  end
+
+  # A computer action that pauses on a task an MCP server runs.
+  class RemoteScreenshot < Local
+    def execute
+      CrystalLLM::MCP::Task.new(nil, {"taskId" => JSON::Any.new("remote-task"), "status" => JSON::Any.new("input_required")})
+    end
+
+    def task(state : Hash(String, JSON::Any), *, tool_call : CrystalLLM::ToolCall? = nil) : CrystalLLM::Task
+      CrystalLLM::MCP::Task.load(nil, state, tool_call: tool_call)
+    end
+  end
+
+  # An ordinary tool of the same name, which must never load the task.
+  class WrongTaskExecutor < Local
+    def task(state : Hash(String, JSON::Any), *, tool_call : CrystalLLM::ToolCall? = nil) : CrystalLLM::Task
+      raise "Wrong task executor"
     end
   end
 
@@ -193,7 +237,10 @@ module ChatToolNamespacesSpec
 end
 
 describe CrystalLLM::Chat do
-  before_each { ChatToolNamespacesSpec.executed.clear }
+  before_each do
+    ChatToolNamespacesSpec.executed.clear
+    ChatToolNamespacesSpec.resumed.clear
+  end
 
   it "preserves a native member identity in typed calls and serialized transcripts" do
     ChatToolNamespacesSpec.stub_turns(ChatToolNamespacesSpec.turn(
@@ -736,5 +783,57 @@ describe CrystalLLM::Chat do
     chat.with_tools(native).ask("Inspect")
 
     executed.should be_empty
+  end
+
+  it "restores and resumes a namespaced task through its own executor" do
+    native = ChatToolNamespacesSpec::PausingScreenshot.new("screenshot", "computer")
+    ordinary = ChatToolNamespacesSpec::WrongTaskExecutor.new("screenshot")
+    ChatToolNamespacesSpec.stub_turns(ChatToolNamespacesSpec.turn(
+      ChatToolNamespacesSpec.call("native", "screenshot", "computer")), ChatToolNamespacesSpec.finish)
+    chat = ChatToolNamespacesSpec.chat
+
+    chat.with_tools(native, ordinary).ask("Inspect")
+
+    chat.pending_tasks.size.should eq(1)
+    task = chat.pending_tasks.first
+    task.class.should eq(ChatToolNamespacesSpec::NamespacedTask)
+    task.tool_call.not_nil!.namespace.should eq("computer")
+    chat.complete.not_nil!.content.should eq("Done")
+    ChatToolNamespacesSpec.resumed.should eq([{"run_id" => JSON::Any.new(7_i64)}])
+    chat.messages.find!(&.tool_result?).content.should eq("Screenshot ready")
+  end
+
+  it "restores a generic task after its namespaced executor is removed" do
+    native = ChatToolNamespacesSpec::GenericScreenshot.new("screenshot", "computer")
+    ChatToolNamespacesSpec.stub_turns(ChatToolNamespacesSpec.turn(
+      ChatToolNamespacesSpec.call("native", "screenshot", "computer")))
+    chat = ChatToolNamespacesSpec.chat
+    chat.with_tools(native).ask("Inspect")
+    chat.with_tools(nil)
+
+    chat.pending_tasks.size.should eq(1)
+    task = chat.pending_tasks.first
+
+    task.class.should eq(CrystalLLM::Task)
+    task.status.should eq("input_required")
+    task.data.should eq({"run_id" => JSON::Any.new(7_i64)})
+    task.tool_call.not_nil!.namespace.should eq("computer")
+  end
+
+  it "preserves an MCP task after its namespaced executor is removed" do
+    native = ChatToolNamespacesSpec::RemoteScreenshot.new("screenshot", "computer")
+    ChatToolNamespacesSpec.stub_turns(ChatToolNamespacesSpec.turn(
+      ChatToolNamespacesSpec.call("native", "screenshot", "computer")))
+    chat = ChatToolNamespacesSpec.chat
+    chat.with_tools(native).ask("Inspect")
+    chat.with_tools(nil)
+
+    chat.pending_tasks.size.should eq(1)
+    task = chat.pending_tasks.first
+
+    task.class.should eq(CrystalLLM::MCP::Task)
+    task.as(CrystalLLM::MCP::Task).id.should eq("remote-task")
+    task.status.should eq("input_required")
+    task.tool_call.not_nil!.namespace.should eq("computer")
   end
 end

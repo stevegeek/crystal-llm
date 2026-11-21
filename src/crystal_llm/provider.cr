@@ -626,7 +626,8 @@ module CrystalLLM
     end
 
     # :nodoc:
-    def judge(input : JSON::Any | String | Nil, *, questions : Protocol::Payload, model : Model?, with sources = nil,
+    def judge(input : JSON::Any | String | Nil, *, questions : Hash(String, Judge::Question), model : Model?,
+              with sources = nil,
               provider_options : Protocol::Payload = Protocol::Payload.new) : Judgment
       protocol = resolve_protocol(nil, model, Request.new(operation: "judge"))
       protocol.new(self, model).judge(input, questions: questions, model: model_id_for(model), with: sources,

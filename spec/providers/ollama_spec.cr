@@ -1,8 +1,9 @@
 # ported from spec/ruby_llm/providers/ollama_spec.rb @ ruby_llm 2.2.3
 #
-# A question is its definition until `Judge::Question` is ported.
+# Questions are built from their definitions with `JudgeSpec.questions`.
 require "../spec_helper"
 require "../support/compatible_providers"
+require "../support/judge_helpers"
 
 private API_BASE = "http://localhost:11434/v1"
 
@@ -237,7 +238,7 @@ describe CrystalLLM::Providers::Ollama do
 
     it "routes judgments through System One and chats through Chat Completions" do
       CompatSpec.with_server(FakeLLM.json({model: "clef-flash", answers: {urgent: {type: "noul", noul: 0.2}}})) do |base, requests|
-        judgment = provider("#{base}/v1").judge("Look", questions: json_hash(QUESTIONS), model: model)
+        judgment = provider("#{base}/v1").judge("Look", questions: JudgeSpec.questions(QUESTIONS), model: model)
 
         requests.first.resource.should eq("/v1/systemone")
         judgment["urgent"].as(CrystalLLM::Probability).probability.should eq(0.2)
@@ -252,7 +253,7 @@ describe CrystalLLM::Providers::Ollama do
     it "sends images as base64 alongside the state" do
       image = CompatSpec.image
       payload = CrystalLLM::Providers::Ollama::SystemOne.new(provider, model)
-        .render_judgment_payload("Look", questions: json_hash(QUESTIONS), model: "clef-flash", with: [image])
+        .render_judgment_payload("Look", questions: JudgeSpec.questions(QUESTIONS), model: "clef-flash", with: [image])
 
       payload["state"].should eq("Look")
       payload["images"].should eq(JSON.parse([image.encoded].to_json))
@@ -261,7 +262,7 @@ describe CrystalLLM::Providers::Ollama do
 
     it "leaves images out when there are none" do
       payload = CrystalLLM::Providers::Ollama::SystemOne.new(provider, model)
-        .render_judgment_payload("Help", questions: json_hash(QUESTIONS), model: "clef-flash")
+        .render_judgment_payload("Help", questions: JudgeSpec.questions(QUESTIONS), model: "clef-flash")
 
       payload.has_key?("images").should be_false
     end
@@ -271,7 +272,7 @@ describe CrystalLLM::Providers::Ollama do
 
       expect_raises(CrystalLLM::UnsupportedAttachmentError) do
         CrystalLLM::Providers::Ollama::SystemOne.new(provider, model)
-          .render_judgment_payload("Help", questions: json_hash(QUESTIONS), model: "clef-flash", with: [text])
+          .render_judgment_payload("Help", questions: JudgeSpec.questions(QUESTIONS), model: "clef-flash", with: [text])
       end
     end
   end

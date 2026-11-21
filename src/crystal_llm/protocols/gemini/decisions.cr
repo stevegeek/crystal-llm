@@ -10,15 +10,6 @@ module CrystalLLM
       # Gemini Decisions: typed questions answered with probabilities, in the
       # System One vocabulary.
       #
-      # TODO(2.0 port): needs Judge::Question — ruby_llm hands the seams a Hash
-      # of resolved `Judge::Question` objects (`name`, `type`, `instructions`,
-      # `criteria`). Until `judge/question.rb` is ported a question is its
-      # definition, a `Hash(String, JSON::Any)` keyed by the question's name:
-      # `{"type" => "probability" | "choice" | "score", "instructions" => ...,
-      # "criteria" => ...}`. The criteria may also sit under the key
-      # `Judge::Question.from_h` reads for the type ("options" for a choice,
-      # "levels" for a score).
-      #
       # :nodoc:
       class Decisions < Protocol
         include SystemOne::Judgments
@@ -27,7 +18,8 @@ module CrystalLLM
         # The error codes of a request the safety filters refused.
         CONTENT_FILTER_CODES = %w[safety prohibited_content blocklist image_safety content_blocked]
 
-        def judge(input : JSON::Any | String | Nil, *, questions : Payload, model : String?, with sources = nil,
+        def judge(input : JSON::Any | String | Nil, *, questions : Hash(String, Judge::Question), model : String?,
+                  with sources = nil,
                   provider_options : Payload = Payload.new) : Judgment
           super(input, questions: questions, model: model, with: sources, provider_options: provider_options)
         rescue error : BadRequestError
@@ -42,7 +34,8 @@ module CrystalLLM
           "decisions"
         end
 
-        def render_judgment_payload(input : JSON::Any | String | Nil, *, questions : Payload, model : String?,
+        def render_judgment_payload(input : JSON::Any | String | Nil, *, questions : Hash(String, Judge::Question),
+                                    model : String?,
                                     with attachments : Array(Attachment) = [] of Attachment,
                                     provider_options : Payload = Payload.new) : Payload
           reserved = provider_options.keys & %w[model input questions]
@@ -58,7 +51,8 @@ module CrystalLLM
           ).merge(provider_options)
         end
 
-        def parse_judgment_response(response : Transport::Response, *, questions : Payload) : Judgment
+        def parse_judgment_response(response : Transport::Response, *,
+                                    questions : Hash(String, Judge::Question)) : Judgment
           body = response.body
           tokens = Tokens.new(
             input: Support::JSONValue.integer?(Support::JSONValue.dig?(body, "usage", "total_input_tokens")), output: 0)
@@ -66,15 +60,17 @@ module CrystalLLM
           @usage_tracker.try(&.observe_tokens(tokens))
 
           answers = {} of String => Probability | Choice | Score
-          questions.each { |name, question| answers[name] = parse_answer(fetch(fetch(body, "answers"), name), question) }
+          questions.each_value do |question|
+            answers[question.name] = parse_answer(fetch(fetch(body, "answers"), question.name), question)
+          end
           Judgment.new(answers: answers, model: @model.try(&.id), raw: response, model_info: @model, tokens: tokens)
         rescue error : KeyError | TypeCastError | IndexError
           raise Error.new("Gemini Decisions returned an invalid judgment", provider_message: error.message,
             response: response, redact: @config.redact_error_messages)
         end
 
-        private def parse_score(answer : JSON::Any, question : JSON::Any) : Score
-          levels = question_criteria(question).try(&.as_a?) || [] of JSON::Any
+        private def parse_score(answer : JSON::Any, question : Judge::Question) : Score
+          levels = criteria(question).as_a
           indexes = levels.each_index.map(&.to_s).to_a
           probabilities = parse_probabilities(fetch(answer, "probabilities"), indexes)
           Score.new(
@@ -84,12 +80,12 @@ module CrystalLLM
           )
         end
 
-        private def render_question(question : JSON::Any) : JSON::Any
+        private def render_question(question : Judge::Question) : JSON::Any
           payload = super.as_h
-          payload["instructions"] = JSON::Any.new(describe(question.as_h["instructions"]?))
+          payload["instructions"] = JSON::Any.new(describe(question.instructions_data))
           criteria = payload["criteria"]?
           outcomes = criteria.try(&.as_h?)
-          if outcomes && question_type(question) == "probability"
+          if outcomes && question.type == "probability"
             outcomes = outcomes.transform_keys { |key| "#{key}_description" }
           end
           payload["criteria"] = if outcomes

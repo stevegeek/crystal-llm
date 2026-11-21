@@ -1,6 +1,7 @@
 require "./spec_helper"
 require "./support/fake_provider"
 require "./support/fake_providers"
+require "./support/judge_helpers"
 
 class CrystalLLM::Configuration
   nilable_string_option provider_spec_api_key
@@ -137,9 +138,11 @@ class ProviderSpecOps < CrystalLLM::Protocol
     CrystalLLM::Rerank.new(results: [] of CrystalLLM::Rerank::Result, model: model)
   end
 
-  def judge(input : JSON::Any | String | Nil, *, questions : Payload, model : String?, with sources = nil,
-            provider_options : Payload = Payload.new) : CrystalLLM::Judgment
-    ProviderSpecLog.record(self, "judge", input: input, questions: questions, model: model, with: sources,
+  # Records each question as its instructions.
+  def judge(input : JSON::Any | String | Nil, *, questions : Hash(String, CrystalLLM::Judge::Question),
+            model : String?, with sources = nil, provider_options : Payload = Payload.new) : CrystalLLM::Judgment
+    ProviderSpecLog.record(self, "judge", input: input, questions: questions.transform_values(&.instructions_data),
+      model: model, with: sources,
       provider_options: provider_options)
     CrystalLLM::Judgment.new(answers: {} of String => CrystalLLM::Judgment::Answer, model: model)
   end
@@ -1536,7 +1539,7 @@ describe CrystalLLM::Provider do
     end
 
     it "delegates judge to the protocol resolve_protocol names" do
-      questions = json_hash(%({"safe": "Is it safe?"}))
+      questions = JudgeSpec.questions(%({"safe": {"type": "probability", "instructions": "Is it safe?"}}))
 
       spec_provider.judge("text", questions: questions, model: model, with: "image.png").model.should eq("op-1")
 

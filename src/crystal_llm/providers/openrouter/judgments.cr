@@ -11,7 +11,7 @@ module CrystalLLM
           "../alpha/decisions"
         end
 
-        def render_judgment_payload(input : JSON::Any | String | Nil, *, questions : Protocol::Payload,
+        def render_judgment_payload(input : JSON::Any | String | Nil, *, questions : Hash(String, Judge::Question),
                                     model : String?, with attachments : Array(Attachment) = [] of Attachment,
                                     provider_options : Protocol::Payload = Protocol::Payload.new) : Protocol::Payload
           parts = attachments.map { |attachment| JSON::Any.new(render_judgment_part(attachment)) }

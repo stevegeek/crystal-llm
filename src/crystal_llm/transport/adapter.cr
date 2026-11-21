@@ -95,6 +95,7 @@ module CrystalLLM
         read_timeout = span(@options.read_timeout || timeout)
         socket, tcp = open(env.url, span(@options.connect_timeout || timeout))
         begin
+          env.request.on_open.try(&.call(socket))
           tcp.read_timeout = read_timeout
           tcp.write_timeout = span(timeout)
           perform(env, socket)
@@ -112,6 +113,11 @@ module CrystalLLM
         proxy_authorization.try { |value| headers["Proxy-Authorization"] = value } if proxied_plainly?(url)
         request = HTTP::Request.new(env.method.upcase, resource(url), headers, wire_body(env.request_body))
 
+        # An error the block raises is kept and raised once `exec` returns:
+        # `HTTP::Client` takes one for a dropped connection and sends a
+        # replayable request, such as a GET, again on a socket it cannot
+        # reopen, which hides the error behind "cannot be reconnected".
+        failure = nil
         client.exec(request) do |response|
           env.status = response.status_code
           env.response_headers = response.headers
@@ -121,7 +127,10 @@ module CrystalLLM
           else
             env.body = JSON::Any.new(response.body_io?.try(&.gets_to_end) || "")
           end
+        rescue error
+          failure = error
         end
+        failure.try { |error| raise error }
       end
 
       private def stream(io : IO?, on_data : OnData, env : Env) : Nil

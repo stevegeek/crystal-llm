@@ -51,6 +51,16 @@ describe CrystalLLM::Protocols::Gemini::Media do
       end
     end
 
+    # Addition: an image beside the text.
+    it "renders an image as an inline_data part after the text" do
+      image = CrystalLLM::Attachment.new(IO::Memory.new(PNG_BYTES), filename: "logo.png")
+
+      parts = Media.render_content("Look at this", [image])
+
+      wire(parts).should eq(wire([{text: "Look at this"},
+                                  {inline_data: {mime_type: "image/png", data: Base64.strict_encode(PNG_BYTES)}}]))
+    end
+
     it "passes PDFs through as native inline data" do
       attachment = bytes("pdf bytes", "proposal.pdf")
 

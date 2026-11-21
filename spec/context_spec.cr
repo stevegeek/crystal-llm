@@ -6,9 +6,8 @@ require "./support/fake_operations"
 # the Context and Chat examples of context_connection_spec.rb @ ruby_llm 2.2.3.
 # The live examples run against the scripted fake providers. Not ported:
 # "preserves log_regexp_timeout when Regexp timeout is unavailable" (Ruby's
-# Regexp.timeout has no Crystal counterpart), "connects to MCP servers with
-# the context" (waits on MCP), and the Transport, Attachment, Image, and Video
-# examples of context_connection_spec.rb, which spec/transport/ and the
+# Regexp.timeout has no Crystal counterpart), and the Transport, Attachment,
+# Image, and Video examples of context_connection_spec.rb, which spec/transport/ and the
 # specs of those values cover.
 module ContextSpec
   # The Authorization header of the first request in *requests*.
@@ -143,6 +142,19 @@ describe CrystalLLM::Context do
 
       request.provider.config.should be(context.config)
       {request.model.id, request.provider.slug, request.dimensions}.should eq({"embed-1", "fakeops", 256})
+    end
+
+    # ruby_llm stubs `MCP.define` and spies on the class's `new`; here the
+    # MCP reads the settings it was given and the context's configuration.
+    it "connects to MCP servers with the context" do
+      url = "https://mcp.example.com/mcp"
+      context = ContextSpec.context
+
+      mcp = context.mcp(url: url, prefix: "docs")
+
+      mcp.should be_a(CrystalLLM::MCP)
+      {mcp.settings.literal_url, mcp.settings.prefix}.should eq({url, "docs"})
+      mcp.config.should be(context.config)
     end
   end
 

@@ -6,15 +6,11 @@ require "./support/chat_helpers"
 # the chat runs on a scripted model whose registry entry has the window
 # (or none), and the scripted provider records what it is sent.
 # Not ported:
-# - "leaves the result a file store already spilled to a file": needs
-#   FileStore.
 # - "is taken by the Agent macro", every example of "the Agent macro with a
 #   block", and "applies to an agent", "gives way to an agent's own
 #   budget", "turns off for an agent given nil", "turns off for an existing
 #   chat an agent given nil takes", and the agent half of "gives chats and
 #   agents no budget": need Agent.
-# - "drops the MCP result that holds the old text of a tool result": needs
-#   MCP.
 # - "rejects fields it cannot change": `Message#with` takes typed keywords,
 #   so an unknown field does not compile.
 module ChatContextBudgetSpec
@@ -159,6 +155,20 @@ describe CrystalLLM::Chat do
       chat.ask("Fetch")
 
       chat.messages.find!(&.tool_result?).content.should eq("short")
+    end
+
+    it "leaves the result a file store already spilled to a file" do
+      chat = ChatContextBudgetSpec.chat
+      chat.with_tools(ChatContextBudgetSpec.tool_returning("fetch", "y" * 100_000))
+        .with_file_store(:memory)
+        .with_context_budget(per_result: 0.25)
+      ChatContextBudgetSpec.script_answers(ChatContextBudgetSpec.call_message("fetch"), ChatContextBudgetSpec.answer)
+
+      chat.ask("Fetch")
+
+      result = chat.messages.find!(&.tool_result?).content.not_nil!
+      result.should contain("read_file")
+      result.should_not contain("narrower")
     end
 
     it "does nothing without a context window" do
@@ -533,6 +543,17 @@ describe CrystalLLM::Chat do
       copy.raw.should be_nil
       copy.to_h.to_s.should_not contain("secret")
       message.raw_content.should eq(JSON.parse(%([{"text": "secret"}])))
+    end
+
+    it "drops the MCP result that holds the old text of a tool result" do
+      mcp_result = CrystalLLM::MCP::Result.new(JSON.parse(%({"content": [{"type": "text", "text": "secret"}]})).as_h)
+      message = CrystalLLM::Message.new(role: :tool, content: "secret", tool_call_id: "call_1", mcp_result: mcp_result)
+
+      copy = message.with(content: "redacted")
+
+      copy.mcp_result.should be_nil
+      copy.to_h.to_s.should_not contain("secret")
+      message.mcp_result.should eq(mcp_result)
     end
   end
 end

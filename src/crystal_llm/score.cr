@@ -23,31 +23,15 @@ module CrystalLLM
     # Returns the provider's confidence in the distribution, between 0 and 1.
     getter confidence : Float64
 
-    # TODO(2.0 port): needs Judge::Data (judge/data.rb) — ruby_llm copies
-    # *levels* with `Judge::Data.copy`, which deep-freezes the data and
-    # rejects what JSON cannot carry. The conversion to JSON values does the
-    # second; the non-finite number check is done here until `Judge::Data`
-    # is ported.
+    # *levels* are copied with `Judge::Data.copy`, which rejects what JSON
+    # cannot carry.
     #
     # :nodoc:
     def initialize(*, score : Number, levels : Enumerable, probabilities : Hash, confidence : Number)
       @score = score.to_f64
-      @levels = levels.map { |level| Score.level(Support::JSONValue.any(level).clone) }.to_a
+      @levels = Judge::Data.resolved(Judge::Data.copy(levels.to_a)).as_a
       @probabilities = probabilities.to_h { |index, probability| {index.to_i32, probability.to_f64} }
       @confidence = confidence.to_f64
-    end
-
-    # :nodoc:
-    def self.level(value : JSON::Any) : JSON::Any
-      case raw = value.raw
-      when Float64
-        raise ArgumentError.new("Judgment data must contain finite numbers") unless raw.finite?
-      when Array
-        raw.each { |item| level(item) }
-      when Hash
-        raw.each_value { |item| level(item) }
-      end
-      value
     end
 
     # Returns "score".

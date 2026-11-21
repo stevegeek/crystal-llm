@@ -1,5 +1,6 @@
 require "../spec_helper"
 require "../support/fake_operations"
+require "../support/judge_helpers"
 
 # ruby_llm specifies Operation with a stubbed provider. Here the entry points
 # run against the fake operations provider, and the event each one emits is
@@ -301,7 +302,7 @@ describe CrystalLLM::Accounting::Operation do
       FakeOps.with_server(reply) do |requests|
         recorder = FakeOps.record
         CrystalLLM.config.default_judgment_model = "default-judge"
-        questions = json_hash(%({"fair": "Is it fair?"}))
+        questions = JudgeSpec.questions(%({"fair": {"type": "probability", "instructions": "Is it fair?"}}))
 
         returned = CrystalLLM::Judgment.judge("Text", questions: questions, provider_options: {a: 1},
           metadata: {b: 2}, provider: :fakeops)
@@ -325,7 +326,7 @@ describe CrystalLLM::Accounting::Operation do
       CrystalLLM.config.default_judgment_model = " "
 
       expect_raises(ArgumentError, "A judgment requires a model") do
-        CrystalLLM::Judgment.judge("Text", questions: json_hash(%({"fair": "Is it fair?"})), provider: :unregistered)
+        CrystalLLM::Judgment.judge("Text", questions: JudgeSpec.questions(%({"fair": {"type": "probability", "instructions": "Is it fair?"}})), provider: :unregistered)
       end
       recorder.events.should be_empty
     end

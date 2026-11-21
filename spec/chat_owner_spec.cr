@@ -6,8 +6,8 @@ require "./support/chat_helpers"
 # `complete` and `compact` answer through a Proc does, and owners are
 # objects that include `Accounting::Usage::Owner` where ruby_llm uses
 # Symbols. The deprecation is read from the log, where ruby_llm stubs
-# the deprecator. Not ported: "attributes the converters a render runs to
-# the owner" (FileStore is not ported yet).
+# the deprecator. "attributes the converters a render runs to the owner"
+# renders on a provider that cannot take a Word file, as Anthropic cannot.
 module ChatOwnerSpec
   class Person
     include CrystalLLM::Accounting::Usage::Owner
@@ -62,6 +62,25 @@ module ChatOwnerSpec
     def execute
       ChatOwnerSpec.seen << {"tool", CrystalLLM::Accounting::Usage.owner}
       "ok"
+    end
+  end
+
+  # The fake wire format, refusing documents.
+  class DoclessChat < FakeLLM::Chat
+    def supported_attachment?(attachment : CrystalLLM::Attachment) : Bool
+      !attachment.document?
+    end
+  end
+
+  class Docless < CrystalLLM::Provider
+    protocol :chat, DoclessChat
+
+    def api_base : String
+      "http://127.0.0.1:9/v1"
+    end
+
+    def headers : Hash(String, String)
+      {} of String => String
     end
   end
 
@@ -144,6 +163,28 @@ describe CrystalLLM::Chat do
       end
 
       ChatOwnerSpec.seen.map(&.[1]).should eq([ChatOwnerSpec::ACCOUNT, ChatOwnerSpec::ALICE])
+    end
+
+    it "attributes the converters a render runs to the owner" do
+      ChatSpec.configure
+      CrystalLLM::Provider.register(:docless, ChatOwnerSpec::Docless)
+      model = CrystalLLM::Model.new(FakeLLM.model("docless-1").to_h.merge({"provider" => JSON::Any.new("docless")}))
+      CrystalLLM.config.model_registry_store = ChatSpec::RegistryStore.new([model])
+      CrystalLLM::Models.reset!
+      seen = [] of CrystalLLM::Accounting::Usage::Owner?
+      docx = File.expand_path("fixtures/sample.docx", __DIR__)
+      type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      converter = ->(_file : CrystalLLM::Attachment) do
+        seen << CrystalLLM::Accounting::Usage.owner
+        "The codename is Bluebird."
+      end
+      chat = CrystalLLM.context { |config| config.file_converters = {type => converter} }
+        .chat(model: "docless-1").with_file_store.with_owner(ChatOwnerSpec::ALICE)
+      chat.add_message(role: :user, content: "What is the codename?", attachments: [docx])
+
+      chat.render
+
+      seen.should eq([ChatOwnerSpec::ALICE])
     end
 
     it "keeps the owner on a copy" do

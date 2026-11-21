@@ -4,15 +4,6 @@ require "json"
 module CrystalLLM
   module Protocols
     # The System One protocol for typed questions and probabilistic answers.
-    #
-    # TODO(2.0 port): needs Judge::Question — ruby_llm hands the seams a Hash
-    # of resolved `Judge::Question` objects (`name`, `type`, `instructions`,
-    # `criteria`). Until `judge/question.rb` is ported a question is its
-    # definition, a `Hash(String, JSON::Any)` keyed by the question's name:
-    # `{"type" => "probability" | "choice" | "score", "instructions" => ...,
-    # "criteria" => ...}`. The criteria may also sit under the key
-    # `Judge::Question.from_h` reads for the type ("options" for a choice,
-    # "levels" for a score).
     class SystemOne < Protocol
     end
   end

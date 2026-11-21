@@ -3,7 +3,8 @@ require "./support/chat_helpers"
 
 # ported from spec/ruby_llm/chat_loop_spec.rb @ ruby_llm 2.2.3. ruby_llm
 # stubs `provider.complete`; these examples script the provider instead.
-# The MCP::Prompt examples of `#ask_later` wait on MCP.
+# The MCP::Prompt examples build a prompt of a server that is never
+# contacted, where ruby_llm allocates one.
 module ChatLoopSpec
   class_property runs = [] of String
   class_property current : CrystalLLM::Chat? = nil
@@ -152,6 +153,20 @@ describe CrystalLLM::Chat do
   end
 
   describe "#ask_later" do
+    it "refuses attachments for an MCP prompt" do
+      ChatSpec.script
+      prompt = CrystalLLM::MCP::Prompt.new(CrystalLLM.mcp(url: "https://mcp.example.com/mcp"), {} of String => JSON::Any)
+
+      expect_raises(ArgumentError, /no attachments/) { ChatLoopSpec.chat.ask_later(prompt, with: "notes.txt") }
+    end
+
+    it "treats an empty attachment list as none for an MCP prompt" do
+      ChatSpec.script
+      prompt = CrystalLLM::MCP::Prompt.new(CrystalLLM.mcp(url: "https://mcp.example.com/mcp"), {} of String => JSON::Any)
+
+      ChatLoopSpec.chat.raise_if_prompt_attachments!(prompt, [] of String)
+    end
+
     it "stages the question without asking the model" do
       calls = ChatSpec.script
       chat = ChatLoopSpec.chat

@@ -45,6 +45,16 @@ describe CrystalLLM::Protocols::Converse::Media do
     rendered[1].should eq(j({document: {format: "docx", name: "proposal", source: {bytes: Base64.strict_encode("docx bytes")}}}.to_json))
   end
 
+  # Addition: images and PDFs given as bytes.
+  it "renders an image as an image block and a PDF as a document block named after its file" do
+    png = "\x89PNG\r\n\u001A\n"
+    rendered = Media.render_content("Look at this", [file(png, "logo.png"), file("%PDF-1.4", "report.pdf")])
+
+    rendered[0].should eq(j(%({"text": "Look at this"})))
+    rendered[1].should eq(j({image: {format: "png", source: {bytes: Base64.strict_encode(png)}}}.to_json))
+    rendered[2].should eq(j({document: {format: "pdf", name: "report", source: {bytes: Base64.strict_encode("%PDF-1.4")}}}.to_json))
+  end
+
   it "renders provider-managed documents as S3 document blocks, citable when citations are on" do
     rendered = Media.render_content("Review", [stored("report.pdf", "application/pdf")])
     rendered[1].should eq(j(%({"document": {"format": "pdf", "name": "report", "source": {"s3Location": {"uri": "s3://bucket/report.pdf"}}}})))

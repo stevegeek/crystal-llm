@@ -7,8 +7,8 @@ require "./support/chat_helpers"
 # these examples script the provider instead. A tool reads what an example
 # changes from class properties, and Strings cannot change in place, so
 # "asks again when the tool changed the text it asked with in place"
-# replaces the text. Not ported: "pauses on a task after its question, and
-# resumes the task" (Task is not ported yet).
+# replaces the text. "keeps a server question as the same object, under its
+# old names" needs no chat and is in spec/tool_ask_spec.cr.
 module ChatToolAskSpec
   class_property runs = [] of String
   class_property wording = "Delete every card?"
@@ -40,6 +40,23 @@ module ChatToolAskSpec
       ChatToolAskSpec.runs << destination
       seat = ask("Window or aisle?", choices: %w[window aisle]) || return "No seat chosen"
       "Booked a #{seat} seat to #{destination}"
+    end
+  end
+
+  class Deploy < CrystalLLM::Tool
+    description "Deploy after asking"
+
+    def self.tool_name : String
+      "deploy"
+    end
+
+    def execute
+      target = ask("Where?", choices: %w[staging production])
+      CrystalLLM::Task.new(status: :input_required, data: {"target" => target})
+    end
+
+    def resume(task : CrystalLLM::Task, arguments : Hash(String, JSON::Any))
+      "Deployed to #{task.data["target"]}"
     end
   end
 
@@ -491,5 +508,21 @@ describe CrystalLLM::Tool do
 
       ChatToolAskSpec.result(chat).should eq("Connected")
     end
+  end
+
+  it "pauses on a task after its question, and resumes the task" do
+    chat = ChatToolAskSpec.asking(ChatToolAskSpec::Deploy)
+
+    chat.pending_questions.size.should eq(1)
+    chat.pending_questions.first.answer("staging")
+    chat.complete
+
+    (chat.waiting? && chat.pending_tasks.any?).should be_true
+    chat.pending_tasks.size.should eq(1)
+    chat.pending_tasks.first.data.should eq({"target" => JSON::Any.new("staging")})
+
+    chat.complete
+
+    ChatToolAskSpec.result(chat).should eq("Deployed to staging")
   end
 end

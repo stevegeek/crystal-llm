@@ -66,6 +66,10 @@ module ToolMixinSpec
     @model : CrystalLLM::Model
     @protocol : String | Symbol | Nil
     @tool_deferrals = {} of String => Bool
+    @mcp_deferrals = {} of String => Bool?
+
+    # The chat's MCP servers, which ToolSearch also reads: none here.
+    getter mcp = CrystalLLM::MCP::Collection.new
 
     def initialize(protocol : String = "plain")
       @provider = ToolMixinSpec::Provider.new(CrystalLLM.config.dup)

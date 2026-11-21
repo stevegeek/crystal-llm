@@ -6,27 +6,16 @@ module CrystalLLM
   module Protocols
     module OpenAI
       # OpenAI Decisions: typed questions answered with probabilities.
-      #
-      # TODO(2.0 port): needs Judge::Question — ruby_llm hands the seams a Hash
-      # of resolved `Judge::Question` objects (`name`, `type`, `instructions`,
-      # `criteria`). Until `judge/question.rb` is ported a question is its
-      # definition, a `Hash(String, JSON::Any)` keyed by the question's name:
-      # `{"type" => "probability" | "choice" | "score", "instructions" => ...,
-      # "criteria" => ...}`. The criteria may also sit under the key
-      # `Judge::Question.from_h` reads for the type ("options" for a choice,
-      # "levels" for a score).
       class Decisions < Protocol
         TYPES    = {"probability" => "predicate", "choice" => "choice", "score" => "score"}
         OUTCOMES = {"yes" => "Yes", "true" => "Yes", "no" => "No", "false" => "No"}
-
-        # The key a question's criteria are declared under, by type.
-        CRITERIA_KEYS = {"probability" => "criteria", "choice" => "options", "score" => "levels"}
 
         def judgment_url : String
           "decisions"
         end
 
-        def render_judgment_payload(input : JSON::Any | String | Nil, *, questions : Payload, model : String?,
+        def render_judgment_payload(input : JSON::Any | String | Nil, *, questions : Hash(String, Judge::Question),
+                                    model : String?,
                                     with attachments : Array(Attachment) = [] of Attachment,
                                     provider_options : Payload = Payload.new) : Payload
           reserved = provider_options.keys & %w[model input questions]
@@ -38,18 +27,19 @@ module CrystalLLM
           json(
             model: model,
             input: render_input(input, attachments),
-            questions: questions.map { |name, question| render_question(name, question) }
+            questions: questions.values.map { |question| render_question(question) }
           ).merge(provider_options)
         end
 
-        def parse_judgment_response(response : Transport::Response, *, questions : Payload) : Judgment
+        def parse_judgment_response(response : Transport::Response, *,
+                                    questions : Hash(String, Judge::Question)) : Judgment
           body = response.body
           tokens = parse_tokens(body.as_h["usage"]?)
           # The provider billed this attempt even if its answers don't parse.
           @usage_tracker.try(&.observe_tokens(tokens))
           named = body["answers"].as_a.to_h { |answer| {answer["name"].as_s, answer} }
           answers = {} of String => Probability | Choice | Score
-          questions.each { |name, question| answers[name] = parse_answer(named[name], question) }
+          questions.each_value { |question| answers[question.name] = parse_answer(named[question.name], question) }
           Judgment.new(answers: answers, model: body["model"].as_s, raw: response, model_info: @model, tokens: tokens)
         rescue error : KeyError | TypeCastError | IndexError
           raise Error.new("OpenAI Decisions returned an invalid judgment", provider_message: error.message,
@@ -73,22 +63,21 @@ module CrystalLLM
             original_detail: @provider.original_image_detail?))
         end
 
-        private def render_question(name : String, question : JSON::Any) : JSON::Any
-          type = question_type(question)
-          question_payload = compact(json(type: TYPES[type], name: name,
+        private def render_question(question : Judge::Question) : JSON::Any
+          question_payload = compact(json(type: TYPES[question.type], name: question.name,
             instructions: render_instructions(question)))
 
-          case type
+          case question.type
           when "choice" then question_payload["choices"] = JSON::Any.new(render_choices(question))
           when "score"  then question_payload["levels"] = JSON::Any.new(render_levels(question))
           end
           JSON::Any.new(question_payload)
         end
 
-        private def render_instructions(question : JSON::Any) : String?
-          lines = [describe(question["instructions"]?)] of String?
-          if question_type(question) == "probability"
-            criteria(question).try(&.as_h?).try(&.each do |outcome, description|
+        private def render_instructions(question : Judge::Question) : String?
+          lines = [describe(question.instructions_data)] of String?
+          if question.type == "probability"
+            question.criteria_data.try(&.as_h.each do |outcome, description|
               lines << "#{OUTCOMES[outcome]}: #{describe(description)}" unless description.raw.nil?
             end)
           end
@@ -96,14 +85,14 @@ module CrystalLLM
           instructions unless instructions.empty?
         end
 
-        private def render_choices(question : JSON::Any) : Array(JSON::Any)
-          (criteria(question).try(&.as_h?) || {} of String => JSON::Any).map do |value, description|
+        private def render_choices(question : Judge::Question) : Array(JSON::Any)
+          options(question).map do |value, description|
             JSON::Any.new(compact(json(value: value, description: describe(description))))
           end
         end
 
-        private def render_levels(question : JSON::Any) : Array(JSON::Any)
-          (criteria(question).try(&.as_a?) || [] of JSON::Any).map_with_index do |description, index|
+        private def render_levels(question : Judge::Question) : Array(JSON::Any)
+          levels(question).map_with_index do |description, index|
             json_value({label: index.to_s, description: describe(description)})
           end
         end
@@ -117,27 +106,28 @@ module CrystalLLM
           raw.nil? || raw.is_a?(String) ? raw : value.to_json
         end
 
-        private def question_type(question : JSON::Any) : String
-          question["type"].as_s
+        # The options of a choice, by name.
+        private def options(question : Judge::Question) : Hash(String, JSON::Any)
+          criteria = question.criteria_data || raise TypeCastError.new("A choice has no options")
+          criteria.as_h
         end
 
-        private def criteria(question : JSON::Any) : JSON::Any?
-          fields = question.as_h
-          Support::JSONValue.presence(fields["criteria"]?) ||
-            Support::JSONValue.presence(fields[CRITERIA_KEYS[question_type(question)]]?)
+        # The levels of a score.
+        private def levels(question : Judge::Question) : Array(JSON::Any)
+          criteria = question.criteria_data || raise TypeCastError.new("A score has no levels")
+          criteria.as_a
         end
 
-        private def parse_answer(answer : JSON::Any, question : JSON::Any) : Probability | Choice | Score
-          case question_type(question)
+        private def parse_answer(answer : JSON::Any, question : Judge::Question) : Probability | Choice | Score
+          case question.type
           when "probability" then Probability.new(probability: number(answer["probability"]))
           when "choice"      then parse_choice(answer, question)
-          when "score"       then parse_score(answer, question)
-          else                    raise KeyError.new("Unknown judgment type: #{question_type(question)}")
+          else                    parse_score(answer, question)
           end
         end
 
-        private def parse_choice(answer : JSON::Any, question : JSON::Any) : Choice
-          options = (criteria(question).try(&.as_h?) || {} of String => JSON::Any).keys
+        private def parse_choice(answer : JSON::Any, question : Judge::Question) : Choice
+          options = options(question).keys
           choice = answer["choice"].as_s
           raise KeyError.new("Missing hash key: #{choice.inspect}") unless options.includes?(choice)
 
@@ -151,8 +141,8 @@ module CrystalLLM
           Choice.new(choice: choice, probabilities: probabilities, confidence: number(answer["confidence"]))
         end
 
-        private def parse_score(answer : JSON::Any, question : JSON::Any) : Score
-          levels = criteria(question).try(&.as_a?) || [] of JSON::Any
+        private def parse_score(answer : JSON::Any, question : Judge::Question) : Score
+          levels = levels(question)
           probabilities = {} of Int32 => Float64
           answer["probabilities"].as_a.each do |entry|
             label = entry["label"].as_s

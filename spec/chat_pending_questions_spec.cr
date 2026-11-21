@@ -8,8 +8,7 @@ require "./support/chat_helpers"
 # approval at once" and "keeps both answers when two threads answer the
 # questions of one call at once", which hold one thread inside a stubbed
 # method (`and_wrap_original`); Crystal has no method stubs. "says no with
-# decline alone" checks Chat and Question (Agent is not ported yet), and
-# the `pending_tasks` half of the `waiting?` checks waits on Task. The
+# decline alone" checks Chat and Question (Agent is not ported yet). The
 # `ActionController::Parameters` form is a Hash here, without the field
 # it would not permit (see Question).
 module ChatPendingQuestionsSpec
@@ -148,7 +147,7 @@ describe CrystalLLM::Chat do
     question.url.should be_nil
     question.tool_call.try(&.name).should eq("issue_refund")
     question.tool_call.try(&.arguments).should eq({"order_id" => "40"})
-    (chat.waiting? && chat.pending_questions.any?).should be_true
+    (chat.waiting? && (chat.pending_questions.any? || chat.pending_tasks.any?(&.input_required?))).should be_true
     ChatPendingQuestionsSpec.runs.should be_empty
 
     question.approve
@@ -456,6 +455,6 @@ describe CrystalLLM::Chat do
     chat.complete
 
     chat.pending_questions.should eq([] of CrystalLLM::Question)
-    (chat.waiting? && chat.pending_questions.any?).should be_false
+    (chat.waiting? && (chat.pending_questions.any? || chat.pending_tasks.any?(&.input_required?))).should be_false
   end
 end

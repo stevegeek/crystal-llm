@@ -134,10 +134,13 @@ module CrystalLLM
     # :nodoc:
     option batch_store : Batch::Store? = nil
 
-    # TODO(2.0 port): needs MCP — `option :mcp_credential_store, nil`, the
-    # store for the OAuth credentials of MCP servers (responds to `read(key)`,
-    # `write(key, data, owner:)`, `delete(key)`, and optionally
-    # `synchronize(key)`); nil keeps them in memory.
+    # Store for the OAuth credentials of MCP servers, an
+    # `MCP::OAuth::CredentialStore`: it reads, writes, and deletes them by
+    # key, and a store that several processes share also overrides
+    # `synchronize(key)`, running the block while no other process holds the
+    # key, so only one of them refreshes a token at a time. Default: nil
+    # (keep them in memory).
+    option mcp_credential_store : MCP::OAuth::CredentialStore? = nil
 
     # The client name CrystalLLM gives when it registers with an MCP server's
     # authorization server.
@@ -148,9 +151,11 @@ module CrystalLLM
     # registering CrystalLLM.
     option mcp_client_id : String? = nil
 
-    # TODO(2.0 port): needs Sandbox — `option :sandbox, nil`, where code from
-    # a model runs by default (a sandbox class, its name, or anything Sandbox
-    # describes); nil means nothing runs locally.
+    # Where code from a model runs by default, such as the code
+    # `Chat#with_code_execution` executes: an `MXC::Sandbox` class or
+    # instance, its class name as a String, or any sandbox `Sandbox`
+    # describes. Nil (the default) means nothing runs locally.
+    option sandbox : Sandbox::Value = nil
 
     # What isolates a sandbox on Linux: "bubblewrap", which gives each run its
     # own namespaces, or "landlock", which only restricts the files it can
@@ -166,11 +171,21 @@ module CrystalLLM
     # still come back with the result. Default: 10 MB.
     option code_execution_max_file_size : Int64 = 10_i64 * 1024 * 1024
 
-    # TODO(2.0 port): needs FileStore::Converters / Attachment —
-    # `option :file_converters, -> { {} }`, a Hash of MIME types (a type may
-    # end in "/*") to converters that turn a chat's files into text, tried
-    # before the built-in ones. A copy made for a context must get its own
-    # Hash (ruby_llm's `initialize_copy` dups it).
+    # Converters that turn a chat's files into text, by MIME type, tried
+    # before the built-in ones. A type may end in "/*", and "*/*" takes every
+    # type. Each converter takes an Attachment and returns its text, or nil to
+    # pass it on. See `FileStore::Converters`.
+    #
+    #     config.file_converters["image/*"] = CrystalLLM::FileStore::Converters::OCR.new
+    #
+    # A `FileStore::Converters::Registry`, where ruby_llm keeps a Hash; it is
+    # also assigned a Hash or NamedTuple of patterns to converters.
+    option file_converters : FileStore::Converters::Registry = FileStore::Converters::Registry.new
+
+    # :ditto:
+    def file_converters=(converters : Hash | NamedTuple) : FileStore::Converters::Registry
+      self.file_converters = FileStore::Converters::Registry.from(converters)
+    end
 
     # Keeps 1.x setup code compiling: the registry is always CrystalLLM-owned
     # in 2.0.
@@ -356,11 +371,18 @@ module CrystalLLM
     def dup : self
       copy = super
       copy.mark_as_copy
+      copy.copy_file_converters
       copy
     end
 
     protected def mark_as_copy : Nil
       @copy = true
+    end
+
+    # Copies file_converters too, so registering one on a context's copy,
+    # `config.file_converters["image/*"] = ...`, leaves the original alone.
+    protected def copy_file_converters : Nil
+      @file_converters = @file_converters.dup
     end
 
     # The values of the credential options set on this configuration, which

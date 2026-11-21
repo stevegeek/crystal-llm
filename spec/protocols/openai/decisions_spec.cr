@@ -1,9 +1,9 @@
 # ported from spec/ruby_llm/protocols/openai/decisions_spec.rb and
 # spec/ruby_llm/providers/openai_judgments_spec.rb @ ruby_llm 2.2.3
 #
-# A question is its definition until `Judge::Question` is ported: the Hash a
-# resolved question holds, keyed by its name.
+# Questions are built from their definitions with `JudgeSpec.questions`.
 require "../responses_helper"
+require "../../support/judge_helpers"
 
 private def j(text : String) : JSON::Any
   ResponsesSpec.json(text)
@@ -37,13 +37,13 @@ end
 private def render(input : JSON::Any | String | Nil = "Help", *, questions : String = QUESTIONS,
                    with attachments : Array(CrystalLLM::Attachment) = [] of CrystalLLM::Attachment,
                    provider_options : String = "{}", provider = ResponsesSpec.openai) : JSON::Any
-  JSON::Any.new(protocol(provider).render_judgment_payload(input, questions: j(questions).as_h, model: MODEL,
+  JSON::Any.new(protocol(provider).render_judgment_payload(input, questions: JudgeSpec.questions(questions), model: MODEL,
     with: attachments, provider_options: j(provider_options).as_h))
 end
 
 private def parse(body : JSON::Any | String, questions : String = QUESTIONS) : CrystalLLM::Judgment
   response = CrystalLLM::Transport::Response.new(status: 200, body: body)
-  protocol.parse_judgment_response(response, questions: j(questions).as_h)
+  protocol.parse_judgment_response(response, questions: JudgeSpec.questions(questions))
 end
 
 # BODY changed by a block that receives its fields.
@@ -242,7 +242,7 @@ describe CrystalLLM::Providers::OpenAI do
       config.openai_protocol = "chat_completions"
       provider = CrystalLLM::Providers::OpenAI.new(config)
 
-      judgment = provider.judge("Help", model: ResponsesSpec.model(MODEL), questions: j(questions).as_h)
+      judgment = provider.judge("Help", model: ResponsesSpec.model(MODEL), questions: JudgeSpec.questions(questions))
 
       judgment["urgent"].as(CrystalLLM::Probability).probability.should eq(0.2)
       requests.map(&.resource).should eq(["/v1/decisions"])
@@ -256,7 +256,7 @@ describe CrystalLLM::Providers::OpenAI do
       model = CrystalLLM::Model.build(id: MODEL, name: MODEL, provider: "openai", pricing: j(%({"text_tokens":
         {"standard": {"input_per_million": 1.0, "output_per_million": 2.0}}})).as_h)
 
-      result = ResponsesSpec.openai(base).judge("Please help today.", model: model, questions: j(questions).as_h)
+      result = ResponsesSpec.openai(base).judge("Please help today.", model: model, questions: JudgeSpec.questions(questions))
 
       requests.first.headers["Authorization"].should eq("Bearer test")
       j(requests.first.body).should eq(j(%({"model": "gpt-6-luna", "input": "Please help today.",
@@ -277,7 +277,7 @@ describe CrystalLLM::Providers::OpenAI do
       CrystalLLM::Accounting::Usage.ledger = ledger
 
       expect_raises(CrystalLLM::Error, /OpenAI Decisions returned an invalid judgment/) do
-        ResponsesSpec.openai(base).judge("Help", model: ResponsesSpec.model(MODEL), questions: j(questions).as_h)
+        ResponsesSpec.openai(base).judge("Help", model: ResponsesSpec.model(MODEL), questions: JudgeSpec.questions(questions))
       end
       entries.map(&.status).should eq(["failed"])
       entries.first.tokens.not_nil!.input.should eq(40)
@@ -287,7 +287,7 @@ describe CrystalLLM::Providers::OpenAI do
   it "reports normalized OpenAI errors" do
     ResponsesSpec.with_server(%({"error": {"message": "Incorrect API key provided"}}), status: 401) do |base, _requests|
       expect_raises(CrystalLLM::UnauthorizedError, "Incorrect API key provided") do
-        ResponsesSpec.openai(base).judge("Help", model: ResponsesSpec.model(MODEL), questions: j(questions).as_h)
+        ResponsesSpec.openai(base).judge("Help", model: ResponsesSpec.model(MODEL), questions: JudgeSpec.questions(questions))
       end
     end
   end

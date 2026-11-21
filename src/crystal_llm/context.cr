@@ -24,13 +24,6 @@ module CrystalLLM
   # context to `Batch.find`:
   #
   #     CrystalLLM::Batch.find(id, provider: :anthropic, context: ctx)
-  #
-  # TODO(2.0 port): needs Judge — `judge(...)` judges text, structured data,
-  # or images using this context's configuration (`Judge.judge(..., context:
-  # self)`).
-  #
-  # TODO(2.0 port): needs MCP — `mcp(...)` connects to an MCP server using
-  # this context's configuration (`MCP.define(...).new(context: self)`).
   class Context
     # :nodoc:
     getter config : Configuration
@@ -39,10 +32,28 @@ module CrystalLLM
     def initialize(@config : Configuration)
     end
 
+    # Connects to an MCP server using this context's configuration, so its
+    # proxy, TLS options, and timeouts apply to the server's requests.
+    # Accepts the same arguments as `CrystalLLM.mcp`.
+    def mcp(**options) : MCP
+      MCP.define(**options).new(context: self)
+    end
+
     # Creates a new Chat that uses this context's configuration. Accepts the
     # same arguments as `CrystalLLM.chat`.
     def chat(**options) : Chat
       Chat.new(**options, context: self)
+    end
+
+    # Judges text, structured data, or images using this context's
+    # configuration. Accepts the same arguments as `CrystalLLM.judge`.
+    def judge(input = nil, **options) : Judgment
+      Judge.judge(input, **options, context: self)
+    end
+
+    # :ditto:
+    def judge(input = nil, **options, &) : Judgment
+      Judge.judge(input, **options, context: self) { |data| with data yield data }
     end
 
     # Counts tokens using this context's configuration. Accepts the same

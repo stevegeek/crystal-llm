@@ -1,5 +1,18 @@
 #!/usr/bin/env bash
 # Run the spec suite with the mise-pinned toolchain (see mise.toml).
+#
+# The specs only talk to servers they start on 127.0.0.1. Where the system
+# allows unprivileged user namespaces, they run in a private network
+# namespace (`unshare -rn`) with only a loopback interface: no request can
+# leave the machine, and a host application firewall that holds each new
+# connection until it decides (OpenSnitch, for one) never sees theirs, so it
+# cannot stall them. Set CRYSTAL_LLM_SPEC_NETNS=0 to use the host's network.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+if [[ "${CRYSTAL_LLM_SPEC_NETNS:-1}" != "0" ]] && command -v unshare >/dev/null && command -v ip >/dev/null &&
+  unshare -rn ip link set lo up 2>/dev/null; then
+  exec unshare -rn sh -c 'ip link set lo up && exec "$@"' sh mise exec -- crystal spec "$@"
+fi
+
 exec mise exec -- crystal spec "$@"

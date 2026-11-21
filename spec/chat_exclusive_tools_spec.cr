@@ -4,11 +4,11 @@ require "./support/chat_helpers"
 # ported from spec/ruby_llm/chat_exclusive_tools_spec.rb @ ruby_llm 2.2.3.
 # Crystal runs tool calls on fibers only, so the examples run once, with
 # `concurrency: :fibers`, where ruby_llm runs them with threads and with
-# fibers.
-# Not ported: "holds the calls after an exclusive call that paused on a task"
-# (waits on Task).
+# fibers. The tool that pauses on a task reads whether it finished from a
+# class property.
 module ChatExclusiveToolsSpec
   class_getter log = [] of {String, String}
+  class_property? finished = false
 
   macro logged_tool(class_name, name, alone = false, approval = false)
     class {{class_name.id}} < CrystalLLM::Tool
@@ -35,6 +35,22 @@ module ChatExclusiveToolsSpec
   logged_tool ApproveClick, "approve_click", alone: true, approval: true
 
   class SubClick < Click
+  end
+
+  class Wait < CrystalLLM::Tool
+    exclusive
+
+    def self.tool_name : String
+      "wait"
+    end
+
+    def execute
+      CrystalLLM::Task.new
+    end
+
+    def resume(task : CrystalLLM::Task, arguments : Hash(String, JSON::Any))
+      ChatExclusiveToolsSpec.finished? ? "waited" : task
+    end
   end
 
   # A state that logs each call as the chat tells it the call starts.
@@ -130,6 +146,22 @@ describe CrystalLLM::Chat do
       chat.complete
 
       chat.messages.select(&.tool_result?).map(&.content).should eq(%w[read_a approve_click read_b])
+    end
+
+    it "holds the calls after an exclusive call that paused on a task" do
+      ChatExclusiveToolsSpec.finished = false
+      ChatSpec.script(ChatExclusiveToolsSpec.calls("read_a", "wait", "read_b"), ChatExclusiveToolsSpec.answer)
+      chat = ChatExclusiveToolsSpec.chat.with_tools(ChatExclusiveToolsSpec::Wait)
+
+      chat.ask("Go")
+
+      chat.waiting?.should be_true
+      chat.messages.select(&.tool_result?).map(&.content).should eq(%w[read_a])
+
+      ChatExclusiveToolsSpec.finished = true
+      chat.complete
+
+      chat.messages.select(&.tool_result?).map(&.content).should eq(%w[read_a waited read_b])
     end
   end
 end

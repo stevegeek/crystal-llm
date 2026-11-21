@@ -48,6 +48,14 @@ describe CrystalLLM::Image do
     end
   end
 
+  # Addition: an Image built without a request looks its model up.
+  describe "#model_info" do
+    it "finds the model in the registry, and is nil for an unknown one" do
+      CrystalLLM::Image.new(model: "gpt-image-1").model_info.try(&.id).should eq("gpt-image-1")
+      CrystalLLM::Image.new(model: "no-such-image-model").model_info.should be_nil
+    end
+  end
+
   describe "#to_blob" do
     it "decodes inline data" do
       image = CrystalLLM::Image.new(data: Base64.strict_encode("png bytes"), mime_type: "image/png")

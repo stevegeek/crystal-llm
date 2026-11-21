@@ -1,5 +1,6 @@
 require "./spec_helper"
 require "./support/fake_operations"
+require "./support/judge_helpers"
 
 private def probability
   CrystalLLM::Probability.new(probability: 0.9)
@@ -78,8 +79,8 @@ describe CrystalLLM::Judgment do
   end
 
   describe ".judge" do
-    questions = json_hash(%({"urgent": {"type": "probability", "instructions": "Is this urgent?"},
-      "department": {"type": "choice", "options": ["Billing", "Support"]},
+    questions = JudgeSpec.questions(%({"urgent": {"type": "probability", "instructions": "Is this urgent?"},
+      "department": {"type": "choice", "options": {"Billing": null, "Support": null}},
       "frustration": {"type": "score", "levels": ["Calm", "Angry"]}}))
 
     it "judges text against typed questions" do
@@ -101,7 +102,8 @@ describe CrystalLLM::Judgment do
         result.crystal_llm_usage_entries.map(&.operation).should eq(["judgment"])
         result.raw.should be_a(CrystalLLM::Transport::Response)
         {requests.first.method, requests.first.resource}.should eq({"POST", "/v1/judgments"})
-        FakeOps.body(requests.first)["questions"].should eq(JSON::Any.new(questions))
+        FakeOps.body(requests.first)["questions"].should eq(
+          JSON.parse(%({"urgent": "Is this urgent?", "department": null, "frustration": null})))
       end
     end
 

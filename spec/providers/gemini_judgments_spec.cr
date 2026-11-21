@@ -1,4 +1,5 @@
 require "../protocols/interactions_helper"
+require "../support/judge_helpers"
 
 private def j(text : String) : JSON::Any
   InteractionsSpec.json(text)
@@ -17,7 +18,7 @@ private def configure(base : String) : Nil
 end
 
 private def judge(input : String) : CrystalLLM::Judgment
-  CrystalLLM::Judgment.judge(input, model: MODEL, provider: :gemini, questions: j(QUESTIONS).as_h)
+  CrystalLLM::Judgment.judge(input, model: MODEL, provider: :gemini, questions: JudgeSpec.questions(QUESTIONS))
 end
 
 private def error_body(code : String, message : String) : String
@@ -136,12 +137,12 @@ describe CrystalLLM::Providers::Gemini do
                                     "other": null}},
         "frustration": {"type": "score", "instructions": "How frustrated is the customer?",
                         "criteria": ["Calm and polite", "Expresses frustration", "Angry or hostile"]}
-      })).as_h
+      }))
       InteractionsSpec.with_server(answer) do |base, requests|
         configure(base)
         message = j(%({"message": "I was charged twice. Please refund the duplicate charge today."}))
 
-        result = CrystalLLM::Judgment.judge(message, model: MODEL, provider: :gemini, questions: questions)
+        result = CrystalLLM::Judgment.judge(message, model: MODEL, provider: :gemini, questions: JudgeSpec.questions(questions))
 
         result["urgent"].as(CrystalLLM::Probability).probability.should be_close(0.5, 0.49)
         department = result["department"].as(CrystalLLM::Choice)
@@ -183,12 +184,12 @@ describe CrystalLLM::Providers::Gemini do
                   "options": {"red": null, "blue": null, "green": null}},
         "complexity": {"type": "score", "instructions": "How complex is this image?",
                        "levels": ["Simple shape", "Several shapes", "Detailed scene"]}
-      })).as_h
+      }))
       image = Path[InteractionsSpec::FIXTURES, "ruby.png"]
       InteractionsSpec.with_server(answer) do |base, requests|
         configure(base)
 
-        result = CrystalLLM::Judgment.judge(nil, with: image, model: MODEL, provider: :gemini, questions: questions)
+        result = CrystalLLM::Judgment.judge(nil, with: image, model: MODEL, provider: :gemini, questions: JudgeSpec.questions(questions))
 
         result["logo"].as(CrystalLLM::Probability).probability.should be_close(0.5, 0.49)
         %w[red blue green].should contain(result["color"].as(CrystalLLM::Choice).choice)
@@ -210,7 +211,7 @@ describe CrystalLLM::Providers::Gemini do
 
     it "judges audio, video, and a PDF" do
       questions = j(%({"ruby": {"type": "probability",
-                                "instructions": "Is this about the Ruby programming language?"}})).as_h
+                                "instructions": "Is this about the Ruby programming language?"}}))
       answers = [
         %({"answers": {"ruby": {"confidence": 0.9434435650038397, "noul": 0.9434435650038397, "type": "noul"}},
            "usage": {"total_tokens": 211, "total_input_tokens": 211, "total_output_tokens": 0}}),
@@ -225,7 +226,7 @@ describe CrystalLLM::Providers::Gemini do
         configure(base)
 
         files.each do |file|
-          result = CrystalLLM::Judgment.judge(nil, with: file, model: MODEL, provider: :gemini, questions: questions)
+          result = CrystalLLM::Judgment.judge(nil, with: file, model: MODEL, provider: :gemini, questions: JudgeSpec.questions(questions))
 
           result["ruby"].as(CrystalLLM::Probability).probability.should be_close(0.5, 0.5)
           result.tokens.input.not_nil!.should be > 0

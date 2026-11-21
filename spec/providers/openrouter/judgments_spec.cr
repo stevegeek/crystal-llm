@@ -1,15 +1,14 @@
 require "../../spec_helper"
 require "../../support/openrouter_provider"
 require "../../support/fake_operations"
+require "../../support/judge_helpers"
 
 private MODEL = "typesafe/jev-1.14"
 
-# A question is its definition until `Judge::Question` is ported: the Hash a
-# resolved question holds, keyed by its name.
 private QUESTIONS = %({"urgent": {"type": "probability", "instructions": "Does this need attention today?"}})
 
-private def questions : OpenRouterSpec::Payload
-  OpenRouterSpec.json(QUESTIONS)
+private def questions : Hash(String, CrystalLLM::Judge::Question)
+  JudgeSpec.questions(QUESTIONS)
 end
 
 private def protocol(provider : CrystalLLM::Provider = OpenRouterSpec.provider) : CrystalLLM::Providers::OpenRouter::SystemOne
@@ -20,7 +19,7 @@ private def render(input : JSON::Any | String | Nil, *,
                    with attachments : Array(CrystalLLM::Attachment) = [] of CrystalLLM::Attachment,
                    provider_options : String = "{}") : JSON::Any
   JSON::Any.new(protocol.render_judgment_payload(input,
-    questions: OpenRouterSpec.json(%({"urgent": {"type": "probability", "instructions": "Urgent?"}})),
+    questions: JudgeSpec.questions(%({"urgent": {"type": "probability", "instructions": "Urgent?"}})),
     model: MODEL, with: attachments, provider_options: OpenRouterSpec.json(provider_options)))
 end
 

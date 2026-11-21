@@ -88,6 +88,11 @@ module CrystalLLM
         # The multipart boundary, kept so every attempt sends the same body.
         property boundary : String? = nil
 
+        # Crystal-only: receives the socket once it is open, so a caller
+        # that keeps a request open, such as an MCP subscription, can close
+        # it to stop the request where Ruby raises into its thread.
+        property on_open : Proc(IO, Nil)? = nil
+
         def stream_response? : Bool
           !on_data.nil?
         end
@@ -103,6 +108,7 @@ module CrystalLLM
           @stream_progress = nil
           @stream_reset = nil
           @stream_failure = nil
+          @on_open = nil
         end
       end
 

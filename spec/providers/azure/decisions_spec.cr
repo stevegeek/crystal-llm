@@ -3,11 +3,12 @@
 # Its two live examples are not ported.
 require "../../spec_helper"
 require "../../support/azure_provider"
+require "../../support/judge_helpers"
 
 private MODEL_ID = "gpt-6-luna"
 
-private def questions : Hash(String, JSON::Any)
-  AzureSpec.json({urgent: {type: "probability", instructions: "Does this need attention today?"}}).as_h
+private def questions : Hash(String, CrystalLLM::Judge::Question)
+  JudgeSpec.questions(AzureSpec.json({urgent: {type: "probability", instructions: "Does this need attention today?"}}))
 end
 
 private def decision(probability : Float64) : FakeLLM::Reply

@@ -68,6 +68,9 @@ require "./crystal_llm/input_required_error"
 require "./crystal_llm/tool"
 require "./crystal_llm/tools/provider_tools"
 require "./crystal_llm/tools/search"
+require "./crystal_llm/task"
+require "./crystal_llm/mcp"
+require "./crystal_llm/file_store"
 require "./crystal_llm/protocol"
 require "./crystal_llm/provider"
 require "./crystal_llm/accounting/operation"
@@ -101,7 +104,10 @@ require "./crystal_llm/cached_content"
 require "./crystal_llm/research_job"
 require "./crystal_llm/score"
 require "./crystal_llm/judgment"
+require "./crystal_llm/judge"
+require "./crystal_llm/sandbox"
 require "./crystal_llm/batch"
+require "./crystal_llm/open_telemetry"
 require "./crystal_llm/protocols/chat_completions"
 require "./crystal_llm/protocols/files"
 require "./crystal_llm/protocols/openai/batches"
@@ -369,6 +375,22 @@ module CrystalLLM
     Rerank.rerank(query, documents, **options)
   end
 
+  # Judges text, structured data, or images against typed questions and
+  # returns a Judgment. Accepts the same arguments as `Judge.judge`.
+  # Subclass Judge to define reusable questions with probability, choice,
+  # and score.
+  #
+  #     CrystalLLM.judge("Please help today",
+  #       questions: {urgent: {type: :probability, instructions: "Is this urgent?"}})
+  def self.judge(input = nil, **options) : Judgment
+    Judge.judge(input, **options)
+  end
+
+  # :ditto:
+  def self.judge(input = nil, **options, &) : Judgment
+    Judge.judge(input, **options) { |data| with data yield data }
+  end
+
   # Uploads a file to a provider and returns an UploadedFile that can be
   # reused across chats. Arguments are forwarded to `UploadedFile.upload`.
   #
@@ -480,13 +502,35 @@ module CrystalLLM
     Provider.providers.values
   end
 
-  # TODO(2.0 port): restore when their subjects are ported — the rest of
-  # ruby_llm.rb's module-level entry points, each a one-line delegation:
+  # Connects to a Model Context Protocol server without writing an MCP
+  # class. Pass *url* for a Streamable HTTP server, *command* for a local
+  # server that speaks over stdio, or *transport* and *name* for a server
+  # reached any other way, as `MCP.transport` describes. Also accepts *name*,
+  # *bearer_token*, *headers*, *env*, *directory*, *timeout*, *prefix*,
+  # *input_requests*, *log_level*, *extensions*, which takes a name or a Hash
+  # of names to the settings of `MCP.extension`, and *oauth*, which takes
+  # true or the options of `MCP.oauth`.
   #
-  #   mcp(...)               -> MCP.define(...).new
-  #   judge(...)             -> Judge.judge(...)
-  #   sandbox                -> Sandbox.resolve(config.sandbox, backend: config.sandbox_backend)
+  #     docs = CrystalLLM.mcp(url: "https://learn.microsoft.com/api/mcp")
+  #     files = CrystalLLM.mcp(command: ["npx", "-y", "@modelcontextprotocol/server-filesystem", "."])
+  #     CrystalLLM.mcp(url: server.endpoint, prefix: "mcp_#{server.id}", oauth: {owner: server})
   #
+  # Returns an MCP.
+  def self.mcp(**options) : MCP
+    MCP.define(**options).new
+  end
+
+  # Returns the sandbox set with `Configuration#sandbox`, or nil when none
+  # is, built for `Configuration#sandbox_backend`. Code from a model runs
+  # in it unless a call names another.
+  #
+  #     CrystalLLM.sandbox.try(&.supported?) # => true
+  #
+  # Raises ConfigurationError when the configured value is not a sandbox.
+  def self.sandbox : Sandbox::Runner?
+    Sandbox.resolve(config.sandbox, backend: config.sandbox_backend)
+  end
+
   # The provider registrations (`Provider.register :openai, Providers::OpenAI`,
   # ...) are performed by each provider file when it is required.
 end

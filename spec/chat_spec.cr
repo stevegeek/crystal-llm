@@ -231,6 +231,18 @@ describe CrystalLLM::Chat do
       chat.pending_questions.select(&.approval?).map(&.id).should eq(["call_1"])
     end
 
+    it "connects further MCP servers to the copy alone and shares the connected ones" do
+      docs = CrystalLLM.mcp(url: "https://mcp.example.com/docs", name: "docs")
+      chat = ChatSpec.chat.with_mcp(docs)
+      branch = chat.dup
+
+      branch.with_mcp(CrystalLLM.mcp(url: "https://mcp.example.com/issues", name: "issues"))
+
+      chat.mcp.map(&.name).should eq(["docs"])
+      branch.mcp.map(&.name).should eq(%w[docs issues])
+      branch.mcp.docs.should be(docs)
+    end
+
     it "copies with clone as well" do
       chat = ChatSpec.chat.with_instructions("Be terse.")
       branch = chat.clone

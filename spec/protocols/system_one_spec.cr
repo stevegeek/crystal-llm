@@ -1,9 +1,9 @@
 # ported from spec/ruby_llm/protocols/system_one_spec.rb @ ruby_llm 2.2.3
 #
-# A question is its definition until `Judge::Question` is ported: the Hash a
-# resolved question holds, keyed by its name.
+# Questions are built from their definitions with `JudgeSpec.questions`.
 require "../spec_helper"
 require "../support/compatible_providers"
+require "../support/judge_helpers"
 
 private MODEL = "jev-latest"
 
@@ -36,12 +36,12 @@ end
 
 private def render(input : JSON::Any | String | Nil = "Help", *, questions : String = QUESTIONS,
                    provider_options : String = "{}") : JSON::Any
-  JSON::Any.new(protocol.render_judgment_payload(input, questions: json_hash(questions), model: MODEL,
+  JSON::Any.new(protocol.render_judgment_payload(input, questions: JudgeSpec.questions(questions), model: MODEL,
     provider_options: json_hash(provider_options)))
 end
 
 private def parse(body : JSON::Any, questions : String = QUESTIONS) : CrystalLLM::Judgment
-  protocol.parse_judgment_response(CompatSpec.response(body), questions: json_hash(questions))
+  protocol.parse_judgment_response(CompatSpec.response(body), questions: JudgeSpec.questions(questions))
 end
 
 # BODY changed by a block that receives it.
@@ -104,7 +104,7 @@ describe CrystalLLM::Protocols::SystemOne do
 
   it "takes no attachments" do
     expect_raises(CrystalLLM::UnsupportedAttachmentError, /image\/png/) do
-      protocol.render_judgment_payload("Help", questions: json_hash(QUESTIONS), model: MODEL,
+      protocol.render_judgment_payload("Help", questions: JudgeSpec.questions(QUESTIONS), model: MODEL,
         with: [CompatSpec.image])
     end
   end
@@ -116,7 +116,7 @@ describe CrystalLLM::Protocols::SystemOne do
 
   it "parses all result fields" do
     response = CompatSpec.response(JSON.parse(BODY))
-    result = protocol.parse_judgment_response(response, questions: json_hash(QUESTIONS))
+    result = protocol.parse_judgment_response(response, questions: JudgeSpec.questions(QUESTIONS))
 
     result.model.should eq("jev-1.13.0")
     result.raw.as(CrystalLLM::Transport::Response).should be(response)
@@ -149,7 +149,7 @@ describe CrystalLLM::Protocols::SystemOne do
     broken.each do |data|
       response = CompatSpec.response(data)
       error = expect_raises(CrystalLLM::Error, /System One returned an invalid judgment/) do
-        protocol.parse_judgment_response(response, questions: json_hash(QUESTIONS))
+        protocol.parse_judgment_response(response, questions: JudgeSpec.questions(QUESTIONS))
       end
       error.response.should be(response)
     end

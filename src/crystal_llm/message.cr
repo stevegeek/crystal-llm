@@ -25,12 +25,6 @@ module CrystalLLM
   #   duck-types it).
   # - `Message#with` takes only `content:` and `attachments:`; the compiler
   #   rejects another field where ruby_llm raises ArgumentError.
-  #
-  # TODO(2.0 port): needs MCP::Result — `mcp_result`, the MCP::Result behind
-  # a tool result message whose MCP tool has a UI and did not fail. The
-  # constructor takes `mcp_result:` (a Hash is loaded with
-  # `MCP::Result.load`), `to_h` writes `mcp_result.dump` under "mcp_result",
-  # and `with_content` clears it.
   class Message
     include Support::Inspectable
     include Accounting::Usage::Result
@@ -153,6 +147,11 @@ module CrystalLLM
     # :nodoc:
     getter raw_content : JSON::Any?
 
+    # The MCP::Result behind a tool result message, when the MCP tool that
+    # returned it has a UI and did not fail, so your app can render the UI
+    # again with the result. nil otherwise.
+    getter mcp_result : MCP::Result?
+
     # The provider-shaped reasoning payload of this assistant message, kept
     # verbatim so later requests can replay the model's reasoning exactly.
     # nil when the provider returned none.
@@ -204,7 +203,8 @@ module CrystalLLM
                    raw_content : JSON::Any? = nil, raw_reasoning : JSON::Any? = nil, phase : String? = nil,
                    continuation : JSON::Any? = nil, finish_reason : String | Symbol | Nil = nil,
                    content_filters = nil, usage_entries : Array(Accounting::Usage::Entry)? = nil,
-                   cache_until_here : Bool = false, cache_ttl : String | Int | Time::Span | Nil = nil)
+                   cache_until_here : Bool = false, cache_ttl : String | Int | Time::Span | Nil = nil,
+                   mcp_result : MCP::Result | Hash(String, JSON::Any) | Nil = nil)
       @role = role.to_s
       @tool_calls = Message.coerce_tool_calls(tool_calls)
       @content = role.to_s == "assistant" && content.nil? && !@tool_calls.empty? ? "" : content
@@ -233,6 +233,7 @@ module CrystalLLM
       @raw_reasoning = raw_reasoning
       @phase = phase
       @continuation = continuation
+      @mcp_result = mcp_result.is_a?(Hash) ? MCP::Result.load(mcp_result) : mcp_result
       @finish_reason = finish_reason.try(&.to_s)
       @content_filters = Message.coerce_list(content_filters, ContentFilter)
       @cache_until_here = cache_until_here
@@ -274,6 +275,7 @@ module CrystalLLM
         raw_reasoning: Support::JSONValue.presence(data["raw_reasoning"]?),
         phase: Support::JSONValue.string?(data["phase"]?),
         continuation: Support::JSONValue.presence(data["continuation"]?),
+        mcp_result: Support::JSONValue.hash?(data["mcp_result"]?),
         finish_reason: Support::JSONValue.string?(data["finish_reason"]?),
         content_filters: data["content_filters"]?,
         cache_until_here: Support::JSONValue.truthy?(data["cache_until_here"]?),
@@ -321,7 +323,7 @@ module CrystalLLM
     #
     # New content also drops what holds the old text: on an assistant message
     # its thinking, citations, server tool calls, raw response, and native
-    # response blocks.
+    # response blocks, and on a tool result its MCP result.
     def with(*, content : String | Unset | Nil = Unset.new, attachments = Unset.new) : Message
       message = self
       message = message.with_content(content) unless content.is_a?(Unset)
@@ -333,6 +335,7 @@ module CrystalLLM
     def with_content(content : String?) : Message
       message = role == "assistant" ? without_native_content : dup
       message.content = normalize_content(content)
+      message.mcp_result = nil
       if role == "assistant"
         message.citations = [] of Citation
         message.server_tool_calls = [] of ServerToolCall
@@ -589,6 +592,7 @@ module CrystalLLM
       put(hash, "raw_reasoning", raw_reasoning)
       put(hash, "phase", phase)
       put(hash, "continuation", continuation)
+      mcp_result.try { |result| hash["mcp_result"] = JSON::Any.new(result.dump) }
       put(hash, "finish_reason", finish_reason)
       hash["cache_until_here"] = JSON::Any.new(true) if cache_until_here?
       put(hash, "cache_ttl", ttl_to_json)
@@ -613,6 +617,7 @@ module CrystalLLM
     end
 
     protected setter content : String?
+    protected setter mcp_result : MCP::Result?
     protected setter attachments : Array(Attachment)
     protected setter tool_calls : ToolCall::Collection
     protected setter tool_call_id : String?

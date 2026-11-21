@@ -210,7 +210,9 @@ module CrystalLLM
                    @chat : Conversation? = nil, @approval : Bool = false)
       @nonce = id
       @message = @params["message"]?.try(&.as_s?)
-      @url = @params["mode"]?.try(&.as_s?) == "url" ? @params["url"]?.try(&.as_s?) : nil
+      # A url that is not a String is still a page to visit, as in ruby_llm,
+      # so it is declined as no web page's address rather than taken as a form.
+      @url = @params["mode"]?.try(&.as_s?) == "url" ? @params["url"]?.try { |url| url.as_s? || (url.to_json unless url.raw.nil?) } : nil
       @fields = fields_from(@params["requestedSchema"]?.try(&.as_h?) || {} of String => JSON::Any)
     end
 

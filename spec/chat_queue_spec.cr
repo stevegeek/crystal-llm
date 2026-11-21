@@ -7,8 +7,7 @@ require "./support/chat_helpers"
 # message's sender, where ruby_llm uses Symbols. Not ported: "runs
 # after_message for a message that joined before a later one failed",
 # which makes `Chat#add_message` fail through a method stub
-# (`and_wrap_original`); Crystal has no method stubs. Two examples are
-# pending on QueuedMessage, which wraps attachments when they are queued.
+# (`and_wrap_original`); Crystal has no method stubs.
 module ChatQueueSpec
   alias Transcript = Array({String, String})
 
@@ -72,15 +71,12 @@ describe CrystalLLM::Chat do
   before_each { ChatQueueSpec.reset }
 
   describe "#queue" do
-    # Pending: QueuedMessage wraps its attachments when queued, so a missing
-    # file raises at `queue`; ruby_llm keeps them as given until the message
-    # joins.
-    pending "stores the message without touching the conversation" do
+    it "stores the message without touching the conversation" do
       chat = ChatQueueSpec.chat
       queued = chat.queue("Use the EU file", with: "q3.pdf", sender: "alice")
 
       queued.content.should eq("Use the EU file")
-      queued.attachments.try(&.map(&.filename)).should eq(["q3.pdf"])
+      queued.attachments.should eq("q3.pdf")
       queued.sender.should eq("alice")
       queued.steer?.should be_true
       queued.id.should be_a(String)
@@ -477,10 +473,7 @@ describe CrystalLLM::Chat do
       ChatQueueSpec.requests.last.last.should eq({"user", "Wait"})
     end
 
-    # Pending: QueuedMessage wraps its attachments when queued, so a missing
-    # file raises at `queue`; ruby_llm keeps them as given until the message
-    # joins.
-    pending "keeps a message that fails to join queued, with the ones after it" do
+    it "keeps a message that fails to join queued, with the ones after it" do
       chat = ChatQueueSpec.chat
       chat.queue("First")
       chat.queue("Broken", with: "missing.pdf")

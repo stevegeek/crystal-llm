@@ -285,11 +285,14 @@ module FakeOps
         reported_cost: usage.try(&.["cost"]?).try(&.as_f?))
     end
 
-    def render_judgment_payload(input : JSON::Any | String | Nil, *, questions : Payload, model : String?,
+    # Sends each question as its instructions.
+    def render_judgment_payload(input : JSON::Any | String | Nil, *,
+                                questions : Hash(String, CrystalLLM::Judge::Question), model : String?,
                                 with attachments : Array(CrystalLLM::Attachment) = [] of CrystalLLM::Attachment,
                                 provider_options : Payload = Payload.new) : Payload
       names = attachments.empty? ? nil : attachments.map(&.filename)
-      compact(json(model: model, input: input, questions: questions, attachments: names)).merge(provider_options)
+      rendered = questions.transform_values(&.instructions_data)
+      compact(json(model: model, input: input, questions: rendered, attachments: names)).merge(provider_options)
     end
 
     def judgment_url : String
@@ -297,7 +300,7 @@ module FakeOps
     end
 
     def parse_judgment_response(response : CrystalLLM::Transport::Response, *,
-                                questions : Payload) : CrystalLLM::Judgment
+                                questions : Hash(String, CrystalLLM::Judge::Question)) : CrystalLLM::Judgment
       body = response.body
       answers = {} of String => CrystalLLM::Judgment::Answer
       questions.each_key { |name| answers[name] = FakeOps.answer(body["answers"][name]) }

@@ -85,7 +85,7 @@ class Weather < CrystalLLM::Tool
 
   def execute : CrystalLLM::ToolResult
     url = "https://api.open-meteo.com/v1/forecast?latitude=#{@latitude}&longitude=#{@longitude}&current=temperature_2m"
-    Crest.get(url).body
+    HTTP::Client.get(url).body
   end
 end
 
@@ -183,9 +183,9 @@ wherever possible.
 | `Agent` context via `instance_exec` / ERB | Explicit-context Agent API (no `instance_exec`) |
 | Symbols used as runtime data (e.g. roles, event names) | `String` or enums; symbols are compile-time only |
 | Concurrent tools via `:threads` (default) or `:fibers` (async gem) | `"fibers"` only — Crystal's native concurrency IS fibers; `concurrency: true` → `"fibers"`, `"threads"` raises |
-| Faraday HTTP client | [Crest](https://github.com/mamantoha/crest) HTTP client |
+| Faraday HTTP client | The standard library's `HTTP::Client` |
 | SSE via server-sent-events gem | In-tree SSE parser |
-| AWS auth via aws-sdk gem | [awscr-signer](https://github.com/taylorfinnell/awscr-signer) shard |
+| AWS SigV4 signing | In-tree, as upstream (`Bedrock::Auth`) |
 | JWT via jwt gem | [jwt](https://github.com/crystal-community/jwt) shard (VertexAI) |
 
 For the complete list of divergences and deferred items, see [`PORTING.md`](PORTING.md).

@@ -1,6 +1,7 @@
 # ported from spec/ruby_llm/providers/ollama_cloud_spec.rb @ ruby_llm 2.2.3
 require "../spec_helper"
 require "../support/compatible_providers"
+require "../support/judge_helpers"
 
 private def config(base : String? = nil) : CrystalLLM::Configuration
   CompatSpec.config do |config|
@@ -200,7 +201,7 @@ describe CrystalLLM::Providers::OllamaCloud do
   describe "judgments" do
     it "judges through System One" do
       CompatSpec.with_server(FakeLLM.json({model: "clef:27b", answers: {urgent: {type: "noul", noul: 0.7}}})) do |base, requests|
-        judgment = provider("#{base}/v1").judge("Help", questions: json_hash(QUESTIONS),
+        judgment = provider("#{base}/v1").judge("Help", questions: JudgeSpec.questions(QUESTIONS),
           model: CompatSpec.model("clef:27b", "ollama_cloud"))
 
         judgment["urgent"].as(CrystalLLM::Probability).probability.should eq(0.7)
@@ -220,7 +221,7 @@ describe CrystalLLM::Providers::OllamaCloud do
 
         expect_raises(CrystalLLM::PaymentRequiredError, /not included in your free usage/) do
           CrystalLLM::Judgment.judge("Help", model: "clef:27b", provider: :ollama_cloud,
-            assume_model_exists: true, questions: json_hash(QUESTIONS))
+            assume_model_exists: true, questions: JudgeSpec.questions(QUESTIONS))
         end
         requests.first.resource.should eq("/v1/systemone")
       end

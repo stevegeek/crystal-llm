@@ -34,10 +34,22 @@ describe CrystalLLM::QueuedMessage do
     CrystalLLM::QueuedMessage.new(content: "a").id.should_not eq(CrystalLLM::QueuedMessage.new(content: "a").id)
   end
 
-  it "wraps the attachments it was given" do
-    queued = CrystalLLM::QueuedMessage.new(content: "Check this", attachments: "spec/fixtures/ruby.txt")
+  it "keeps the attachments as given, without reading them" do
+    CrystalLLM::QueuedMessage.new(content: "Check this", attachments: "missing.pdf").attachments.should eq("missing.pdf")
 
-    queued.attachments.not_nil!.map(&.filename).should eq(["ruby.txt"])
+    attachment = CrystalLLM::Attachment.new("spec/fixtures/ruby.txt")
+    listed = CrystalLLM::QueuedMessage.new(content: "Both", attachments: ["missing.pdf", attachment]).attachments
+    listed.should eq(["missing.pdf", attachment])
+
+    grouped = CrystalLLM::QueuedMessage.new(content: "Grouped", attachments: {images: ["a.png"], docs: "b.pdf"})
+    grouped.attachments.should eq({"images" => ["a.png"], "docs" => "b.pdf"})
+  end
+
+  it "joins as a message whose attachments are wrapped" do
+    given = CrystalLLM::QueuedMessage.new(content: "Grouped", attachments: {docs: ["spec/fixtures/ruby.txt"]}).attachments
+    message = CrystalLLM::Message.new(role: :user, content: "Grouped", attachments: given)
+
+    message.attachments.map(&.filename).should eq(["ruby.txt"])
   end
 
   it "withdraws from its queue once" do

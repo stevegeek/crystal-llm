@@ -50,8 +50,8 @@ module CrystalLLM
   #   compile (ruby_llm raises ArgumentError).
   # - The modules ruby_llm prepends (`AgentRun`, `Rescuable`, `Ownership`)
   #   are included, and each operation runs inside their wrappers.
-  # - Not ported yet, each marked where Chat touches it: Agent, MCP, Skill,
-  #   Task, CodeExecution and Sandbox, and FileStore.
+  # - Not ported yet, each marked where Chat touches it: Agent, Skill,
+  #   CodeExecution and Sandbox, and FileStore.
   class Chat
     include Support::Inspectable
     include Support::DeprecatedEnumerable(Message)
@@ -70,7 +70,6 @@ module CrystalLLM
     private TOOL_CHOICE_MODES = %w[auto none required]
 
     private UNFINISHED_TOOL_RESULT = %({"error":"The tool call did not finish."})
-    private PARTLY_RUN             = "It may have partly run: check before running it again."
 
     # What a tool call that waits, on an answer or a Task, comes to instead
     # of a result.
@@ -83,8 +82,9 @@ module CrystalLLM
     # :nodoc:
     PAUSED = Paused::INSTANCE
 
-    # What running a tool call comes to: its result, or `PAUSED`.
-    alias ToolOutcome = ToolResult | Paused
+    # What running a tool call comes to: its result, or `PAUSED`. A Task the
+    # tool returned pauses the call, so it is never an outcome.
+    alias ToolOutcome = Tool::Content | Tool::Halt | Paused
 
     # Marks an option of `with_tool_options` that was not given.
     #
@@ -167,8 +167,9 @@ module CrystalLLM
     # The Message objects exchanged so far, including system instructions.
     getter messages : Array(Message)
 
-    # TODO(2.0 port): needs MCP — `mcp`, the MCP servers connected with
-    # `with_mcp`, readable by name (`chat.mcp.linear`), an `MCP::Collection`.
+    # The MCP servers connected with `with_mcp`, readable by name:
+    # `chat.mcp.linear`.
+    getter mcp : MCP::Collection
 
     # The provider tools enabled with `with_provider_tools`, as an array of
     # normalized entry Hashes.
@@ -260,6 +261,8 @@ module CrystalLLM
     @run : Run
     @tool_call_state : ToolCallState
     @message_queue : Queue?
+    @file_references : FileReferences? = nil
+    @file_tools = [] of Tool
 
     # Returns the `choice`, `calls`, `concurrency`, `workers`, and `rounds`
     # set with `with_tool_options`, with nil for anything left at the
@@ -296,7 +299,9 @@ module CrystalLLM
       @messages = [] of Message
       @usage_entries = [] of Accounting::Usage::Entry
       @tools = {} of String => Tool
+      @mcp = MCP::Collection.new
       @tool_deferrals = {} of String => Bool
+      @mcp_deferrals = {} of String => Bool?
       @provider_tools = [] of Tools::ProviderTools::Entry
       @tool_prefs = {"choice" => JSON::Any.new(nil), "calls" => JSON::Any.new(nil)}
       @concurrency = nil
@@ -348,7 +353,9 @@ module CrystalLLM
       @messages = @messages.map { |message| coerce_message(message.dup) }
       @usage_entries = @usage_entries.dup
       @tools = @tools.dup
+      @mcp = @mcp.dup
       @tool_deferrals = @tool_deferrals.dup
+      @mcp_deferrals = @mcp_deferrals.dup
       @tool_prefs = @tool_prefs.dup
       @headers = @headers.dup
       @attachment_replacements = @attachment_replacements.dup
@@ -358,6 +365,9 @@ module CrystalLLM
       @fallbacks = @fallbacks.dup
       @callbacks = @callbacks.dup
       @tool_search_tool = nil
+      if references = @file_references
+        with_file_store(references.store, inline_limit: references.inline_limit, tools: references.tools)
+      end
       queue = source.message_queue
       @message_queue = queue.is_a?(MessageQueue) ? build_message_queue(queue.to_a) : queue
       @cancelled = false
@@ -379,25 +389,28 @@ module CrystalLLM
     #     chat.ask "What's in this image?", with: "crystal_conf.jpg"
     #     chat.ask "Analyze these files", with: ["diagram.png", "report.pdf"]
     #     chat.ask("Tell me a story") { |chunk| print chunk.content }
+    #     chat.ask github.prompt(:code_review, code: diff)
     #
-    # TODO(2.0 port): needs MCP — an `MCP::Prompt` given as *message* adds
-    # its messages instead, and takes no attachments.
-    def ask(message : String? = nil, *, with attachments = nil) : Message
+    # An MCP::Prompt given as *message* adds its messages instead, and takes
+    # no attachments.
+    def ask(message : String | MCP::Prompt | Nil = nil, *, with attachments = nil) : Message
       ask_and_complete(message, attachments, nil)
     end
 
     # :ditto:
-    def ask(message : String? = nil, *, with attachments = nil, &block : CrystalLLM::Chunk ->) : Message
+    def ask(message : String | MCP::Prompt | Nil = nil, *, with attachments = nil,
+            &block : CrystalLLM::Chunk ->) : Message
       ask_and_complete(message, attachments, block)
     end
 
     # :ditto:
-    def say(message : String? = nil, *, with attachments = nil) : Message
+    def say(message : String | MCP::Prompt | Nil = nil, *, with attachments = nil) : Message
       ask_and_complete(message, attachments, nil)
     end
 
     # :ditto:
-    def say(message : String? = nil, *, with attachments = nil, &block : CrystalLLM::Chunk ->) : Message
+    def say(message : String | MCP::Prompt | Nil = nil, *, with attachments = nil,
+            &block : CrystalLLM::Chunk ->) : Message
       ask_and_complete(message, attachments, block)
     end
 
@@ -415,12 +428,17 @@ module CrystalLLM
     # Raises PendingToolCallsError while the last response has unanswered
     # tool calls: finish the round first, recording `approve` or `decline`
     # decisions for calls that require approval.
-    def ask_later(message : String? = nil, *, with attachments = nil) : self
+    def ask_later(message : String | MCP::Prompt | Nil = nil, *, with attachments = nil) : self
       owned do
         rescued_chat do
           raise_if_pending_tool_calls!
+          raise_if_prompt_attachments!(message, attachments)
           take_queued_messages
-          add_message(role: :user, content: message, attachments: attachments)
+          if message.is_a?(MCP::Prompt)
+            message.messages.each { |prompt_message| add_message(prompt_message) }
+          else
+            add_message(role: :user, content: message, attachments: attachments)
+          end
         end
       end
       self
@@ -493,8 +511,12 @@ module CrystalLLM
     # Used after `ask_later`; `ask` calls `complete` for you.
     #
     # When a pending tool call requires approval and no decision has been
-    # recorded, the loop pauses. Record `approve`, `answer`, or `decline`
-    # decisions, then call `complete` again to continue.
+    # recorded, or waits on input for an MCP server, the loop pauses. Record
+    # `approve`, `answer`, or `decline` decisions, then call `complete` again
+    # to continue. A tool call that returns a Task pauses the loop too, and
+    # each `complete` resumes it once with `Tool#resume`, without waiting, and
+    # continues once it has a result. For an MCP tool, that checks on its
+    # MCP::Task.
     #
     # A turn starts once a question is in place. When the model has
     # answered the last one, every message in the queue joins first, in
@@ -810,10 +832,34 @@ module CrystalLLM
       approval_decision(tool, tool_call).nil?
     end
 
-    # TODO(2.0 port): needs Task — `pending_tasks` returns the Task objects
-    # that tool calls wait on, as they were when the chat last checked:
-    # for each pending call whose input has a "task" and no unanswered
-    # question, `task_for(tool_call, state)`.
+    # Returns the Task objects that tool calls wait on, as they were when the
+    # chat last checked, with an MCP::Task for each MCP tool call.
+    # `Task#refresh` checks on one without resuming the chat; `complete`
+    # resumes every call with `Tool#resume`.
+    #
+    #     chat.pending_tasks.each { |task| puts "#{task.tool_call.try(&.name)}: #{task.status_message}" }
+    #
+    # A task that is `Task#input_required?` waits on a person, as the
+    # questions in `pending_questions` do, so there is no point in checking on
+    # it before they act:
+    #
+    #     notify(chat.owner) if !chat.pending_questions.empty? || chat.pending_tasks.any?(&.input_required?)
+    #
+    # Check on the others after their `Task#poll_interval`:
+    #
+    #     sleep (chat.pending_tasks.first.poll_interval || 1).seconds
+    #     chat.complete
+    def pending_tasks : Array(Task)
+      response = pending_tool_response
+      return [] of Task unless response
+
+      tasks = [] of Task
+      pending_tool_calls(response).each do |tool_call|
+        state = tool_call_input(tool_call)
+        tasks << task_for(tool_call, state) if state && state.has_key?("task") && !unanswered?(state)
+      end
+      tasks
+    end
 
     # Cancels the current in-flight chat operation. Every cancellation
     # checkpoint raises CancelledError until the operation ends, so tool
@@ -895,19 +941,26 @@ module CrystalLLM
     end
 
     # Returns the tools the model can call, as a Hash of tool names to Tool
-    # instances: those registered with `with_tools`.
+    # instances: those registered with `with_tools`, and the file tools of
+    # `with_file_store`.
     #
     # A namespaced tool's key joins its namespace and name, as in
     # "crm_customer_lookup". Raises ArgumentError when two tools share a
     # key.
     #
-    # TODO(2.0 port): needs MCP, CodeExecution, Skill, FileStore — ruby_llm
-    # adds the built-in tools (`run_code`, `load_skill`, the file tools) and
-    # the reachable tools of the chat's MCP servers, and leaves out MCP
-    # tools only an MCP App's UI may call.
+    # The tools of the MCP servers connected with `with_mcp` are there too,
+    # but not MCP tools only the UI of an MCP App may call; see
+    # `MCP::Tool#visibility`.
+    #
+    # TODO(2.0 port): needs CodeExecution, Skill — ruby_llm also adds the
+    # built-in tools `run_code` and `load_skill`.
     def tools : Hash(String, Tool)
-      offered = @tools.dup
-      if tool = tool_search_tool
+      offered = @tools.reject { |_, tool| hidden_from_model?(tool) }
+      built_in = @file_tools.dup
+      tool_search_tool.try { |tool| built_in << tool }
+      (built_in + mcp.reachable_tools).each do |tool|
+        next if hidden_from_model?(tool)
+
         name = tool.qualified_name
         if offered.has_key?(name)
           raise ArgumentError.new("Two tools are named #{name}. Rename one with `tool :#{name}, as:`")
@@ -929,9 +982,49 @@ module CrystalLLM
       tools.select { |name, _| names.includes?(name) }
     end
 
-    # TODO(2.0 port): needs MCP — `with_mcp(*servers, defer: nil)` connects
-    # MCP servers, each an MCP instance or class, and gives the model their
-    # tools; nil disconnects them all.
+    # Connects MCP servers, each an MCP instance or class, and gives the model
+    # their tools. The servers are contacted when the chat first needs their
+    # tools. Pass nil to disconnect them all. Returns `self`.
+    #
+    # The chat closes the servers it built from a class when it disconnects
+    # them, or when another server takes their name. Instances you pass in
+    # stay open: close them with `MCP#close`.
+    #
+    #     chat.with_mcp(Linear.new(user: current_user), Files)
+    #     chat.mcp.linear
+    #
+    # Pass `defer: true` to keep every tool of these servers out of the
+    # model's context until the provider's tool search loads it, or
+    # `defer: false` to offer them up front despite `MCP.defer`. See
+    # `deferred_tools`.
+    #
+    #     chat.with_mcp(GitHub, defer: true)
+    def with_mcp(*servers, defer : Bool? = nil) : self
+      if servers.size == 1 && servers[0].nil?
+        @mcp.disconnect(self)
+        @mcp = MCP::Collection.new
+        @mcp_deferrals.clear
+      else
+        servers.each { |server| connect_mcp(server, defer) }
+      end
+      self
+    end
+
+    private def connect_mcp(server : Nil, defer : Bool?) : Nil
+    end
+
+    private def connect_mcp(servers : Array, defer : Bool?) : Nil
+      servers.each { |server| connect_mcp(server, defer) }
+    end
+
+    private def connect_mcp(servers : Tuple, defer : Bool?) : Nil
+      servers.each { |server| connect_mcp(server, defer) }
+    end
+
+    private def connect_mcp(server : MCP | MCP.class | MCP::Definition, defer : Bool?) : Nil
+      connected = @mcp.connect(server, self)
+      @mcp_deferrals[connected.name] = defer
+    end
 
     # Enables tools that run on the provider's servers, such as web search
     # or code execution. Accepts portable alias names, alias-with-options
@@ -1271,16 +1364,79 @@ module CrystalLLM
       self
     end
 
-    # TODO(2.0 port): needs CodeExecution and Sandbox —
+    # TODO(2.0 port): needs CodeExecution —
     # `with_code_execution(enabled = true, **options)` gives the model the
-    # `run_code` tool, which runs code in a Sandbox.
+    # `run_code` tool, which runs code in a Sandbox (ported: `Sandbox`).
 
     # TODO(2.0 port): needs Skill — `with_skills(*skills)` gives the model
     # skills and their `load_skill` tool.
 
-    # TODO(2.0 port): needs FileStore — `with_file_store(store = :memory,
-    # inline_limit:, tools:)` attaches a FileStore and its file tools
-    # (`Chat::FileReferences`), and `file_store` returns it.
+    # Gives the chat files the model works with through tools, so a file
+    # reaches the model only when it asks for it:
+    #
+    # * Every attachment is kept in the store. The model sees the files
+    #   attached to the latest question, and those it opens with
+    #   `read_file`, in full until the next question; after that, and for
+    #   files other tools return, it sees one line naming the file.
+    # * A tool result longer than *inline_limit* characters is saved under
+    #   `results/`, and the model gets its start and the file's path.
+    # * `write_file` and `edit_file` change only a file the model read, as
+    #   it is now, so the model never writes over a change it hasn't seen.
+    #
+    # *store* is a folder path, for a `FileStore::Directory`, `:memory`, for
+    # a new `FileStore::Memory`, or a FileStore. Without it, the chat gets a
+    # new `FileStore::Memory`.
+    #
+    # *inline_limit* is the characters a tool result may have and still go
+    # to the model whole, or false to send every result whole; tools can set
+    # their own with `Tool.inline_limit`. Default: 10,000.
+    #
+    # *tools* names the tools the model gets: `:read` for `list_files`,
+    # `read_file`, and `search_files`, and `:write`, `:edit`, and `:delete`
+    # for `write_file`, `edit_file`, and `delete_file`. Default:
+    # `%i[read write edit]`. Raises ArgumentError without `:read`, since
+    # older attachments and long results reach the model through it.
+    #
+    # Pass nil to remove the store and its tools. Returns `self`.
+    #
+    #     chat.with_file_store
+    #     chat.with_file_store("tmp/chats/42")
+    #     chat.with_file_store(:memory)
+    #     chat.with_file_store(CrystalLLM::FileStore::Directory.new("tmp/chats/42"))
+    #     chat.with_file_store(inline_limit: 20_000)
+    #     chat.with_file_store(tools: :read)
+    #     chat.with_file_store(tools: %i[read write edit delete])
+    #     chat.with_file_store(nil)
+    #
+    # Text files are read as text; register converters, such as the OCR
+    # converter for PDFs and images, in `Configuration#file_converters` to
+    # read more.
+    #
+    # TODO(2.0 port): needs CodeExecution — with `with_code_execution`,
+    # ruby_llm runs code in the store's folder when it has one
+    # (`FileStore#local_root`), and otherwise gives each run copies of the
+    # attachments and the files the model names.
+    def with_file_store(store : FileReferences::StoreArgument? = :memory, *,
+                        inline_limit : Int | Bool = FileReferences::INLINE_LIMIT,
+                        tools = FileStore::Tools::DEFAULT) : self
+      FileReferences.validate(store, inline_limit: inline_limit, tools: tools) unless store.nil?
+      resolved = store.nil? ? nil : FileReferences.resolve(store)
+      @file_references.try(&.forget(@attachment_replacements))
+      written = ->(file : StoredFile) { @callbacks.after_file_write.each(&.call(file)); nil }
+      @file_references = resolved && FileReferences.new(store: resolved, inline_limit: inline_limit, tools: tools,
+        config: -> { @config }, written: written)
+      @file_tools = build_file_tools(written)
+      self
+    end
+
+    # Returns the FileStore attached with `with_file_store`, or nil without
+    # one.
+    #
+    #     chat.file_store.try(&.list)
+    #     chat.file_store.try(&.read("notes/plan.md"))
+    def file_store : FileStore?
+      @file_references.try(&.store)
+    end
 
     # Identifies the end user behind the conversation for the provider's
     # abuse monitoring. Providers without an equivalent field omit it. Pass
@@ -1296,8 +1452,9 @@ module CrystalLLM
     end
 
     # Attributes the usage of every attempt the chat makes to *owner*, such
-    # as a user or an account record: each request, the tools it runs, and
-    # compaction. The `usage.crystal_llm` event carries it, and a usage
+    # as a user or an account record: each request, the tools it runs, the
+    # file converters it triggers, and compaction. The `usage.crystal_llm`
+    # event carries it, and a usage
     # ledger stores it with each row. It wins over `CrystalLLM.with_owner`,
     # and over the owner a persisted chat's record names. Pass nil to remove
     # it. Returns `self`.
@@ -1317,6 +1474,7 @@ module CrystalLLM
     def with_context(context : Context?) : self
       @context = context
       @config = context.try(&.config) || CrystalLLM.config
+      @file_references.try(&.forget(@attachment_replacements))
       with_model(@model.id, provider: @provider.slug, protocol: @protocol, assume_model_exists: true)
       apply_tool_concurrency(nil) unless @concurrency_chosen
       @context_budget = @config.context_budget unless @context_budget_chosen
@@ -1483,10 +1641,11 @@ module CrystalLLM
     end
 
     # Registers a callback that receives each StoredFile the conversation
-    # writes to the chat's FileStore.
+    # writes to the chat's FileStore (see `with_file_store`): attachments as
+    # they are kept, long tool results, and the files tools write.
     #
-    # TODO(2.0 port): needs FileStore — nothing writes a file yet, so the
-    # callback never runs.
+    # TODO(2.0 port): needs CodeExecution — ruby_llm also reports the files
+    # code writes.
     def after_file_write(&block : StoredFile ->) : self
       @callbacks.after_file_write << block
       self
@@ -1764,7 +1923,7 @@ module CrystalLLM
       owned do
         check_requested_tool_choice
         @provider.render(
-          preprocessed_messages,
+          with_mcp_outages(preprocessed_messages),
           tools: request_tools,
           provider_tools: @provider_tools,
           tool_prefs: @tool_prefs,
@@ -1832,7 +1991,8 @@ module CrystalLLM
       {model || raise(ModelNotFoundError.new("Unknown model: #{model_id}")), resolved}
     end
 
-    private def ask_and_complete(message : String?, attachments, on_chunk : Protocol::ChunkHandler?) : Message
+    private def ask_and_complete(message : String | MCP::Prompt | Nil, attachments,
+                                 on_chunk : Protocol::ChunkHandler?) : Message
       owned do
         rescued do
           ask_later(message, with: attachments)
@@ -1846,8 +2006,7 @@ module CrystalLLM
         rescued do
           agent_run do
             resuming = !answered?
-            # TODO(2.0 port): needs Task — `run_tools if pending_tasks.any?`
-            # resumes the calls that wait on a Task before the loop goes on.
+            run_tools unless pending_tasks.empty?
             continue_turn(steering_only: resuming, on_chunk: on_chunk)
           end
         end
@@ -2112,6 +2271,16 @@ module CrystalLLM
       end
     end
 
+    private def build_file_tools(written : Proc(StoredFile, Nil)) : Array(Tool)
+      references = @file_references
+      return [] of Tool unless references
+
+      store = references.store
+      FileStore::Tools.classes(references.tools).map do |tool|
+        tool.new(store: -> { store }, config: -> { @config }, written: written).as(Tool)
+      end
+    end
+
     private def build_message_queue(queued : Array(QueuedMessage) = [] of QueuedMessage) : Queue
       MessageQueue.new(queued) do |message|
         run_around_join(message) do |attributes|
@@ -2167,8 +2336,7 @@ module CrystalLLM
 
     private def stop_tool_round : Nil
       @cancelled = false
-      # TODO(2.0 port): needs Task — `cancel_tasks` cancels the Task each
-      # pending call waits on and clears its input.
+      cancel_tasks
       close_unstarted_tool_calls
     end
 
@@ -2587,13 +2755,15 @@ module CrystalLLM
     # the original attachments while each provider's upload is memoized on
     # them. An attachment's store keeps its uploads for later processes.
     #
-    # TODO(2.0 port): needs FileStore, CodeExecution, Skill, MCP — ruby_llm
-    # also passes the list through `@file_references.view`,
-    # `CodeExecution.for_model`, the listing of the chat's skills (a system
-    # message before the first other message), and, for a request, a system
-    # note naming the MCP servers that cannot be reached.
+    # For a request, a system note names the MCP servers that cannot be
+    # reached (`with_mcp_outages`).
+    #
+    # TODO(2.0 port): needs CodeExecution, Skill — ruby_llm also passes the
+    # list through `CodeExecution.for_model` and the listing of the chat's
+    # skills (a system message before the first other message).
     private def preprocessed_messages(list : Array(Message) = messages) : Array(Message)
       list = request_history(list)
+      list = @file_references.try(&.view(list)) || list
       list = context_budget_for_model.try(&.fit(list)) || list
       @provider.preprocess_messages(list, model: @model, protocol: @protocol,
         unsupported_attachment: unsupported_attachment_handler)
@@ -2616,12 +2786,18 @@ module CrystalLLM
       end
     end
 
-    # TODO(2.0 port): needs FileStore and CodeExecution — ruby_llm also
-    # tries `@file_references.describe(attachment)` after the callbacks, and
-    # with code execution describes what none of them replaced
-    # (`CodeExecution.describer(messages)`).
+    # The callbacks run first, then the chat's files describe the
+    # attachment (`FileReferences#describe`).
+    #
+    # TODO(2.0 port): needs CodeExecution — with code execution ruby_llm
+    # describes what none of them replaced (`CodeExecution.describer(messages)`).
     private def unsupported_attachment_handler : Protocol::UnsupportedAttachmentHandler?
       callbacks = @callbacks.unsupported_attachment
+      if references = @file_references
+        callbacks = callbacks + [Protocol::UnsupportedAttachmentHandler.new { |attachment|
+          references.describe(attachment, @config).as(Attachment?)
+        }]
+      end
       return if callbacks.empty?
 
       Protocol::UnsupportedAttachmentHandler.new do |attachment|
@@ -2662,10 +2838,10 @@ module CrystalLLM
     end
 
     # A call *interrupted* after it started may have done its work, so the
-    # model hears it may have partly run.
+    # model hears it may have partly run, as for an MCP call that broke off.
     private def unfinished_result(tool_call : ToolCall, *, interrupted : Bool = false) : Message
       content = UNFINISHED_TOOL_RESULT
-      content = {"error" => "The tool call did not finish. #{PARTLY_RUN}"}.to_json if interrupted
+      content = {"error" => "The tool call did not finish. #{MCP::Outages::PARTLY_RUN}"}.to_json if interrupted
       (tool_call.remote? ? remote_refusal(tool_call) : nil) ||
         Message.new(role: :tool, content: content, tool_call_id: tool_call.id,
           provider_call_id: tool_call.provider_call_id)
@@ -2686,7 +2862,7 @@ module CrystalLLM
       raise_if_cancelled!
       check_requested_tool_choice
 
-      request_messages = preprocessed_messages
+      request_messages = with_mcp_outages(preprocessed_messages)
       tool_call_ids = ToolCallIds.new
       streamed = false
       tracker = Protocol::ChunkHandler.new do |chunk|
@@ -2696,7 +2872,9 @@ module CrystalLLM
       end
       handler = wrap_streaming_block(tool_call_ids: tool_call_ids, stream_tracker: tracker, on_chunk: on_chunk)
 
+      sent = request_messages
       response = replacing_missing_uploads(request_messages, Proc(Bool).new { streamed }) do |sent_messages|
+        sent = sent_messages
         cancellable_request do
           @provider.complete(
             sent_messages,
@@ -2722,6 +2900,7 @@ module CrystalLLM
           )
         end
       end
+      @file_references.try(&.record_shown(sent))
       tool_call_ids.assign(response)
     end
 
@@ -3133,17 +3312,20 @@ module CrystalLLM
       outcome.call
     end
 
-    # TODO(2.0 port): needs FileStore and MCP::Result — ruby_llm saves a
-    # result longer than the inline limit in the chat's files first
-    # (`@file_references.spill(tool, tool_call, content)`), and keeps the
-    # MCP::Result of an MCP tool with a UI on the message (`mcp_result:`).
+    # A result longer than the inline limit is saved in the chat's files
+    # first (`FileReferences#spill`).
+    #
+    # The MCP::Result of an MCP tool with a UI stays on the message
+    # (`Message#mcp_result`).
     private def add_tool_result_message(tool_call : ToolCall, result : ToolResult) : Message
       halted = result.is_a?(Tool::Halt)
       result = result.content if result.is_a?(Tool::Halt)
       content, attachments = split_tool_result(result)
+      content = @file_references.try(&.spill(tool_for(tool_call), tool_call, content)) || content
       content = context_budget_for_model.try(&.cap(content)) || content
+      mcp_result = result.is_a?(MCP::Result) && result.ui_uri ? result : nil
       message = add_message(role: :tool, content: content, attachments: attachments, tool_call_id: tool_call.id,
-        provider_call_id: tool_call.provider_call_id, finish_reason: halted ? "halted" : nil)
+        provider_call_id: tool_call.provider_call_id, mcp_result: mcp_result, finish_reason: halted ? "halted" : nil)
       run_after_message(message)
       message
     end
@@ -3205,9 +3387,7 @@ module CrystalLLM
       Proc(Progress, Nil).new { |progress| callbacks.each(&.call(tool_call, progress)) }
     end
 
-    # TODO(2.0 port): needs Task — a tool that returns a Task pauses its
-    # call on it: `return pause_tool_call(tool_call, result.to_h) if
-    # result.is_a?(Task)`.
+    # A tool that returns a Task pauses its call on it.
     private def invoke_tool(tool : Tool, tool_call : ToolCall, arguments : Hash(String, JSON::Any)) : ToolOutcome
       input = tool_call_input(tool_call)
       result = Tool.asking(tool, input) do
@@ -3219,6 +3399,7 @@ module CrystalLLM
           end
         end
       end
+      return pause_tool_call(tool_call, result.to_h) if result.is_a?(Task)
 
       record_tool_call_input(tool_call, nil) if input
       with_decline_notes(result, input)
@@ -3243,7 +3424,7 @@ module CrystalLLM
       end
     end
 
-    private def with_decline_notes(result : ToolResult, input : Hash(String, JSON::Any)?) : ToolResult
+    private def with_decline_notes(result : Tool::Content | Tool::Halt, input : Hash(String, JSON::Any)?) : Tool::Content | Tool::Halt
       requests = input.try(&.["requests"]?).try(&.as_a?) || [] of JSON::Any
       notes = requests.compact_map do |request|
         note = Support::JSONValue.presence(Support::JSONValue.dig?(request, "response", "note"))
@@ -3254,9 +3435,15 @@ module CrystalLLM
       result.is_a?(Tool::Halt) ? Tool::Halt.new(noted_content(result.content, notes)) : noted_content(result, notes)
     end
 
-    # TODO(2.0 port): needs MCP::Result — the notes follow an MCP result as
-    # text blocks of its content.
+    # The notes follow an MCP result as text blocks of its content.
     private def noted_content(result : Tool::Content, notes : Array(String)) : Tool::Content
+      if result.is_a?(MCP::Result)
+        data = result.to_h
+        blocks = (data["content"]?.try(&.as_a?) || [] of JSON::Any).dup
+        notes.each { |note| blocks << JSON::Any.new({"type" => JSON::Any.new("text"), "text" => JSON::Any.new(note)}) }
+        return MCP::Result.new(data.merge({"content" => JSON::Any.new(blocks)}), result.ui_uri)
+      end
+
       content, attachments = split_tool_result(result)
       text = ([content] + notes).reject(&.empty?).join("\n\n")
       return text if attachments.empty?
@@ -3382,31 +3569,89 @@ module CrystalLLM
       clear_tool_choice
     end
 
-    # TODO(2.0 port): needs MCP — a chat with MCP servers checks its choice
-    # once it lists their tools (`check_requested_tool_choice`), so building
-    # it never contacts them.
+    # A chat with MCP servers checks its choice once it lists their tools
+    # (`check_requested_tool_choice`), so building it never contacts them.
     private def apply_tool_choice(choice : String | Symbol | Tool | Tool.class) : Nil
       normalized = normalize_tool_choice(choice)
-      check_tool_choice(normalized, choice.is_a?(Tool) ? normalized : choice.to_s)
+      check_tool_choice(normalized, choice.is_a?(Tool) ? normalized : choice.to_s) if mcp.empty?
       @tool_prefs["choice"] = JSON::Any.new(normalized)
     end
 
     private def check_tool_choice(choice : String?, given : String? = choice) : Nil
       return if choice.nil? || TOOL_CHOICE_MODES.includes?(choice) || tools.has_key?(choice)
 
-      raise InvalidToolChoiceError.new("Invalid tool choice: #{given}. Valid choices are: " \
-                                       "#{(TOOL_CHOICE_MODES + tools.keys).join(", ")}")
+      invalid_tool_choice("Invalid tool choice: #{given}. Valid choices are: " \
+                          "#{(TOOL_CHOICE_MODES + tools.keys).join(", ")}")
     end
 
     # A forced call with no tools to call would reach the provider without
     # the constraint, since protocols drop a choice when there are no tools.
-    #
-    # TODO(2.0 port): needs MCP — with MCP servers ruby_llm checks the choice
-    # here, against the tools they list, and raises InvalidToolChoiceError
-    # ("Tool choice required needs a tool, and the chat has none") for
-    # `:required` without a tool, naming the servers that cannot be reached.
     # A chat without MCP servers has checked its choice already.
     private def check_requested_tool_choice : Nil
+      return if mcp.empty?
+
+      check_tool_choice(tool_choice)
+      if tool_choice == "required" && tools.empty?
+        invalid_tool_choice("Tool choice required needs a tool, and the chat has none")
+      end
+    end
+
+    private def invalid_tool_choice(message : String) : NoReturn
+      unreachable = mcp.unreachable
+      message += ". These MCP servers can't be reached right now: #{unreachable.join(", ")}" unless unreachable.empty?
+      raise InvalidToolChoiceError.new(message)
+    end
+
+    private def hidden_from_model?(tool : Tool) : Bool
+      tool.is_a?(MCP::Tool) && !tool.visibility.includes?("model")
+    end
+
+    # Refuses attachments an MCP::Prompt has no place for. Called by
+    # `ask_later` here and by a persistence integration.
+    #
+    # :nodoc:
+    def raise_if_prompt_attachments!(message, attachments) : Nil
+      return unless message.is_a?(MCP::Prompt) && attachments && !(attachments.responds_to?(:empty?) && attachments.empty?)
+
+      raise ArgumentError.new("An MCP::Prompt carries its own messages, so it takes no attachments")
+    end
+
+    private def with_mcp_outages(list : Array(Message)) : Array(Message)
+      unreachable = mcp.unreachable
+      return list if unreachable.empty?
+
+      note = "These MCP servers can't be reached right now, so their tools are unavailable: " \
+             "#{unreachable.join(", ")}. If a request needs them, say so."
+      index = list.index { |message| message.role != "system" } || list.size
+      list.dup.insert(index, Message.new(role: :system, content: note))
+    end
+
+    private def task_for(tool_call : ToolCall, state : Hash(String, JSON::Any)) : Task
+      if tool = tool_for(tool_call)
+        return tool.task(state, tool_call: tool_call)
+      end
+      return MCP::Task.load(nil, state, tool_call: tool_call) if state["task"]?.try(&.as_h?).try(&.has_key?("taskId"))
+
+      Task.load(state, tool_call: tool_call)
+    end
+
+    private def cancel_tasks : Nil
+      response = pending_tool_response
+      return unless response
+
+      pending_tool_calls(response).each do |tool_call|
+        state = tool_call_input(tool_call)
+        next unless state && state.has_key?("task")
+
+        cancel_task(task_for(tool_call, state))
+        record_tool_call_input(tool_call, nil)
+      end
+    end
+
+    private def cancel_task(task : Task) : Nil
+      task.cancel
+    rescue error : Error | ConfigurationError | IO::Error
+      CrystalLLM.logger.debug { "CrystalLLM could not cancel the task of tool call #{task.tool_call.try(&.id)}: #{error.message}" }
     end
 
     private def apply_tool_concurrency(value : Bool | String | Symbol | Nil) : Nil

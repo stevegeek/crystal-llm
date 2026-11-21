@@ -24,13 +24,18 @@ module CrystalLLM
     module ToolSearch
       @tool_search_tool : Tools::Search? = nil
 
-      # TODO(2.0 port): needs MCP — ruby_llm also names the tools of the
-      # chat's MCP servers here: for each `server` of `mcp`, every tool of
-      # `MCP::Outages.tools(server)` is deferred when
+      # The tools of the chat's MCP servers are deferred when
       # `@mcp_deferrals[server.name]` says so, or when it is nil and
       # `server.defers?(tool)`.
       private def deferred_tool_names : Array(String)
-        @tool_deferrals.compact_map { |name, deferred| name if deferred }
+        names = @tool_deferrals.compact_map { |name, deferred| name if deferred }
+        mcp.each do |server|
+          explicit = @mcp_deferrals[server.name]?
+          MCP::Outages.tools(server).each do |tool|
+            names << tool.name if explicit.nil? ? server.defers?(tool) : explicit
+          end
+        end
+        names
       end
 
       private def request_tools : Hash(String, Tool)

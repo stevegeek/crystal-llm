@@ -36,6 +36,18 @@ describe CrystalLLM::Protocols::ChatCompletions::Media do
       Media.render_content(nil).should be_nil
     end
 
+    # Addition: an image read from memory, sniffed from its bytes.
+    it "formats an image as a text part and an image_url data URL" do
+      png = Bytes[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+      image = CrystalLLM::Attachment.new(IO::Memory.new(png), filename: "logo.png")
+
+      formatted = parts(Media.render_content("Look at this", [image]))
+
+      image.mime_type.should eq("image/png")
+      formatted[0].should eq(JSON.parse(%({"type": "text", "text": "Look at this"})))
+      formatted[1].should eq(JSON.parse({type: "image_url", image_url: {url: "data:image/png;base64,#{Base64.strict_encode(png)}"}}.to_json))
+    end
+
     it "formats arbitrary files as file parts when the provider opts in" do
       formatted = parts(Media.render_content("Summarize this file", [docx], document_attachments: :all))
 

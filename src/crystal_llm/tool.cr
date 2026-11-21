@@ -82,19 +82,9 @@ module CrystalLLM
   #   a block declares as a `Hash(String, JSON::Any)?`.
   # - Class-level declarations (`description`, `namespace`, `parameter`, ...)
   #   are copied to a subclass when it is defined, as in ruby_llm.
-  #
-  # TODO(2.0 port): needs Task (task.rb) — a tool that returns a Task pauses
-  # its call. ruby_llm's `Tool#resume(task, **arguments)` carries on a call
-  # that paused on the Task `execute` returned (the base raises
-  # NotImplementedError "<class> returned a Task, so it must implement
-  # #resume"), `Tool#task(state, tool_call:)` loads the Task a call paused on
-  # (`Task.load(state, tool_call:)`), `Tool#resume_call` runs
-  # `halting { resume(task(state, tool_call:), **arguments) }` for a state
-  # with a "task" key, and Task joins the `ToolResult` union.
-  #
-  # TODO(2.0 port): needs MCP::Result (mcp/result.rb) — `Tool.split_result`
-  # splits an MCP::Result's `content`, and MCP::Result joins the `ToolResult`
-  # union.
+  # - **`resume` receives the arguments as a Hash** (`def resume(task :
+  #   CrystalLLM::Task, arguments : Hash(String, JSON::Any))`), where ruby_llm
+  #   passes keywords.
   class Tool
     include Support::Rescuable
 
@@ -104,7 +94,7 @@ module CrystalLLM
     TOOL_CALL_KEYWORD = "tool_call"
 
     # What the content of a tool result message is made from.
-    alias Content = String | JSON::Any | Attachment | SearchResults | Array(Attachment | JSON::Any)
+    alias Content = String | JSON::Any | Attachment | SearchResults | Array(Attachment | JSON::Any) | MCP::Result
 
     # A result that ends the turn, from `halt`.
     #
@@ -777,10 +767,10 @@ module CrystalLLM
     end
 
     # Normalizes what `execute` or a `rescue_from` handler returned into a
-    # `ToolResult`: Strings, Attachments, SearchResults, and Halts stay as
-    # they are, an Array holding an Attachment keeps its parts, and anything
-    # else becomes the `JSON::Any` it serializes to.
-    def self.result(value : String | JSON::Any | Attachment | SearchResults | Halt) : ToolResult
+    # `ToolResult`: Strings, Attachments, SearchResults, MCP Results, Tasks,
+    # and Halts stay as they are, an Array holding an Attachment keeps its
+    # parts, and anything else becomes the `JSON::Any` it serializes to.
+    def self.result(value : String | JSON::Any | Attachment | SearchResults | Halt | Task | MCP::Result) : ToolResult
       value
     end
 
@@ -896,6 +886,16 @@ module CrystalLLM
     # :ditto:
     def self.split_result(result : Halt) : {String, Array(Attachment)}
       split_result(result.content)
+    end
+
+    # :ditto:
+    def self.split_result(result : MCP::Result) : {String, Array(Attachment)}
+      split_result(result.content)
+    end
+
+    # :ditto:
+    def self.split_result(result : Task) : {String, Array(Attachment)}
+      {result.to_s, [] of Attachment}
     end
 
     # :ditto:
@@ -1028,6 +1028,14 @@ module CrystalLLM
 
       def rescue_with_handler(exception : Exception) : ToolResult
         @tool.rescue_with_handler(exception)
+      end
+
+      def resume(task : Task, arguments : Hash(String, JSON::Any))
+        @tool.resume(task, arguments)
+      end
+
+      def task(state : Hash(String, JSON::Any), *, tool_call : ToolCall? = nil) : Task
+        @tool.task(state, tool_call: tool_call)
       end
 
       def invoke_execute(__arguments : Hash(String, JSON::Any), __tool_call : ToolCall?) : ToolResult
@@ -1208,14 +1216,37 @@ module CrystalLLM
       raise NotImplementedError.new("Subclasses must implement #execute")
     end
 
+    # Carries on a call that paused on *task*, the Task `execute` returned,
+    # with the call's *arguments*. Each `Chat#complete` calls it once for
+    # every paused call of the round. Return the call's result to finish it,
+    # or a Task, *task* itself or a new one, to keep it paused. Tools that
+    # return a Task must implement this method; the base implementation
+    # raises NotImplementedError.
+    #
+    #     def resume(task : CrystalLLM::Task, arguments : Hash(String, JSON::Any))
+    #       envelope = Signatures.find(task.data["envelope_id"].as_s)
+    #       envelope.signed? ? "Signed on #{envelope.signed_on}" : task
+    #     end
+    def resume(task : Task, arguments : Hash(String, JSON::Any))
+      raise NotImplementedError.new("#{self.class} returned a Task, so it must implement #resume")
+    end
+
+    # Returns the Task that *tool_call* paused on, from *state*, the Hash
+    # `Task#to_h` returned. Override it to return a Task subclass.
+    #
+    #     def task(state : Hash(String, JSON::Any), *, tool_call : CrystalLLM::ToolCall? = nil) : CrystalLLM::Task
+    #       SignatureTask.load(state, tool_call: tool_call)
+    #     end
+    def task(state : Hash(String, JSON::Any), *, tool_call : ToolCall? = nil) : Task
+      Task.load(state, tool_call: tool_call)
+    end
+
     # :nodoc:
     def resume_call(state : Hash(String, JSON::Any), arguments : Hash(String, JSON::Any), *,
                     tool_call : ToolCall?) : ToolResult
       return answered(state, arguments, tool_call: tool_call) unless state.has_key?("task")
 
-      # TODO(2.0 port): needs Task — ruby_llm resumes the call here with
-      # `halting { resume(task(state, tool_call:), **arguments) }`.
-      raise NotImplementedError.new("#{self.class} paused on a Task, which is not ported yet")
+      halting { Tool.result(resume(task(state, tool_call: tool_call), arguments)) }
     end
 
     # Ends the turn with *result* as this call's result: the model is not
@@ -1232,6 +1263,7 @@ module CrystalLLM
     def halt(result = nil) : NoReturn
       content = Tool.result(result)
       content = content.content if content.is_a?(Halt)
+      content = JSON::Any.new(content.to_s) if content.is_a?(Task)
       raise HaltSignal.new(Halt.new(content))
     end
 
@@ -1447,8 +1479,9 @@ module CrystalLLM
   end
 
   # What a tool call results in: what `Tool#execute` returned, normalized by
-  # `Tool.result`, or the `Tool::Halt` of a call that ended the turn.
-  alias ToolResult = Tool::Content | Tool::Halt
+  # `Tool.result`, the `Tool::Halt` of a call that ended the turn, or the Task
+  # of a call that finishes later.
+  alias ToolResult = Tool::Content | Tool::Halt | Task
 
   # Crystal-only (no ruby_llm counterpart): a tool built from data known only
   # while the program runs, where Ruby would write `Class.new(Tool)`. The

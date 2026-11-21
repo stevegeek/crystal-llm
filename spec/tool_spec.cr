@@ -86,6 +86,24 @@ module ToolSpec
     end
   end
 
+  class SavedTask < CrystalLLM::Task
+  end
+
+  # Pauses on a Task, and finishes once its data says it is signed.
+  class SigningTool < CrystalLLM::Tool
+    def execute(contract : String)
+      CrystalLLM::Task.new(status: :input_required, data: {"signed" => false})
+    end
+
+    def resume(task : CrystalLLM::Task, arguments : Hash(String, JSON::Any))
+      task.data["signed"].as_bool ? "Signed #{arguments["contract"]} (#{task.class.name})" : task
+    end
+
+    def task(state : Hash(String, JSON::Any), *, tool_call : CrystalLLM::ToolCall? = nil) : CrystalLLM::Task
+      SavedTask.load(state, tool_call: tool_call)
+    end
+  end
+
   class InferredSignatureTool < CrystalLLM::Tool
     def execute(query, limit = "5")
       [query.as_s, limit]
@@ -751,13 +769,37 @@ describe CrystalLLM::Tool do
     end
   end
 
+  # Crystal-only: ruby_llm's tool_spec.rb has no Task examples; these cover
+  # `#resume`, `#task`, and the task branch of `#resume_call` outside a chat
+  # (spec/chat_tasks_spec.cr has them through a chat).
   describe "#resume_call" do
-    it "refuses a call that paused on a Task, which is not ported yet" do
+    it "raises for a call that paused on a Task when the tool does not implement resume" do
       state = json_hash(%({"task": {"status": "working"}}))
 
-      expect_raises(NotImplementedError, /Task/) do
+      expect_raises(NotImplementedError, /must implement #resume/) do
         ToolSpec::PlainTool.new.resume_call(state, json_hash(%({"query": "x"})), tool_call: nil)
       end
+    end
+
+    it "hands the task its #task loads back to #resume, with the call's arguments" do
+      tool = ToolSpec::SigningTool.new
+      paused = tool.call(json_hash(%({"contract": "c1"}))).as(CrystalLLM::Task)
+      call = CrystalLLM::ToolCall.new(id: "call_1", name: "signing")
+
+      tool.resume_call(paused.to_h, json_hash(%({"contract": "c1"})), tool_call: call)
+        .as(CrystalLLM::Task).tool_call.should be(call)
+      signed = CrystalLLM::Task.new(status: :input_required, data: {"signed" => true}).to_h
+      tool.resume_call(signed, json_hash(%({"contract": "c1"})), tool_call: call)
+        .should eq("Signed c1 (ToolSpec::SavedTask)")
+    end
+
+    it "loads a plain Task unless the tool overrides #task" do
+      state = CrystalLLM::Task.new(status: :working, data: {"run" => 1}).to_h
+
+      task = ToolSpec::PlainTool.new.task(state)
+
+      task.class.should eq(CrystalLLM::Task)
+      task.data.should eq(json_hash(%({"run": 1})))
     end
   end
 

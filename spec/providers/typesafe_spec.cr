@@ -5,6 +5,7 @@
 require "../spec_helper"
 require "../support/compatible_providers"
 require "../support/fake_operations"
+require "../support/judge_helpers"
 
 private MODEL = "jev-latest"
 
@@ -67,7 +68,7 @@ describe CrystalLLM::Providers::TypeSafe do
       CrystalLLM.config.default_judgment_model = "english"
 
       result = CrystalLLM::Judgment.judge("Please help today.", provider: :typesafe, assume_model_exists: true,
-        questions: json_hash(QUESTIONS))
+        questions: JudgeSpec.questions(QUESTIONS))
 
       result["urgent"].as(CrystalLLM::Probability).probability.should eq(0.9)
       result.model.should eq("english")
@@ -88,7 +89,7 @@ describe CrystalLLM::Providers::TypeSafe do
       configure(base)
       recorder = FakeOps.record
 
-      result = CrystalLLM::Judgment.judge("Please help today.", model: MODEL, questions: json_hash(QUESTIONS))
+      result = CrystalLLM::Judgment.judge("Please help today.", model: MODEL, questions: JudgeSpec.questions(QUESTIONS))
 
       requests.size.should eq(2)
       result.crystal_llm_usage_entries.map(&.status).should eq(%w[failed succeeded])
@@ -103,7 +104,7 @@ describe CrystalLLM::Providers::TypeSafe do
       configure(base)
 
       expect_raises(CrystalLLM::UnauthorizedError, "Invalid API key") do
-        CrystalLLM::Judgment.judge("Help", model: MODEL, questions: json_hash(QUESTIONS))
+        CrystalLLM::Judgment.judge("Help", model: MODEL, questions: JudgeSpec.questions(QUESTIONS))
       end
     end
   end
@@ -115,7 +116,7 @@ describe CrystalLLM::Providers::TypeSafe do
       configure(base)
 
       expect_raises(CrystalLLM::PaymentRequiredError, "Your organization has no available TypeSafe API credits") do
-        CrystalLLM::Judgment.judge("Help", model: MODEL, questions: json_hash(QUESTIONS))
+        CrystalLLM::Judgment.judge("Help", model: MODEL, questions: JudgeSpec.questions(QUESTIONS))
       end
     end
   end

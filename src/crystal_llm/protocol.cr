@@ -381,8 +381,9 @@ module CrystalLLM
       not_implemented("parse_rerank_response")
     end
 
-    # *questions* maps each question's name to its definition.
-    def render_judgment_payload(input : JSON::Any | String | Nil, *, questions : Payload, model : String?,
+    # *questions* maps each question's name to the resolved question.
+    def render_judgment_payload(input : JSON::Any | String | Nil, *, questions : Hash(String, Judge::Question),
+                                model : String?,
                                 with attachments : Array(Attachment) = [] of Attachment,
                                 provider_options : Payload = Payload.new) : Payload
       not_implemented("render_judgment_payload")
@@ -392,7 +393,8 @@ module CrystalLLM
       not_implemented("judgment_url")
     end
 
-    def parse_judgment_response(response : Transport::Response, *, questions : Payload) : Judgment
+    def parse_judgment_response(response : Transport::Response, *,
+                                questions : Hash(String, Judge::Question)) : Judgment
       not_implemented("parse_judgment_response")
     end
 
@@ -1032,7 +1034,8 @@ module CrystalLLM
     end
 
     # :nodoc:
-    def judge(input : JSON::Any | String | Nil, *, questions : Payload, model : String?, with sources = nil,
+    def judge(input : JSON::Any | String | Nil, *, questions : Hash(String, Judge::Question), model : String?,
+              with sources = nil,
               provider_options : Payload = Payload.new) : Judgment
       unsupported_operation("judge") do
         track_usage("judgment") do |tracker|
