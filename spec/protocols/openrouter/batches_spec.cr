@@ -1,3 +1,7 @@
+# ported from spec/ruby_llm/protocols/openrouter/batches_spec.rb @ ruby_llm 2.2.3.
+# The examples that stage requests with `Chat#ask_later` submit the request
+# Hashes a Batch hands its provider instead.
+
 require "../../spec_helper"
 require "../../support/openrouter_provider"
 require "../../support/fake_operations"
@@ -49,9 +53,6 @@ private def vectors(answer : CrystalLLM::Batch::Answer)
   answer.as(CrystalLLM::Embedding).vectors
 end
 
-# Ports spec/ruby_llm/protocols/openrouter/batches_spec.rb @ ruby_llm 2.2.3.
-# The examples that stage requests with `Chat#ask_later` submit the request
-# Hashes a Batch hands its provider instead.
 describe CrystalLLM::Protocols::OpenRouter::Batches do
   it "is composed into the provider's chat_completions protocol" do
     CrystalLLM::Providers::OpenRouter.protocols["chat_completions"].batches?.should be_true

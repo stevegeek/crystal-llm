@@ -5,9 +5,10 @@
 # A faithful port of ruby_llm (crmne/ruby_llm). The public API mirrors the gem;
 # see PORTING.md for the porting conventions.
 #
-# TODO(2.0 port): this file requires ONLY the sources already ported to
-# ruby_llm 2.2.3. Sources still at 1.16.0 stay on disk, unrequired, until they
-# are ported; add each back here when it is.
+# Requires the shard's sources, dependencies first; a newly
+# ported file is added here. `crystal_llm/test_helper` and
+# `crystal_llm/evaluation/spec` are left out: an application requires them
+# from its spec helper.
 require "./crystal_llm/version"
 require "./crystal_llm/error"
 require "./crystal_llm/support/fiber_local"

@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/gemini/tools_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/gemini_provider"
 
@@ -62,7 +64,6 @@ private def declared(schema : String) : JSON::Any
   wire(protocol.render_tools(GeminiSpec.tools(tool)))[0]["functionDeclarations"][0]
 end
 
-# Ports spec/ruby_llm/protocols/gemini/tools_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Gemini::Tools do
   describe "#parse_tool_calls" do
     it "captures all function calls returned in a single candidate" do

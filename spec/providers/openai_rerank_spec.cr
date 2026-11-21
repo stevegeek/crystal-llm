@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/providers/openai_rerank_spec.rb @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 require "../support/openai_provider"
 
@@ -7,7 +9,6 @@ private def rerank_on(provider : CrystalLLM::Providers::OpenAI) : CrystalLLM::Re
   provider.rerank("what is crystal", DOCUMENTS, model: OpenAISpec.model("bge-reranker-v2-m3"))
 end
 
-# Ports spec/ruby_llm/providers/openai_rerank_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::OpenAI do
   [nil, "responses", "chat_completions"].each do |chat_protocol|
     it "reranks on an OpenAI-compatible server with openai_protocol #{chat_protocol.inspect}" do

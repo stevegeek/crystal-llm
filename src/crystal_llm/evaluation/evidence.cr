@@ -229,7 +229,7 @@ module CrystalLLM
       end
 
       private def serialize_value(value : Embedding, parents : Array(UInt64)) : JSON::Any
-        serialize({"model" => value.model, "vectors" => value.vectors, "sparse_vectors" => value.sparse_vectors}, parents)
+        serialize({"model" => value.model, "vectors" => value.raw_vectors, "sparse_vectors" => value.sparse_vectors}, parents)
       end
 
       private def serialize_value(value : Transcription, parents : Array(UInt64)) : JSON::Any

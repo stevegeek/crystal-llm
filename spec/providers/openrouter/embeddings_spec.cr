@@ -1,3 +1,6 @@
+# ported from spec/ruby_llm/providers/openrouter/embeddings_spec.rb @ ruby_llm 2.2.3.
+# The media examples use in-memory files named like ruby_llm's fixtures.
+
 require "../../spec_helper"
 require "../../support/openrouter_provider"
 
@@ -15,8 +18,6 @@ private def media(name : String) : CrystalLLM::Attachment
   CrystalLLM::Attachment.new(IO::Memory.new("#{name} bytes"), filename: name)
 end
 
-# Ports spec/ruby_llm/providers/openrouter/embeddings_spec.rb @ ruby_llm 2.2.3.
-# The media examples use in-memory files named like ruby_llm's fixtures.
 describe CrystalLLM::Providers::OpenRouter::Embeddings do
   it "embeds text and an image as one input" do
     render("The Ruby logo", with: [image]).should eq(OpenRouterSpec.json(%({"model": #{MODEL.to_json},

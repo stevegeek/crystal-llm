@@ -1,3 +1,5 @@
+# Crystal-only: parses recorded Perplexity Sonar API responses.
+
 # Parses responses the Perplexity Sonar API really sent, kept under
 # spec/fixtures/cassettes/perplexity/ (taken from ruby_llm's recorded
 # cassettes), through the Sonar Chat Completions dialect:

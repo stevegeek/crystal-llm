@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/tool_ask_spec.rb @ ruby_llm 2.2.3: the examples
 # that ask through a chat (spec/tool_ask_spec.cr has those that need none,
 # and the Tool-level forms of these). ruby_llm stubs `provider.complete`;
@@ -9,6 +6,10 @@ require "./support/chat_helpers"
 # "asks again when the tool changed the text it asked with in place"
 # replaces the text. "keeps a server question as the same object, under its
 # old names" needs no chat and is in spec/tool_ask_spec.cr.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatToolAskSpec
   class_property runs = [] of String
   class_property wording = "Delete every card?"

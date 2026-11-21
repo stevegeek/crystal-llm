@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/mistral/conversations/images_spec.rb @ ruby_llm 2.2.3.
+
 require "../../../spec_helper"
 require "../../../support/mistral_provider"
 
@@ -7,8 +9,6 @@ private def protocol(provider : CrystalLLM::Provider = MistralSpec.provider) : M
   MistralSpec.conversations(provider: provider)
 end
 
-# Ports spec/ruby_llm/protocols/mistral/conversations/images_spec.rb
-# @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Mistral::Conversations::Images do
   it "routes paint through Conversations while preserving the default chat protocol" do
     provider = MistralSpec.provider

@@ -1,11 +1,12 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-require "./support/openai_provider"
-
 # ported from spec/ruby_llm/chat_assume_model_exists_spec.rb @ ruby_llm 2.2.3
 # Every upstream example is ported. The registry holds the fake models
 # only, so the OpenAI model is missing from it, and the VCR answer comes
 # from a local server speaking the Responses API.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+require "./support/openai_provider"
+
 module ChatAssumeModelExistsSpec
   REAL_MODEL   = "gpt-5.4-nano"
   CUSTOM_MODEL = "my-custom-model"

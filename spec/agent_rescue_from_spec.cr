@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/agent_rescue_from_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm stubs the operation (or `provider.complete`) to raise; here the
 # scripted provider raises the error, and each operation that does not call
@@ -26,6 +23,10 @@ require "./support/chat_helpers"
 # closing `not_to have_received(:rescuing_with)` of "leaves a chat alone
 # when neither the agent nor its parents declare handlers" (a stub on the
 # chat).
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module AgentRescueFromSpec
   def self.reply(content : String) : CrystalLLM::Message
     CrystalLLM::Message.new(role: :assistant, content: content)

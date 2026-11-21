@@ -1,9 +1,10 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_cancelled_reply_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm stubs `provider.complete` (and `tool_approval_response`); these
 # examples script the provider, whose fake protocol answers approvals.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatCancelledReplySpec
   # The chat model ruby_llm's specs test each provider with.
   MODELS = {

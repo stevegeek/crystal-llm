@@ -1,11 +1,12 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-require "./support/recorded_chat"
-
 # ported from spec/ruby_llm/chat_compaction_spec.rb @ ruby_llm 2.2.3
 # The live "anthropic claude-sonnet-4-6" example runs offline: a local
 # server answers with the response ruby_llm recorded in its cassette (see
 # spec/support/recorded_chat.cr).
+
+require "./spec_helper"
+require "./support/chat_helpers"
+require "./support/recorded_chat"
+
 module ChatCompactionSpec
   def self.configure : Nil
     config = CrystalLLM.config

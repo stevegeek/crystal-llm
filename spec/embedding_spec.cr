@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/embedding_spec.rb and embedding_vector_spec.rb @ ruby_llm 2.2.3.
+
 require "./spec_helper"
 require "./support/fake_operations"
 
@@ -5,9 +7,8 @@ require "./support/fake_operations"
 # behaviour is driven through the fake operations provider.
 #
 # "#vector" ports spec/ruby_llm/embedding_vector_spec.rb @ ruby_llm 2.2.3.
-# Not ported from it: "counts a row the provider left empty" and "returns
-# the encoded string of a single text": `#vectors` is typed
-# `Vector | Array(Vector)`, so it cannot hold a nil row or an encoded String.
+# An encoded or empty row is read with `#raw_vector`, which is what
+# ruby_llm's `#vector` returns.
 describe CrystalLLM::Embedding do
   model = "text-embedding-3-small"
 
@@ -32,6 +33,42 @@ describe CrystalLLM::Embedding do
 
     it "is empty for a result without vectors" do
       CrystalLLM::Embedding.new(vectors: [] of Array(Float64), model: model).vector.should be_empty
+    end
+
+    it "counts a row the provider left empty" do
+      [
+        CrystalLLM::Embedding.new(vectors: [[0.1], nil], model: model),
+        CrystalLLM::Embedding.new(vectors: [nil, [0.1]], model: model),
+        CrystalLLM::Embedding.new(vectors: %w[encoded rows], model: model),
+      ].each do |embedding|
+        expect_raises(CrystalLLM::Error, /holds 2 vectors/) { embedding.vector }
+        expect_raises(CrystalLLM::Error, /holds 2 vectors/) { embedding.raw_vector }
+      end
+    end
+
+    it "returns the encoded string of a single text" do
+      CrystalLLM::Embedding.new(vectors: "encoded", model: model).raw_vector.should eq("encoded")
+    end
+  end
+
+  describe "#raw_vectors" do
+    it "keeps rows as the provider returned them" do
+      CrystalLLM::Embedding.new(vectors: [[0.1], nil, "encoded", [1_i64, -2_i64]], model: model).raw_vectors
+        .should eq([[0.1], nil, "encoded", [1_i64, -2_i64]])
+      CrystalLLM::Embedding.new(vectors: [0.1, 0.2], model: model).raw_vectors.should eq([0.1, 0.2])
+    end
+
+    it "reads integer vectors as floats and an empty row as an empty vector through #vectors" do
+      CrystalLLM::Embedding.new(vectors: [127_i64, -128_i64], model: model).vector.should eq([127.0, -128.0])
+      CrystalLLM::Embedding.new(vectors: [[1_i64], nil], model: model).vectors.should eq([[1.0], [] of Float64])
+    end
+
+    it "raises when an encoded vector is read as floats" do
+      embedding = CrystalLLM::Embedding.new(vectors: "encoded", model: model)
+
+      expect_raises(CrystalLLM::Error, /encoded vector; read it with #raw_vector/) { embedding.vector }
+      expect_raises(CrystalLLM::Error, /encoded vector/) { embedding.vectors }
+      embedding.inspect.should eq(%(#<CrystalLLM::Embedding model: "text-embedding-3-small", dimensions: 7>))
     end
   end
 

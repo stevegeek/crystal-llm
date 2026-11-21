@@ -1,9 +1,114 @@
 # Ameba config for CrystalLLM.
 #
-# CrystalLLM is a faithful port of ruby_llm and mirrors its accessor names. The
-# Ruby gem exposes boolean *configuration/data* as plain accessors (e.g.
-# `config.use_new_acts_as`, `message.tool_call`), not `?`-suffixed queries, so we
-# disable the bool-query naming convention to keep the API byte-compatible.
-# Predicate *methods* that ruby_llm spells with `?` (e.g. `tool_call?`) still use `?`.
+# CrystalLLM is a faithful port of ruby_llm: each source mirrors its Ruby file
+# method for method, so rules that would reshape ported code are turned off
+# here, each with its reason, rather than rewriting the port.
+
+Excluded:
+  # Dependencies.
+  - lib/**/*.cr
+  # ECR prompt templates, not Crystal sources.
+  - spec/fixtures/**/*.ecr
+
+# ruby_llm exposes boolean configuration and data as plain accessors
+# (`config.use_new_acts_as`, `message.tool_call`), not `?` queries.
 Naming/QueryBoolMethods:
   Enabled: false
+
+# Methods mirror ruby_llm's 1:1; splitting them would break the side-by-side layout.
+Metrics/CyclomaticComplexity:
+  Enabled: false
+
+# `not_nil!` is how the port spells Ruby's implicit raise on nil (`.fetch`, `.dig`, `[]`).
+Lint/NotNil:
+  Enabled: false
+
+# Unions list the types ruby_llm documents, Nil included (`String | Symbol | Nil`).
+Style/VerboseNilType:
+  Enabled: false
+
+# `return nil` / `next nil` keep ruby_llm's explicit returns.
+Style/RedundantNilInControlExpression:
+  Enabled: false
+
+# Explicit blocks keep ruby_llm's spelling of each call.
+Style/VerboseBlock:
+  Enabled: false
+
+# `unless a && !b` keeps ruby_llm's guard clauses as written.
+Style/NegatedConditionsInUnless:
+  Enabled: false
+
+# Multi-line `{ }` blocks keep ruby_llm's layout; `do ... end` would bind to a different call.
+Style/MultilineCurlyBlock:
+  Enabled: false
+
+# Multi-line `%(...)` literals hold the JSON bodies the specs send and expect.
+Style/MultilineStringLiteral:
+  Enabled: false
+
+# Scripts keep a quoted marker so `#{}` in shell or Ruby never interpolates.
+Style/HeredocEscape:
+  Enabled: false
+
+# The embedded Ruby script keeps its own indentation.
+Style/HeredocIndent:
+  Excluded:
+    - src/crystal_llm/code_execution/ruby_installation.cr
+
+# Argument-less `any?` tests for a truthy element, which is not `present?`.
+Performance/AnyInsteadOfPresent:
+  Enabled: false
+
+# Chains mirror ruby_llm's; the copies are small.
+Performance/ChainedCallWithNoBang:
+  Enabled: false
+
+# Short block parameters (`n`, `f`, `ms`) mirror ruby_llm's blocks.
+Naming/BlockParameterName:
+  Enabled: false
+
+# Rescue variables name what they hold (`signal`, `cancelled`), as in ruby_llm.
+Naming/RescuedExceptionsVariableName:
+  Enabled: false
+
+# `should eq(true)` / `eq(nil)` mirror ruby_llm's `eq(true)` / `eq(nil)` expectations.
+Lint/SpecEqWithBoolOrNilLiteral:
+  Enabled: false
+
+# Evaluation assertions have Minitest's private `pp` (inspect for messages), not Kernel#pp.
+Lint/DebugCalls:
+  Excluded:
+    - src/crystal_llm/evaluation/assertions.cr
+
+# A spec proc that raises still ends in a value of its declared Proc type.
+Lint/UnreachableCode:
+  Excluded:
+    - spec/**/*.cr
+
+# A transport stub names its unused block: Crystal 1.21 crashes on an unused captured block.
+Lint/UnusedExpression:
+  Excluded:
+    - spec/mcp/mcp_spec.cr
+    - spec/mcp/outages_spec.cr
+
+# Shared helpers required by specs, not specs themselves.
+Lint/SpecFilename:
+  Excluded:
+    - spec/**/*_helper.cr
+    - spec/protocol/streaming_support.cr
+
+# `class_getter handled = ...` inside the agent DSL is a declaration, not an argument.
+Lint/AssignmentInCallArgument:
+  Excluded:
+    - spec/agent_rescue_from_spec.cr
+
+# Unicode tool names are what the spec checks.
+Naming/AsciiIdentifiers:
+  Excluded:
+    - spec/tool_spec.cr
+
+# `Spec_` is a short private alias for the spec's own module.
+Naming/TypeNames:
+  Excluded:
+    - spec/error_redaction_spec.cr

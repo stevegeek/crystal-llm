@@ -16,6 +16,7 @@ describe CrystalLLM::Providers::Perplexity::Embeddings do
         model: "pplx-embed-v1-0.6b", text: %w[Ruby Python])
 
       embedding.vectors.should eq([[1.0, -1.0], [2.0, -2.0]])
+      embedding.raw_vectors.should eq([[1_i64, -1_i64], [2_i64, -2_i64]])
       embedding.tokens.input.should eq(8)
     end
 

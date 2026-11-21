@@ -1,7 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-require "./support/fake_sandbox"
-
 # ported from spec/ruby_llm/tool_rescue_from_spec.rb @ ruby_llm 2.2.3: the
 # examples that run the tool through a chat (spec/tool_rescue_from_spec.cr
 # has those that need none, and the Tool-level forms of these). ruby_llm
@@ -22,6 +18,11 @@ require "./support/fake_sandbox"
 # CodeExecution" and "runs a handler declared on Tool after CodeExecution is
 # defined" of "code execution" (a handler on CodeExecution or Tool would
 # apply to every run_code call of the suite).
+
+require "./spec_helper"
+require "./support/chat_helpers"
+require "./support/fake_sandbox"
+
 module ChatToolRescueFromSpec
   class Failing < CrystalLLM::Tool
     def self.tool_name : String

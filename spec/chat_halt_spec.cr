@@ -1,9 +1,10 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_halt_spec.rb @ ruby_llm 2.2.3. Crystal runs
 # tool calls on fibers only, so `concurrency: :threads` is
 # `concurrency: :fibers`.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatHaltSpec
   class_getter ran = [] of String
 

@@ -1,6 +1,7 @@
+# ported from spec/ruby_llm/protocol/cache_lifetime_spec.rb @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 
-# Ports spec/ruby_llm/protocol/cache_lifetime_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocol::CacheLifetime do
   it "renders seconds in the largest unit that divides them" do
     CrystalLLM::Protocol::CacheLifetime.render(3600).should eq("1h")

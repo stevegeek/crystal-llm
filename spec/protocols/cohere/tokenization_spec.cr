@@ -1,3 +1,5 @@
+# Crystal-only: Cohere's tokenizer protocol, which has no spec upstream.
+
 require "../cohere_helper"
 
 # Cohere's plain-text tokenizer: lib/ruby_llm/protocols/cohere/tokenization.rb

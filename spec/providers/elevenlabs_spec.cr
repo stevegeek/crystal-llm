@@ -1,7 +1,8 @@
+# ported from spec/ruby_llm/providers/elevenlabs_spec.rb @ ruby_llm 2.2.3. Requests
+# go to a local server; the live examples are not ported.
+
 require "../protocols/elevenlabs_helper"
 
-# Ports spec/ruby_llm/providers/elevenlabs_spec.rb @ ruby_llm 2.2.3. Requests
-# go to a local server; the live examples are not ported.
 describe CrystalLLM::Providers::ElevenLabs do
   describe "#api_base" do
     it "talks to the ElevenLabs API" do

@@ -46,7 +46,7 @@ module CrystalLLM
             list.each { |detail| merge_reasoning_detail(reasoning, detail) }
           end
 
-          @raw_reasoning.try { |reasoning| JSON::Any.new(reasoning) }
+          @raw_reasoning.try { |raw| JSON::Any.new(raw) }
         end
 
         private def merge_reasoning_detail(reasoning : Array(JSON::Any), detail : JSON::Any) : Nil

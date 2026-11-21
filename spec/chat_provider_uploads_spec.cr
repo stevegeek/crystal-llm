@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_provider_uploads_spec.rb @ ruby_llm 2.2.3
 # Upstream chats on Anthropic, with its inline request limit lowered to 16
 # bytes so the notes are uploaded, and compacts on xAI. Here a fake provider
@@ -10,6 +7,10 @@ require "./support/chat_helpers"
 # compacts on `POST compact`. A missing file is a 404 (or a 400) whose error
 # names it, as Anthropic's are.
 # Not ported: nothing.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatProviderUploadsSpec
   # The fake wire format, uploading large files and refusing Office
   # documents, with a compaction endpoint.

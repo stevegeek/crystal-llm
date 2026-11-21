@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/agent_instrumentation_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm stubs `provider.complete` on each chat; here every chat runs on
 # the scripted provider (`ChatSpec.script`), which answers the calls of all
@@ -15,6 +12,10 @@ require "./support/chat_helpers"
 # Not ported:
 # - "reports an agent without a class name as an agent event without a
 #   name": every Crystal class has a name.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 private MODEL = "scripted-1"
 
 private class InstrumentedLookup < CrystalLLM::Tool

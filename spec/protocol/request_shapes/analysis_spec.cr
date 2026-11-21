@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocol/request_shapes/analysis_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 
 private alias Analysis = CrystalLLM::Protocol::RequestShapes::Analysis
@@ -37,7 +39,6 @@ private def problems(turns, pairing = "id", rules = [] of String) : Array(String
   analysis(turns, pairing, rules).problems.map(&.to_h.reject("message").to_json)
 end
 
-# Ports spec/ruby_llm/protocol/request_shapes/analysis_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocol::RequestShapes::Analysis do
   it "pairs results with calls by id, names them after their calls, and shows the id of a result with no call" do
     turns = [turn(0, :user, text), turn(1, :model, call("lookup", id: "a"), call("fetch", id: "b")),

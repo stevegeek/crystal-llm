@@ -1,3 +1,5 @@
+# Crystal-only: parses recorded Bedrock Converse API responses.
+
 # Parses Converse responses AWS Bedrock really sent, kept under
 # spec/fixtures/cassettes/bedrock/ (taken from ruby_llm's recorded
 # cassettes). Some bodies are stored Base64-encoded; they are decoded before

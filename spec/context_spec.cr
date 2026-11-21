@@ -1,7 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-require "./support/fake_operations"
-
 # ported from spec/ruby_llm/context_spec.rb, context_entrypoints_spec.rb, and
 # the Context and Chat examples of context_connection_spec.rb @ ruby_llm 2.2.3.
 # The live examples run against the scripted fake providers. Not ported:
@@ -9,6 +5,11 @@ require "./support/fake_operations"
 # Regexp.timeout has no Crystal counterpart), and the Transport, Attachment,
 # Image, and Video examples of context_connection_spec.rb, which spec/transport/ and the
 # specs of those values cover.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+require "./support/fake_operations"
+
 module ContextSpec
   # The Authorization header of the first request in *requests*.
   def self.key(requests : Array(TransportSpec::Request)) : String?
@@ -117,7 +118,7 @@ describe CrystalLLM::Context do
 
   describe "context embed operations" do
     it "respects context-specific embedding model" do
-      FakeOps.with_server(FakeLLM.json({vectors: [[0.1, 0.2]]})) do |requests|
+      FakeOps.with_server(FakeLLM.json({vectors: [[0.1, 0.2]]})) do |_requests|
         context = CrystalLLM.context { |config| config.default_embedding_model = "context-embed" }
 
         context.embed("Test embedding", provider: :fakeops).model.should eq("context-embed")

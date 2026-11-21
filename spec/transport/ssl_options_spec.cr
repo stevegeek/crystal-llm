@@ -1,3 +1,5 @@
+# Crystal-only: Transport::SSLOptions, the TLS options of `config.ssl`.
+
 require "../spec_helper"
 
 private alias SSLOptions = CrystalLLM::Transport::SSLOptions

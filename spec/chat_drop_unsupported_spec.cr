@@ -1,7 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-require "./support/openai_provider"
-
 # ported from spec/ruby_llm/chat_drop_unsupported_spec.rb @ ruby_llm 2.2.3.
 # The OpenAI examples run the OpenAI provider against a local server, on
 # "gpt-4o" (assumed to exist). Where ruby_llm stubs `provider.complete`, the
@@ -11,6 +7,11 @@ require "./support/openai_provider"
 # Completions; the fake wire format sends the temperature as given. A dropped
 # parameter is a String where ruby_llm gives a Symbol. The agent declares
 # "scripted-1" where ruby_llm's runs on the default model.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+require "./support/openai_provider"
+
 module ChatDropUnsupportedSpec
   alias Outcome = CrystalLLM::Message | Exception
 

@@ -72,7 +72,7 @@ module CrystalLLM
           "v1/datasets"
         end
 
-        private def parse_file_response(data : JSON::Any, *, mime_type : String? = nil) : UploadedFile
+        private def parse_file_response(data : JSON::Any, *, mime_type _mime_type : String? = nil) : UploadedFile
           data = dataset_fetch(data, "dataset")
           parts = dataset_parts(data.as_h? || Payload.new)
           original = parts.first?.try { |part| dataset_string(part, "original_url") }

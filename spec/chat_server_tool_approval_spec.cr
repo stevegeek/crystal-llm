@@ -1,12 +1,13 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_server_tool_approval_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm stubs `complete` on an OpenAI Responses chat; here a provider
 # that speaks the Responses protocol answers from a script instead. The
 # examples that move the chat to Anthropic move it to the fake provider's
 # bare protocol, which has no remote tool approvals either (other providers
 # are not depended on here). Every upstream example is ported.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatServerToolApprovalSpec
   class_getter executions = [] of String
 

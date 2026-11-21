@@ -1,3 +1,5 @@
+# Crystal-only: streamed response bodies (`on_data`) of Transport::Connection.
+
 require "../spec_helper"
 require "../support/transport_helpers"
 

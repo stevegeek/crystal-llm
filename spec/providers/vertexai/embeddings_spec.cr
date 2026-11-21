@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/providers/vertexai/embeddings_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/vertexai_provider"
 
@@ -13,7 +15,6 @@ private def payload(text : String) : JSON::Any
   JSON.parse(text)
 end
 
-# Ports spec/ruby_llm/providers/vertexai/embeddings_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::VertexAI::Embeddings do
   describe "#render_embedding_payload" do
     it "includes content for each instance" do

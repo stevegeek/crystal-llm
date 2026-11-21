@@ -1,3 +1,7 @@
+# ported from spec/ruby_llm/protocols/cohere/transcription_spec.rb @ ruby_llm 2.2.3.
+# Fixtures follow the multipart request and response published at
+# https://docs.cohere.com/reference/create-audio-transcription.
+
 require "../cohere_helper"
 
 private def protocol
@@ -17,9 +21,6 @@ private def parse(body) : CrystalLLM::Transcription
   protocol.parse_transcription_response(CohereSpec.response(body), model: "cohere-transcribe-03-2026")
 end
 
-# Ports spec/ruby_llm/protocols/cohere/transcription_spec.rb @ ruby_llm 2.2.3.
-# Fixtures follow the multipart request and response published at
-# https://docs.cohere.com/reference/create-audio-transcription.
 describe CrystalLLM::Protocols::Cohere::Transcription do
   describe "#transcription_url" do
     it "posts to the v2 audio transcriptions endpoint" do
@@ -97,7 +98,7 @@ describe CrystalLLM::Protocols::Cohere::Transcription do
       requests.first.resource.should eq("/v2/audio/transcriptions")
       requests.first.headers["Content-Type"].should start_with("multipart/form-data")
       body = requests.first.body
-      body.index(%(name="language")).not_nil!.should be < body.index(%(name="file")).not_nil!
+      body.index!(%(name="language")).should be < body.index!(%(name="file"))
       body.should contain(%(filename="ruby.wav"))
       transcription.text.should eq("Ruby")
     end

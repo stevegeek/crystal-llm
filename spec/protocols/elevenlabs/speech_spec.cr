@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/elevenlabs/speech_spec.rb @ ruby_llm 2.2.3.
+
 require "../elevenlabs_helper"
 
 private def protocol
@@ -8,7 +10,6 @@ private def audio_response : CrystalLLM::Transport::Response
   CrystalLLM::Transport::Response.new(status: 200, body: "audio bytes")
 end
 
-# Ports spec/ruby_llm/protocols/elevenlabs/speech_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::ElevenLabs::Speech do
   describe "#speech_url" do
     it "defaults to the voice the ElevenLabs quickstart uses" do

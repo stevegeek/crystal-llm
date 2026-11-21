@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/gemini/images_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/gemini_provider"
 require "../../../src/crystal_llm/providers/vertexai"
@@ -67,7 +69,6 @@ end
 private IMAGE_PART  = %({"inlineData": {"mimeType": "image/png", "data": "one"}})
 private SECOND_PART = %({"inlineData": {"mimeType": "image/jpeg", "data": "two"}})
 
-# Ports spec/ruby_llm/protocols/gemini/images_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Gemini::Images do
   describe "#render_image_payload" do
     it "keeps Imagen models on the image API" do

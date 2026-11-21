@@ -1,11 +1,12 @@
-require "./spec_helper"
-
 # ported from spec/ruby_llm/agent_instructions_spec.rb @ ruby_llm 2.2.3.
 # Prompts are compiled in, so where upstream writes each example's
 # conventional prompt to a temporary directory and declares on one child
 # class inside the example, each example has a child class of its own,
 # with its prompt under spec/fixtures/prompts/app/agent_instructions_spec/.
 # Every upstream example is ported.
+
+require "./spec_helper"
+
 CrystalLLM::Prompt.add_root "spec/fixtures/prompts/app"
 
 module AgentInstructionsSpec

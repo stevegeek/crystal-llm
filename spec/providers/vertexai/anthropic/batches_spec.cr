@@ -1,3 +1,6 @@
+# ported from spec/ruby_llm/providers/vertexai/anthropic/batches_spec.rb @ ruby_llm 2.2.3.
+# The jobs and the Cloud Storage objects are served by a local server.
+
 require "../../../spec_helper"
 require "../../../support/vertexai_provider"
 
@@ -19,8 +22,6 @@ private def pending_job : String
   {name: "projects/test-project/locations/us-central1/batchPredictionJobs/123", state: "JOB_STATE_PENDING"}.to_json
 end
 
-# Ports spec/ruby_llm/providers/vertexai/anthropic/batches_spec.rb @ ruby_llm 2.2.3.
-# The jobs and the Cloud Storage objects are served by a local server.
 describe CrystalLLM::Providers::VertexAI::Anthropic::Batches do
   describe "#vertex_batch_request" do
     it "wraps Anthropic payloads in request rows" do

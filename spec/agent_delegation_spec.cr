@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/agent_delegation_spec.rb @ ruby_llm 2.2.3.
 # Chats run on the scripted provider's models; the deprecation warnings are
 # read from the log rather than from a stubbed deprecator, and owners are
@@ -10,6 +7,10 @@ require "./support/chat_helpers"
 # "applies around_join callbacks declared on the class, inherited by
 # subclasses" (a compile error here), and "classifies every method defined
 # on Chat" (Ruby method-table introspection).
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module AgentDelegationSpec
   class Person
     include CrystalLLM::Accounting::Usage::Owner

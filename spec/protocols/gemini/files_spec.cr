@@ -1,3 +1,10 @@
+# ported from the Gemini examples of spec/ruby_llm/protocols/files_spec.rb and
+# spec/ruby_llm/protocols/files_provider_options_spec.rb @ ruby_llm 2.2.3.
+#
+# The requests ruby_llm stubs go to a local server, and the private seams it
+# calls with `send` are read through a subclass. The examples about waiting
+# for a file, `find`, and failed requests are additions.
+
 require "../../spec_helper"
 require "../../support/gemini_provider"
 
@@ -95,12 +102,6 @@ private def file_json(state : String) : String
   %({"name":"files/abc","displayName":"clip.mp4","state":"#{state}"})
 end
 
-# Ports the Gemini examples of spec/ruby_llm/protocols/files_spec.rb and
-# spec/ruby_llm/protocols/files_provider_options_spec.rb @ ruby_llm 2.2.3.
-#
-# The requests ruby_llm stubs go to a local server, and the private seams it
-# calls with `send` are read through a subclass. The examples about waiting
-# for a file, `find`, and failed requests are additions.
 describe CrystalLLM::Protocols::Gemini::Files do
   # Addition: the files protocol the provider registers.
   it "is the provider's files protocol" do

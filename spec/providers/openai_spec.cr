@@ -1,3 +1,6 @@
+# ported from spec/ruby_llm/providers/openai_spec.rb and openai_batches_spec.rb
+# @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 require "../support/openai_provider"
 
@@ -21,8 +24,6 @@ end
 
 private UPLOADED = FakeLLM.json({id: "file_123", filename: "crystal_llm_batch.jsonl", bytes: 10, purpose: "batch"})
 
-# Ports spec/ruby_llm/providers/openai_spec.rb and openai_batches_spec.rb
-# @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::OpenAI do
   describe "registration" do
     it "registers its protocols, responses first" do

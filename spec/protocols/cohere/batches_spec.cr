@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/cohere/batches_spec.rb @ ruby_llm 2.2.3.
+
 require "../cohere_helper"
 
 private MODEL           = "command-a-03-2025"
@@ -98,7 +100,6 @@ private ANSWERED = %({"finish_reason": "COMPLETE",
   "message": {"role": "assistant", "content": [{"type": "text", "text": "Hi."}]},
   "usage": {"tokens": {"input_tokens": 12, "output_tokens": 7}}})
 
-# Ports spec/ruby_llm/protocols/cohere/batches_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Cohere::Batches do
   it "preserves scalar and array embeddings across a fresh Batch.find and out-of-order output" do
     SpecDatasets.rows = [embedding_row("2:array", [[5, 6], [7, 8]], 4), embedding_row("0", [[1, 2]], 2),

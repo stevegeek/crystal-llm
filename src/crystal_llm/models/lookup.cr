@@ -86,14 +86,12 @@ module CrystalLLM
         slugs = Provider.configured_providers(config).map(&.slug)
         matches = bare_matches(model_id).select { |model| slugs.includes?(model.provider) }
         matches + slugs.compact_map do |slug|
-          begin
-            find_with_provider(model_id, slug, config)
-          rescue ModelNotFoundError
-            nil
-          rescue e : ConfigurationError
-            errors << e
-            nil
-          end
+          find_with_provider(model_id, slug, config)
+        rescue ModelNotFoundError
+          nil
+        rescue e : ConfigurationError
+          errors << e
+          nil
         end
       end
 

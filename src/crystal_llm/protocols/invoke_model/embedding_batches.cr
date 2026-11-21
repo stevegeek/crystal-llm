@@ -114,12 +114,12 @@ module CrystalLLM
 
           counts = bodies.map { |body| Support::JSONValue.integer?(Support::JSONValue.dig?(body, "inputTextTokenCount")) }
           tokens = counts.all? ? counts.compact.sum : nil
-          result : Embedding::Vector | Array(Embedding::Vector) = array ? vectors : vectors.first
+          result = array ? vectors : vectors.first
           CrystalLLM::Batch::Result.new(index: index, result: Embedding.new(vectors: result, model: model,
             input_tokens: tokens))
         end
 
-        private def embedding_batch_vectors(bodies : Array(JSON::Any)) : Array(Embedding::Vector)?
+        private def embedding_batch_vectors(bodies : Array(JSON::Any)) : Array(Embedding::RawVector)?
           raw = bodies.map do |body|
             value = Support::JSONValue.dig?(body, "embedding") || Support::JSONValue.dig?(body, "embeddingsByType", "float") ||
                     Support::JSONValue.dig?(body, "embeddingsByType").try(&.as_h?).try(&.values.first?)
@@ -127,7 +127,7 @@ module CrystalLLM
           end
           return unless raw.all? { |vector| vector && !vector.empty? && vector.all? { |number| number.as_i64? || number.as_f? } }
 
-          raw.map { |vector| vector.not_nil!.map { |number| number.as_f? || number.as_i64.to_f64 } }
+          raw.map { |vector| Embedding.raw_vector(JSON::Any.new(vector.not_nil!)) }
         end
 
         # The texts of an embedding request: an Array of them, or one.

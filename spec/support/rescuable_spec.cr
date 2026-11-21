@@ -1,3 +1,5 @@
+# Crystal-only: Support::Rescuable, the compile-time `rescue_from` of Tool, Agent, and MCP.
+
 require "../spec_helper"
 
 module RescuableSpec

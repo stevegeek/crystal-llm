@@ -1,7 +1,8 @@
+# ported from spec/ruby_llm/job_predicates_spec.rb @ ruby_llm 2.2.3
+
 require "./spec_helper"
 require "./support/fake_operations"
 
-# ported from spec/ruby_llm/job_predicates_spec.rb @ ruby_llm 2.2.3
 module JobPredicatesSpec
   def self.video_job(status) : CrystalLLM::VideoJob
     CrystalLLM::VideoJob.new(id: "job", protocol: FakeOps::Protocol.new(FakeOps.provider), status: status,

@@ -1,7 +1,3 @@
-require "../spec_helper"
-require "../support/fake_sandbox"
-require "file_utils"
-
 # ported from spec/ruby_llm/code_execution/packages_spec.rb @ ruby_llm 2.2.3
 # Installs run on FakeSandbox. The Ruby is the `ruby` on the PATH, as
 # RubyInstallation finds it, and ruby_llm's `stub_const('RUBY_VERSION')`
@@ -11,6 +7,11 @@ require "file_utils"
 # configuration is the machine's own /etc/resolv.conf where ruby_llm stubs
 # `File.exist?` and `File.realpath` (pending on a machine without one).
 # Not ported: nothing.
+
+require "../spec_helper"
+require "../support/fake_sandbox"
+require "file_utils"
+
 module PackagesSpec
   alias Packages = CrystalLLM::CodeExecution::Packages
   alias RubyInstallation = CrystalLLM::CodeExecution::RubyInstallation

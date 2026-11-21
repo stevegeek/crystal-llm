@@ -1,8 +1,8 @@
+# ported from spec/ruby_llm/protocols/mistral/conversations/request_shapes_spec.rb @ ruby_llm 2.2.3.
+
 require "../../../spec_helper"
 require "../../../support/mistral_provider"
 
-# Ports spec/ruby_llm/protocols/mistral/conversations/request_shapes_spec.rb
-# @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Mistral::Conversations::RequestShapes do
   it "describes a conversation without its contents" do
     payload = JSON.parse(<<-JSON).as_h

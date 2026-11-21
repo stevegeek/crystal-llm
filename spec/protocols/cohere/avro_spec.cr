@@ -1,3 +1,5 @@
+# Crystal-only: Protocols::Cohere::Avro, the in-tree reader that stands in for the avro gem.
+
 require "compress/deflate"
 require "../cohere_helper"
 require "./avro_helper"

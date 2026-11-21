@@ -1,3 +1,6 @@
+# ported from the Mistral examples of spec/ruby_llm/protocols/files_spec.rb,
+# files_provider_options_spec.rb and rejected_options_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/mistral_provider"
 
@@ -12,8 +15,6 @@ private def protocol : MistralSpec::Files
   MistralSpec::Files.new(MistralSpec.provider)
 end
 
-# Ports the Mistral examples of spec/ruby_llm/protocols/files_spec.rb,
-# files_provider_options_spec.rb and rejected_options_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Mistral::Files do
   it "is the provider's files protocol" do
     CrystalLLM::Providers::Mistral.protocols["files"].should eq(CrystalLLM::Protocols::Mistral::Files)

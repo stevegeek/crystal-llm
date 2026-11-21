@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/chat_completions/models_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/openai_provider"
 
@@ -13,7 +15,6 @@ private def parsed_model(id : String) : CrystalLLM::Model
   parse_models(LISTING).find! { |entry| entry.id == id }
 end
 
-# Ports spec/ruby_llm/protocols/chat_completions/models_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::ChatCompletions::Models do
   describe "#parse_list_models_response" do
     it "keeps only metadata the provider reports" do

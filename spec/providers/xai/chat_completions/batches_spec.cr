@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/providers/xai/chat_completions/batches_spec.rb @ ruby_llm 2.2.3.
+
 require "../../../spec_helper"
 require "../../../support/xai_provider"
 
@@ -9,8 +11,6 @@ private def j(text : String) : JSON::Any
   JSON.parse(text)
 end
 
-# Ports spec/ruby_llm/providers/xai/chat_completions/batches_spec.rb @
-# ruby_llm 2.2.3.
 describe CrystalLLM::Providers::XAI::ChatCompletions::Batches do
   describe "#xai_batch_request" do
     it "preserves Responses input, tools, and schema when submitting a batch" do

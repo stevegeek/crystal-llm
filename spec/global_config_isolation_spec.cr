@@ -1,5 +1,3 @@
-require "./spec_helper"
-
 # ported from spec/ruby_llm/global_config_isolation_spec.rb @ ruby_llm 2.2.3
 #
 # Many examples set CrystalLLM.config directly. A value left behind reaches
@@ -9,6 +7,9 @@ require "./spec_helper"
 # given; under a random order the second example still holds, it just
 # proves less. The suite does not lower max_retries to 0 as upstream's
 # does, so the second example compares with a fresh Configuration.
+
+require "./spec_helper"
+
 describe "CrystalLLM.config between examples" do
   it "lets an example change the global configuration" do
     CrystalLLM.config.max_retries = 5

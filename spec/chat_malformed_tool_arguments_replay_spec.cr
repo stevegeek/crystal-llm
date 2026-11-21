@@ -1,8 +1,8 @@
+# ported from spec/ruby_llm/chat_malformed_tool_arguments_replay_spec.rb @ ruby_llm 2.2.3
+
 require "./spec_helper"
 require "./support/chat_helpers"
 
-# ported from spec/ruby_llm/chat_malformed_tool_arguments_replay_spec.rb @
-# ruby_llm 2.2.3
 module ChatMalformedToolArgumentsReplaySpec
   OPENAI    = "gpt-5.6-luna"
   MALFORMED = %({"path":"zzq)

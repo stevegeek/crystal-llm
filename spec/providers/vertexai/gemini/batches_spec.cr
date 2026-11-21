@@ -1,3 +1,7 @@
+# ported from spec/ruby_llm/providers/vertexai/gemini/batches_spec.rb @ ruby_llm 2.2.3.
+# The jobs and the Cloud Storage objects are served by a local server, so the
+# private row helpers are read through the operations that use them.
+
 require "../../../spec_helper"
 require "../../../support/vertexai_provider"
 
@@ -30,9 +34,6 @@ private def with_batches(router : VertexSpec::Router = VertexSpec::Router.new,
   end
 end
 
-# Ports spec/ruby_llm/providers/vertexai/gemini/batches_spec.rb @ ruby_llm 2.2.3.
-# The jobs and the Cloud Storage objects are served by a local server, so the
-# private row helpers are read through the operations that use them.
 describe CrystalLLM::Providers::VertexAI::Gemini::Batches do
   it "registers as the Gemini protocol with batches" do
     CrystalLLM::Providers::VertexAI.protocols["gemini"].should eq(CrystalLLM::Providers::VertexAI::GeminiWithBatches)

@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/agent_rails_spec.rb @ ruby_llm 2.2.3 (the parts the core agent code does), against an in-memory ChatRecord.
 # `MemoryChat` keeps what an `acts_as_chat` record keeps of the agent's
 # work: its model and provider, its system message rows (replaced, appended,
@@ -30,6 +27,10 @@ require "./support/chat_helpers"
 # `assume_model_exists` is false: the record contract passes a Bool where
 # ruby_llm passes nothing. The "Rails mode" examples of agent_dsl_spec.rb
 # are in spec/agent_dsl_spec.cr.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 CrystalLLM::Prompt.add_root "spec/fixtures/prompts/app"
 
 module AgentChatClassSpec

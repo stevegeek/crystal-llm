@@ -1,13 +1,14 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-require "./support/openai_provider"
-
 # ported from spec/ruby_llm/chat_error_spec.rb @ ruby_llm 2.2.3
 # The live examples that loop over CHAT_MODELS run once against the fake
 # provider, whose server answers as a provider does when the key is wrong
 # or the conversation overflows the window. The DeepSeek examples run on
 # OpenAI's Chat Completions, the protocol DeepSeek speaks. Every upstream
 # example is ported.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+require "./support/openai_provider"
+
 module ChatErrorSpec
   def self.look_like_json?(text : String) : Bool
     text.strip.starts_with?('{') || text.strip.starts_with?('[')

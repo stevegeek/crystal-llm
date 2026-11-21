@@ -1,3 +1,5 @@
+# Crystal-only: parses recorded Anthropic Messages API responses.
+
 # Parses responses the Anthropic Messages API really sent, kept under
 # spec/fixtures/cassettes/anthropic/ (taken from ruby_llm's recorded
 # cassettes, claude-haiku-4-5):

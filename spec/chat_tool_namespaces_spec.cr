@@ -1,7 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-require "./support/openai_provider"
-
 # ported from spec/ruby_llm/chat_tool_namespaces_spec.rb @ ruby_llm 2.2.3.
 #
 # The Anthropic examples run against a local server that answers each
@@ -9,6 +5,11 @@ require "./support/openai_provider"
 # api.anthropic.com; the Responses examples run on OpenAI against a local
 # server. The tools of the Task examples are subclasses of `Local`, where
 # ruby_llm defines singleton methods.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+require "./support/openai_provider"
+
 module ChatToolNamespacesSpec
   MODEL = "claude-haiku-4-5"
 
@@ -401,7 +402,7 @@ describe CrystalLLM::Chat do
 
       chat.approve(chat.pending_questions.find!(&.approval?)).complete
       executed.should eq(%w[lookup publish])
-      (chat.waiting? && chat.pending_questions.reject(&.approval?).any?).should be_true
+      (chat.waiting? && chat.pending_questions.any? { |question| !question.approval? }).should be_true
 
       chat.pending_questions.size.should eq(1)
       chat.pending_questions.first.answer("yes")

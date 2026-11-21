@@ -29,14 +29,12 @@ module CrystalLLM
           def find_batch(id : String) : Protocol::Payload
             attempts = 0
             loop do
-              begin
-                return parse_batch_response @connection.get(batch_url(id)).body
-              rescue error : Error
-                attempts += 1
-                raise error unless error.response.try(&.status) == 404 && attempts < 3
+              return parse_batch_response @connection.get(batch_url(id)).body
+            rescue error : Error
+              attempts += 1
+              raise error unless error.response.try(&.status) == 404 && attempts < 3
 
-                Transport::Retry.sleeper.call(0.5 * attempts)
-              end
+              Transport::Retry.sleeper.call(0.5 * attempts)
             end
           end
 

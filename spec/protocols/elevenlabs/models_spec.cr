@@ -1,10 +1,11 @@
+# ported from spec/ruby_llm/protocols/elevenlabs/models_spec.rb @ ruby_llm 2.2.3.
+
 require "../elevenlabs_helper"
 
 private def parse(body : String) : Array(CrystalLLM::Model)
   ElevenLabsSpec.protocol.parse_list_models_response(AudioSpec.response(JSON.parse(body)), "elevenlabs")
 end
 
-# Ports spec/ruby_llm/protocols/elevenlabs/models_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::ElevenLabs::Models do
   describe "#models_url" do
     it "lists models rather than voices" do

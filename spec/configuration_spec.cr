@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/configuration_spec.rb @ ruby_llm 2.2.3.
+
 require "./spec_helper"
 
 # A provider-style reopening, the way provider files declare their options.
@@ -7,7 +9,6 @@ class CrystalLLM::Configuration
   option spec_provider_credential_provider : String? = nil
 end
 
-# Ports spec/ruby_llm/configuration_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Configuration do
   describe "defaults" do
     it "applies core default values" do

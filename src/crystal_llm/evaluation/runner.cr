@@ -92,11 +92,9 @@ module CrystalLLM
         data = @test_case.to_h.reject("name")
         data["actual"] = evidence.data
         @groups.each do |backend, criteria|
-          begin
-            @evaluations.concat(backend.call(data, criteria, attachments: evidence.attachments))
-          rescue error
-            @evaluations.concat(criteria.map { |criterion| Evaluation::Result.new(name: criterion.name, error: error) })
-          end
+          @evaluations.concat(backend.call(data, criteria, attachments: evidence.attachments))
+        rescue error
+          @evaluations.concat(criteria.map { |criterion| Evaluation::Result.new(name: criterion.name, error: error) })
         end
       end
 

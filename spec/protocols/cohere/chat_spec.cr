@@ -1,3 +1,6 @@
+# ported from spec/ruby_llm/protocols/cohere/chat_spec.rb @ ruby_llm 2.2.3. Response
+# fixtures are the examples published at https://docs.cohere.com/reference/chat.
+
 require "../cohere_helper"
 
 private def protocol
@@ -57,8 +60,6 @@ private def parse(body : String = BODY) : CrystalLLM::Message
   parse(body) { }
 end
 
-# Ports spec/ruby_llm/protocols/cohere/chat_spec.rb @ ruby_llm 2.2.3. Response
-# fixtures are the examples published at https://docs.cohere.com/reference/chat.
 describe CrystalLLM::Protocols::Cohere::Chat do
   it "turns an unmapped finish reason into a lowercase String" do
     protocol.normalize_finish_reason("ERROR_TOXIC").should eq("error_toxic")

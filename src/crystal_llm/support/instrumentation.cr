@@ -69,9 +69,8 @@ module CrystalLLM
     module Instrumentation
       # What an event payload may hold.
       #
-      # TODO(2.0 port): extend this union as the types events carry are
-      # ported (Agent, MCP, Task, ...). Chat, Tool, and the results of the
-      # standalone operations are in it.
+      # A type an event payload carries must be in this union: add it here
+      # when an event starts carrying a new one.
       alias Value = String | Int32 | Int64 | Float64 | Bool | Nil | JSON::Any | Array(String) |
                     Hash(String, JSON::Any) | Tokens | Cost | Model | Accounting::Usage::Owner | Exception |
                     Message | Array(Message) | ToolCall | ToolCall::Collection | Embedding | Moderation | Image |

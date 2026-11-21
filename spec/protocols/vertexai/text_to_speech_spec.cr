@@ -1,3 +1,7 @@
+# ported from spec/ruby_llm/protocols/vertexai/text_to_speech_spec.rb @ ruby_llm 2.2.3.
+# Cloud Text-to-Speech is a local server, reached through
+# `VertexSpec.redirect`; the live examples are not ported.
+
 require "../../spec_helper"
 require "../../support/vertexai_provider"
 
@@ -49,9 +53,6 @@ private def options(text : String) : CrystalLLM::Protocol::Payload
   JSON.parse(text).as_h
 end
 
-# Ports spec/ruby_llm/protocols/vertexai/text_to_speech_spec.rb @ ruby_llm 2.2.3.
-# Cloud Text-to-Speech is a local server, reached through
-# `VertexSpec.redirect`; the live examples are not ported.
 describe CrystalLLM::Protocols::VertexAI::TextToSpeech do
   it "synthesizes at the endpoint of the configured location with the default voice" do
     with_speech do |context, _, requests|

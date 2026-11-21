@@ -101,12 +101,10 @@ module CrystalLLM
           CrystalLLM::Batch::Result.new(index: index, result: embedding)
         end
 
-        private def embedding_batch_vectors(responses : Array(JSON::Any)) : Array(Array(Float64))?
+        private def embedding_batch_vectors(responses : Array(JSON::Any)) : Array(Embedding::RawVector)?
           ordered = responses.sort_by { |inline| embedding_batch_position(inline) || 0_i64 }
-          vectors = ordered.map do |inline|
-            json_list(dig(inline, "response", "embedding", "values")).map { |value| value.as_f? || value.as_i64.to_f64 }
-          end
-          vectors unless vectors.any?(&.empty?)
+          vectors = ordered.map { |inline| Embedding.raw_vector(dig(inline, "response", "embedding", "values")) }
+          vectors if vectors.all? { |vector| vector && !vector.empty? }
         end
 
         # The position a record names: a whole number, as Ruby's `==` between

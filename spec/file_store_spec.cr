@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/file_store_contract"
-
 # ported from spec/ruby_llm/file_store_spec.rb @ ruby_llm 2.2.3
 # ruby_llm stubs methods and constants; here:
 # - "leaves the five operations to subclasses" subclasses FileStore in the
@@ -11,6 +8,9 @@ require "./support/file_store_contract"
 #   `FileStore.cached_texts` where ruby_llm stubs CACHED_TEXTS.
 # - "hands out copies of the content" has no counterpart: Crystal Strings
 #   cannot be changed in place.
+
+require "./spec_helper"
+require "./support/file_store_contract"
 
 private class BareStore < CrystalLLM::FileStore
 end

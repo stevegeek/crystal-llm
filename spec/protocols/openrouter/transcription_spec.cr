@@ -1,3 +1,6 @@
+# ported from spec/ruby_llm/protocols/openrouter/transcription_spec.rb @ ruby_llm 2.2.3.
+# The example recorded against the live API is not ported.
+
 require "../../spec_helper"
 require "../../support/openrouter_provider"
 
@@ -12,8 +15,6 @@ private def transcribe(provider : CrystalLLM::Providers::OpenRouter, **options) 
     model: OpenRouterSpec.model(MODEL), language: nil)
 end
 
-# Ports spec/ruby_llm/protocols/openrouter/transcription_spec.rb @ ruby_llm 2.2.3.
-# The example recorded against the live API is not ported.
 describe CrystalLLM::Protocols::OpenRouter::Transcription do
   it "sends JSON diarization options and preserves segment and word speakers with actual cost" do
     reply = FakeLLM.json(%({"text": "Ruby.", "duration": 4, "segments": [{"text": "Ruby.", "speaker": 0}],

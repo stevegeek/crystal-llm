@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/chat_completions/speech_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/openai_provider"
 
@@ -5,7 +7,6 @@ private def protocol : CrystalLLM::Protocols::ChatCompletions
   OpenAISpec.chat_completions
 end
 
-# Ports spec/ruby_llm/protocols/chat_completions/speech_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::ChatCompletions::Speech do
   describe "#render_speech_payload" do
     it "renders a minimal OpenAI speech payload" do

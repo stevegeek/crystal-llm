@@ -1,8 +1,9 @@
+# ported from spec/ruby_llm/transport/release_request_spec.rb and
+# connection_release_spec.rb @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 require "../support/transport_helpers"
 
-# Ports spec/ruby_llm/transport/release_request_spec.rb and
-# connection_release_spec.rb @ ruby_llm 2.2.3.
 private alias ReleaseRequest = CrystalLLM::Transport::ReleaseRequest
 private alias Connection = CrystalLLM::Transport::Connection
 private alias Env = CrystalLLM::Transport::Env

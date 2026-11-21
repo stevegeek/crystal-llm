@@ -1,7 +1,8 @@
+# ported from spec/ruby_llm/support/process_cache_spec.rb @ ruby_llm 2.2.3 (the
+# thread and fork examples have no Crystal counterpart).
+
 require "../spec_helper"
 
-# Ports spec/ruby_llm/support/process_cache_spec.rb @ ruby_llm 2.2.3 (the
-# thread and fork examples have no Crystal counterpart).
 describe CrystalLLM::Support::ProcessCache do
   it "builds one value per key and hands it out again" do
     cache = CrystalLLM::Support::ProcessCache(String, Array(Int32)).new

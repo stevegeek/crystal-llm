@@ -1,7 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-require "./support/file_store_contract"
-
 # ported from spec/ruby_llm/chat_file_store_spec.rb @ ruby_llm 2.2.3
 # ruby_llm chats on OpenAI and Anthropic and stubs `provider.complete`.
 # Here a chat that needs answers runs on the scripted provider
@@ -17,6 +13,11 @@ require "./support/file_store_contract"
 #   `quota:`, `inline_limit: nil`, `false`, and `Object.new`, which do not
 #   compile; `:redis` and `inline_limit: 0` are checked.
 # - "working with files" (live, against OpenAI and Anthropic).
+
+require "./spec_helper"
+require "./support/chat_helpers"
+require "./support/file_store_contract"
+
 module ChatFileStoreSpec
   IMAGE = FileStoreSpec.fixture_path("ruby.png")
   PDF   = FileStoreSpec.fixture_path("sample.pdf")

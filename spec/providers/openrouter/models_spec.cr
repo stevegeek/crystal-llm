@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/providers/openrouter/models_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/openrouter_provider"
 
@@ -13,7 +15,6 @@ private def capabilities(parameters : String) : Array(String)
   parser.capabilities_for(JSON.parse(parameters))
 end
 
-# Ports spec/ruby_llm/providers/openrouter/models_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::OpenRouter::Models do
   describe "#models_url" do
     it "points at the OpenRouter catalog endpoint" do

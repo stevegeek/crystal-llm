@@ -1,7 +1,8 @@
+# ported from spec/ruby_llm/transport/connection_logging_spec.rb @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 require "../support/transport_helpers"
 
-# Ports spec/ruby_llm/transport/connection_logging_spec.rb @ ruby_llm 2.2.3.
 private alias Connection = CrystalLLM::Transport::Connection
 
 private def logger_to(io : IO, level : Log::Severity = Log::Severity::Debug) : Log

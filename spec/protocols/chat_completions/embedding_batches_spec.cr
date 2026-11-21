@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/chat_completions/embedding_batches_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/openai_provider"
 
@@ -34,7 +36,6 @@ private def results_for(*lines : JSON::Any) : Array(CrystalLLM::Batch::Result)
   results
 end
 
-# Ports spec/ruby_llm/protocols/chat_completions/embedding_batches_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::ChatCompletions::EmbeddingBatches do
   describe "#create_batch" do
     it "uploads JSONL through the provider files API and creates an embeddings batch" do

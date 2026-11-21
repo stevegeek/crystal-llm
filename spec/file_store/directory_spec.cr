@@ -1,6 +1,3 @@
-require "../spec_helper"
-require "../support/file_store_contract"
-
 # ported from spec/ruby_llm/file_store/directory_spec.rb @ ruby_llm 2.2.3
 # Each example gets a temporary folder, removed afterwards. Not ported,
 # because each stubs a method of Ruby's File, Find, or SecureRandom to change
@@ -17,6 +14,9 @@ require "../support/file_store_contract"
 # the file unreadable with chmod where ruby_llm stubs File.open.
 # "writes binary content whatever the default encoding" has no counterpart:
 # Crystal has no default encoding.
+
+require "../spec_helper"
+require "../support/file_store_contract"
 
 private def with_store(& : CrystalLLM::FileStore::Directory, String ->) : Nil
   FileStoreSpec.with_tempdir do |root|

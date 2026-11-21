@@ -40,12 +40,8 @@ module CrystalLLM
           if by_type = embeddings.try(&.as_h?)
             embeddings = by_type["float"]? || by_type.values.first?
           end
-          vectors = (embeddings.try(&.as_a?) || [] of JSON::Any).map { |vector| embedding_vector(vector) || Embedding::Vector.new }
-          result : Embedding::Vector | Array(Embedding::Vector) = if text.is_a?(Array)
-            aligned_vectors(vectors, text, response)
-          else
-            vectors.first? || Embedding::Vector.new
-          end
+          vectors = (embeddings.try(&.as_a?) || [] of JSON::Any).map { |vector| Embedding.raw_vector(vector) }
+          result = text.is_a?(Array) ? aligned_vectors(vectors, text, response) : vectors.first?
 
           Embedding.new(vectors: result, model: model,
             input_tokens: response.headers["x-amzn-bedrock-input-token-count"]?.try(&.to_i64?))
@@ -61,8 +57,8 @@ module CrystalLLM
           json(inputs: [{content: content}], embedding_types: ["float"])
         end
 
-        private def aligned_vectors(vectors : Array(Embedding::Vector), text : Array(String),
-                                    response : Transport::Response) : Array(Embedding::Vector)
+        private def aligned_vectors(vectors : Array(Embedding::RawVector), text : Array(String),
+                                    response : Transport::Response) : Array(Embedding::RawVector)
           return vectors if text.empty? || vectors.size == text.size
 
           raise Error.new("Expected #{text.size} embeddings, got #{vectors.size}", response: response)

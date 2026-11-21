@@ -422,7 +422,7 @@ module CrystalLLM
     end
 
     private def cache_write_missing? : Bool
-      cache_write_parts.any? { |(_, price)| price.nil? }
+      cache_write_parts.any? { |(_, price)| price.nil? } # ameba:disable Style/IsAFilter
     end
 
     # Each cache lifetime the provider prices differently, then whatever is

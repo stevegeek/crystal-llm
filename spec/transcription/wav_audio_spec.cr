@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/transcription/wav_audio_spec.rb @ ruby_llm 2.2.3
+
 require "../spec_helper"
 
 private def le32(value : Int) : Bytes

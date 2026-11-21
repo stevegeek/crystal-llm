@@ -1,3 +1,7 @@
+# ported from spec/ruby_llm/protocols/vertexai/ranking_spec.rb @ ruby_llm 2.2.3. The
+# Discovery Engine is a local server. Not ported: the live example, and "rejects
+# documents its records cannot carry" (the documents are an Array(String)).
+
 require "../../spec_helper"
 require "../../support/vertexai_provider"
 
@@ -28,9 +32,6 @@ private def rerank(provider : CrystalLLM::Providers::VertexAI, query : String = 
     provider_options: provider_options)
 end
 
-# Ports spec/ruby_llm/protocols/vertexai/ranking_spec.rb @ ruby_llm 2.2.3. The
-# Discovery Engine is a local server. Not ported: the live example, and "rejects
-# documents its records cannot carry" (the documents are an Array(String)).
 describe CrystalLLM::Protocols::VertexAI::Ranking do
   it "uses Discovery Engine with existing credentials and correlates records that omit their original text" do
     with_ranking(%({"records": [{"id": "1", "score": 0.9876}]})) do |provider, requests|

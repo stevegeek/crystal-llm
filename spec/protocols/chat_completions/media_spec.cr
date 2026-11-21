@@ -1,3 +1,6 @@
+# ported from spec/ruby_llm/protocols/chat_completions/media_spec.rb @ ruby_llm 2.2.3.
+# The examples for Azure, xAI, and OpenRouter belong with those providers.
+
 require "../../spec_helper"
 require "../../support/openai_provider"
 require "base64"
@@ -27,8 +30,6 @@ private def rendered_parts(protocol : CrystalLLM::Protocols::ChatCompletions,
   payload["messages"][0]["content"].as_a
 end
 
-# Ports spec/ruby_llm/protocols/chat_completions/media_spec.rb @ ruby_llm 2.2.3.
-# The examples for Azure, xAI, and OpenRouter belong with those providers.
 describe CrystalLLM::Protocols::ChatCompletions::Media do
   describe ".render_content" do
     it "returns the content string unchanged when there are no attachments" do

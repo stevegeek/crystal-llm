@@ -1,7 +1,3 @@
-require "../spec_helper"
-require "../support/file_store_contract"
-require "../support/fake_operations"
-
 # ported from spec/ruby_llm/file_store/converters_spec.rb @ ruby_llm 2.2.3
 # Converters are `Converters::Base` objects or Procs taking an Attachment.
 # Where ruby_llm stubs a constant, the spec lowers `Office.max_size`; where
@@ -9,6 +5,10 @@ require "../support/fake_operations"
 # (FakeOps) and the spec reads the request. "builds an OCR converter with the
 # options it is given" is the same check as the first OCR example and is
 # folded into it.
+
+require "../spec_helper"
+require "../support/file_store_contract"
+require "../support/fake_operations"
 
 private def fixture(name : String) : CrystalLLM::Attachment
   CrystalLLM::Attachment.new(FileStoreSpec.fixture_path(name))
@@ -115,7 +115,7 @@ describe CrystalLLM::FileStore::Converters do
   it "refuses an Office file whose part inflates past the size it declares" do
     bytes = FileStoreSpec.fixture("sample.docx").to_slice.dup
     name = "word/document.xml".to_slice
-    position = (0..bytes.size - name.size).to_a.reverse.find { |index| bytes[index, name.size] == name }.not_nil!
+    position = (0..bytes.size - name.size).to_a.reverse.find! { |index| bytes[index, name.size] == name }
     IO::ByteFormat::LittleEndian.encode(10_u32, bytes[position - 22, 4])
 
     convert(text_file(String.new(bytes), "lying.docx"), CrystalLLM::Configuration.new).should be_nil

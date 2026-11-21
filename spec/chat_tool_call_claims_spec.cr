@@ -1,11 +1,12 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_tool_call_claims_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm drives these through `ActiveRecord::ChatToolCallState` over a
 # stubbed record; here `ClaimingState`, a `Chat::ToolCallState` subclass,
 # stands in for it, keeping the claims the record would refuse and the calls
 # it reports running, as that state does.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatToolCallClaimsSpec
   class_getter executions = [] of String
 

@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/gemini/caches_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/gemini_provider"
 require "../../../src/crystal_llm/providers/vertexai"
@@ -31,7 +33,6 @@ private RESOURCE = %({
   "usageMetadata": {"totalTokenCount": 7809}
 })
 
-# Ports spec/ruby_llm/protocols/gemini/caches_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Gemini::Caches do
   describe "#render_cache_payload" do
     it "renders the model, contents, system instruction, and ttl" do

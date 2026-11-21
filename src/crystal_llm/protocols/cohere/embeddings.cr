@@ -43,9 +43,7 @@ module CrystalLLM
                                      text : EmbeddingInput) : Embedding
           data = response.body
           rows = Support::JSONValue.dig?(data, "embeddings", "float").try(&.as_a?) || [] of JSON::Any
-          vectors = rows.map do |row|
-            (row.as_a? || [] of JSON::Any).compact_map { |value| Support::JSONValue.float?(value) }
-          end
+          vectors = rows.map { |row| Embedding.raw_vector(row) }
           billed = Support::JSONValue.dig?(data, "meta", "billed_units")
 
           Embedding.new(vectors: vectors.size == 1 && !text.is_a?(Array) ? vectors.first : vectors, model: model,

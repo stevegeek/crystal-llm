@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/chat/tool_concurrency_spec.rb @ ruby_llm 2.2.3
+
 require "../spec_helper"
 
 private def calls(*names : String) : Hash(String, CrystalLLM::ToolCall)
@@ -169,7 +171,7 @@ describe CrystalLLM::Chat::ToolConcurrency do
     end
 
     it "stops the rounds after one that paused, whose calls stay without a result" do
-      exclusive = ->(tool_call : CrystalLLM::ToolCall) { true }
+      exclusive = ->(_tool_call : CrystalLLM::ToolCall) { true }
       paused = ->(value : String) { value == "paused" }
       started = [] of String
 

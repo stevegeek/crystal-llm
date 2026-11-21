@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/gemini/retry_info_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/gemini_provider"
 require "../../../src/crystal_llm/providers/vertexai"
@@ -28,7 +30,6 @@ private def vertexai : CrystalLLM::Providers::VertexAI
   CrystalLLM::Providers::VertexAI.new(config)
 end
 
-# Ports spec/ruby_llm/protocols/gemini/retry_info_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Gemini::RetryInfo do
   {% for pair in [{"CrystalLLM::Providers::Gemini", "GeminiSpec.provider"}, {"CrystalLLM::Providers::VertexAI", "vertexai"}] %}
   describe "{{ pair[0].id }}#retry_delay" do

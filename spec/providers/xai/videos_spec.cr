@@ -1,3 +1,6 @@
+# ported from spec/ruby_llm/providers/xai/videos_spec.rb @ ruby_llm 2.2.3. The
+# live edit and extension examples are replayed against a local server.
+
 require "../../spec_helper"
 require "../../support/xai_provider"
 require "../../support/fake_operations"
@@ -20,8 +23,6 @@ private def payload(body : CrystalLLM::Protocol::Body) : XAISpec::Payload
   body.as(XAISpec::Payload)
 end
 
-# Ports spec/ruby_llm/providers/xai/videos_spec.rb @ ruby_llm 2.2.3. The
-# live edit and extension examples are replayed against a local server.
 describe CrystalLLM::Providers::XAI::Videos do
   describe "#render_video_payload" do
     it "sends model, prompt, and provider options" do

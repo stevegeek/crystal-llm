@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/gemini/chat_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/gemini_provider"
 
@@ -97,7 +99,6 @@ private def parse(body : String) : CrystalLLM::Message
   protocol.completion_response(GeminiSpec.response(json(body)))
 end
 
-# Ports spec/ruby_llm/protocols/gemini/chat_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Gemini::Chat do
   describe "#render_payload" do
     schema = json(%({"name": "response", "schema": {"type": "object", "properties": {"result": {"type": "string"}}},

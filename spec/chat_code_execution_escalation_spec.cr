@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/code_execution_helpers"
-
 # ported from spec/ruby_llm/chat_code_execution_escalation_spec.rb @ ruby_llm 2.2.3
 # ruby_llm names its sandboxes with `stub_const` and stubs
 # `provider.complete`; here they are FakeSandbox subclasses, and chats run
@@ -9,6 +6,10 @@ require "./support/code_execution_helpers"
 # unnamed, duplicate, and malformed names" cannot build a sandbox class
 # without a name, so it checks the refusal of a class named only
 # "Sandbox", which leaves no name either.
+
+require "./spec_helper"
+require "./support/code_execution_helpers"
+
 module ChatCodeExecutionEscalationSpec
   class WorkspaceSandbox < FakeSandbox
   end

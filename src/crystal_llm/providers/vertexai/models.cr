@@ -51,16 +51,14 @@ module CrystalLLM
           counts = {} of String => Int32
 
           catalog_connections.each do |location, connection|
-            begin
-              models = location_models(connection)
-              counts[location] = models.size
-              fetched.concat(models)
-            rescue error
-              raise error if location == configured_location
+            models = location_models(connection)
+            counts[location] = models.size
+            fetched.concat(models)
+          rescue error
+            raise error if location == configured_location
 
-              CrystalLLM.logger.warn do
-                "Skipping the Vertex AI catalog at #{location}: #{error.class}: #{error.message}"
-              end
+            CrystalLLM.logger.warn do
+              "Skipping the Vertex AI catalog at #{location}: #{error.class}: #{error.message}"
             end
           end
 

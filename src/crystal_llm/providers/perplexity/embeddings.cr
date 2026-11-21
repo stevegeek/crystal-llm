@@ -23,12 +23,12 @@ module CrystalLLM
           Embedding.new(vectors: single ? vectors.first : vectors, model: model, input_tokens: input_tokens)
         end
 
-        private def decode_embedding(embedding : JSON::Any?) : Embedding::Vector
+        private def decode_embedding(embedding : JSON::Any?) : Embedding::RawVector
           if encoded = embedding.try(&.as_s?)
-            return Base64.decode(encoded).map { |byte| byte.to_i8!.to_f64 }.to_a
+            return Base64.decode(encoded).map(&.to_i8!.to_i64).to_a
           end
 
-          json_list(embedding).compact_map { |value| Support::JSONValue.float?(value) }
+          Embedding.raw_vector(embedding)
         end
       end
     end

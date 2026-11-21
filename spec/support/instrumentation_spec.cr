@@ -1,3 +1,6 @@
+# ported from the parts of spec/ruby_llm/support/instrumentation_spec.rb @ ruby_llm 2.2.3
+# that do not need Chat, providers, or the operations.
+
 require "../spec_helper"
 
 private class ContextInstrumenter < CrystalLLM::Instrumenter
@@ -30,8 +33,6 @@ private class OrderInstrumenter < CrystalLLM::Instrumenter
   end
 end
 
-# Ports the parts of spec/ruby_llm/support/instrumentation_spec.rb @ ruby_llm
-# 2.2.3 that do not need Chat, providers, or the operations.
 describe CrystalLLM::Support::Instrumentation do
   instrumentation = CrystalLLM::Support::Instrumentation
 

@@ -1,7 +1,3 @@
-require "./spec_helper"
-require "file_utils"
-require "./support/code_execution_helpers"
-
 # ported from spec/ruby_llm/chat_skills_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm chats on OpenAI and stubs `provider.complete`; here chats run on
 # the scripted provider (`ChatSpec.script`), in a context whose sandbox is
@@ -10,6 +6,11 @@ require "./support/code_execution_helpers"
 # text as a String, an error as a JSON object.
 # Not ported:
 # - "following a skill" (live, against OpenAI and Anthropic).
+
+require "./spec_helper"
+require "file_utils"
+require "./support/code_execution_helpers"
+
 module ChatSkillsSpec
   FIXTURES = File.expand_path("fixtures/skills", __DIR__)
 

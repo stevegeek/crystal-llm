@@ -22,13 +22,11 @@ class ToolRunner
     tool = @tool
     result = CrystalLLM::Tool.asking(tool, input) do
       CrystalLLM::Tool.halting do
-        begin
-          input ? tool.resume_call(input, @arguments, tool_call: @tool_call) : tool.call(@arguments, tool_call: @tool_call)
-        rescue error : CrystalLLM::InputRequiredError | CrystalLLM::CancelledError | CrystalLLM::Tool::HaltSignal
-          raise error
-        rescue error : Exception
-          tool.rescue_with_handler(error)
-        end
+        input ? tool.resume_call(input, @arguments, tool_call: @tool_call) : tool.call(@arguments, tool_call: @tool_call)
+      rescue error : CrystalLLM::InputRequiredError | CrystalLLM::CancelledError | CrystalLLM::Tool::HaltSignal
+        raise error
+      rescue error : Exception
+        tool.rescue_with_handler(error)
       end
     end
     @input = nil

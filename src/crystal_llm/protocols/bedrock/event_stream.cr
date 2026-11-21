@@ -43,12 +43,10 @@ module CrystalLLM
               handle_failed_stream(chunk, failed, env)
             else
               parse_stream_chunk(decoder, chunk, progress) do |event|
-                begin
-                  handler.call(event)
-                rescue error
-                  progress.callback_error = error
-                  raise error
-                end
+                handler.call(event)
+              rescue error
+                progress.callback_error = error
+                raise error
               end
             end
             nil
@@ -213,7 +211,7 @@ module CrystalLLM
             return
           end
 
-          key = event.keys.find(&.ends_with?("Exception")).not_nil!
+          key = event.keys.find!(&.ends_with?("Exception"))
           message = Support::JSONValue.string?(Support::JSONValue.dig?(event, key, "message")) || key
           response = Transport::Response.new(status: EXCEPTION_STATUSES.fetch(key, 500),
             body: JSON::Any.new({"message" => JSON::Any.new(message)}))

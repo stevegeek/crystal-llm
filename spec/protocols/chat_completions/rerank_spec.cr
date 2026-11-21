@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/chat_completions/rerank_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/openai_provider"
 
@@ -13,7 +15,6 @@ private def parse(results : String = %([{"index": 1, "relevance_score": 0.91}, {
     documents: DOCUMENTS)
 end
 
-# Ports spec/ruby_llm/protocols/chat_completions/rerank_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::ChatCompletions::Rerank do
   describe "#rerank_url" do
     it "posts to the shared rerank endpoint" do

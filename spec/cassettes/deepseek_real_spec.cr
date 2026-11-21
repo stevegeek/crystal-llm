@@ -1,3 +1,5 @@
+# Crystal-only: parses recorded DeepSeek API responses.
+
 # Parses responses the DeepSeek API really sent, kept under
 # spec/fixtures/cassettes/deepseek/ (taken from ruby_llm's recorded cassettes):
 #

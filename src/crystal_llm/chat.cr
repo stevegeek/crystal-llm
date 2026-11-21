@@ -50,8 +50,6 @@ module CrystalLLM
   #   compile (ruby_llm raises ArgumentError).
   # - The modules ruby_llm prepends (`AgentRun`, `Rescuable`, `Ownership`)
   #   are included, and each operation runs inside their wrappers.
-  # - Not ported yet, each marked where Chat touches it: Agent, Skill,
-  #   CodeExecution and Sandbox, and FileStore.
   class Chat
     include Support::Inspectable
     include Support::DeprecatedEnumerable(Message)
@@ -487,16 +485,14 @@ module CrystalLLM
       owned do
         rescued_chat do
           agent_run do
-            begin
-              raise_if_cancelled!
+            raise_if_cancelled!
 
-              message = pending_tool_response
-              execute_pending_tool_calls(message) if message
-              raise_if_cancelled!
-            rescue error : CancelledError
-              stop_tool_round
-              raise error
-            end
+            message = pending_tool_response
+            execute_pending_tool_calls(message) if message
+            raise_if_cancelled!
+          rescue error : CancelledError
+            stop_tool_round
+            raise error
           end
         end
       end
@@ -1905,22 +1901,20 @@ module CrystalLLM
     def compact : Message
       owned do
         rescued do
-          begin
-            raise_if_cancelled!
-            raise_if_pending_tool_calls!
-            usage_start = usage_entries.size
-            payload = instrumentation_payload(streaming: false)
-            CrystalLLM.instrument("compaction.crystal_llm", payload, config: @config) do |event|
-              result = provider_compaction
-              record_out_of_band_usage(result) if usage_entries.size == usage_start
-              record_generated_message(result, usage_start, keep_unfinished: true)
-              record_completion_event(event, result)
-              result
-            end
-          rescue error : CancelledError
-            @cancelled = false
-            raise error
+          raise_if_cancelled!
+          raise_if_pending_tool_calls!
+          usage_start = usage_entries.size
+          payload = instrumentation_payload(streaming: false)
+          CrystalLLM.instrument("compaction.crystal_llm", payload, config: @config) do |event|
+            result = provider_compaction
+            record_out_of_band_usage(result) if usage_entries.size == usage_start
+            record_generated_message(result, usage_start, keep_unfinished: true)
+            record_completion_event(event, result)
+            result
           end
+        rescue error : CancelledError
+          @cancelled = false
+          raise error
         end
       end
     end
@@ -2161,18 +2155,16 @@ module CrystalLLM
       owned do
         rescued do
           agent_run do
-            begin
-              raise_if_cancelled!
+            raise_if_cancelled!
 
-              if fallbacks.empty? && !@drop_unsupported
-                generate_once(on_chunk: on_chunk)
-              else
-                with_model_restored { generate_with_fallbacks(on_chunk) }
-              end
-            rescue error : CancelledError
-              @cancelled = false
-              raise error
+            if fallbacks.empty? && !@drop_unsupported
+              generate_once(on_chunk: on_chunk)
+            else
+              with_model_restored { generate_with_fallbacks(on_chunk) }
             end
+          rescue error : CancelledError
+            @cancelled = false
+            raise error
           end
         end
       end
@@ -2200,7 +2192,7 @@ module CrystalLLM
     # union of the given classes, which Crystal widens to every Tool class.
     private def register_each_tool(tools : T, defer : Bool?) : Nil forall T
       {% for i in 0...T.size %}
-        register_tool(tools[{{i}}], defer)
+        register_tool(tools[{{ i }}], defer)
       {% end %}
     end
 
@@ -2543,18 +2535,16 @@ module CrystalLLM
       end
 
       CrystalLLM.instrument("chat.crystal_llm", payload, config: @config) do |event|
-        begin
-          result = provider_completion(usage_recorder: usage_recorder, progress_recorder: progress,
-            stream_tracker: stream_tracker, on_chunk: on_chunk)
-          event["response_tokens"] = result.tokens
-          record_out_of_band_usage(result) if usage_entries.size == entries_before
-          record_generated_message(result, usage_start, announce: !announced, resumed: resumed)
-          record_completion_event(event, result)
-          result
-        ensure
-          unless event["response_tokens"]?
-            event["response_tokens"] = Tokens.aggregate(usage_entries[entries_before..].map(&.tokens))
-          end
+        result = provider_completion(usage_recorder: usage_recorder, progress_recorder: progress,
+          stream_tracker: stream_tracker, on_chunk: on_chunk)
+        event["response_tokens"] = result.tokens
+        record_out_of_band_usage(result) if usage_entries.size == entries_before
+        record_generated_message(result, usage_start, announce: !announced, resumed: resumed)
+        record_completion_event(event, result)
+        result
+      ensure
+        unless event["response_tokens"]?
+          event["response_tokens"] = Tokens.aggregate(usage_entries[entries_before..].map(&.tokens))
         end
       end
     end
@@ -3169,7 +3159,7 @@ module CrystalLLM
     end
 
     private def answer_capped_tool_calls(response : Message) : Nil
-      capped = nil.as(Hash(String?, ToolCall)?)
+      capped = nil.as(Hash(String?, ToolCall)?) # ameba:disable Lint/UselessAssign
       begin
         capped = unanswered_capped_tool_calls(response)
         capped.each_value do |tool_call|
@@ -3571,13 +3561,11 @@ module CrystalLLM
     # end the turn with `Tool#halt`.
     private def rescuing_tool(tool : Tool, & : -> ToolResult) : ToolResult
       Tool.halting do
-        begin
-          yield
-        rescue error : InputRequiredError | CancelledError | Tool::HaltSignal
-          raise error
-        rescue error : Exception
-          tool.rescue_with_handler(error)
-        end
+        yield
+      rescue error : InputRequiredError | CancelledError | Tool::HaltSignal
+        raise error
+      rescue error : Exception
+        tool.rescue_with_handler(error)
       end
     end
 

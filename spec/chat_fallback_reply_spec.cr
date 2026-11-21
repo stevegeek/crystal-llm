@@ -1,11 +1,12 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_fallback_reply_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm falls back from a stubbed OpenAI chat to a stubbed Anthropic one;
 # here the chat model is "fake-1" of the fake provider on a local server, and
 # the fallback "scripted-2" of the scripted provider, whose reply names no
 # model. Not ported: the "with a chat record" examples (ActiveRecord).
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatFallbackReplySpec
   def self.answer(content : String = "done") : CrystalLLM::Message
     CrystalLLM::Message.new(role: :assistant, content: content, input_tokens: 1, output_tokens: 1)

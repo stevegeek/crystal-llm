@@ -80,7 +80,7 @@ module CrystalLLM
               result.add_text(conversation_text(Support::JSONValue.dig?(part, "text")))
             when "thinking"
               conversation_list(Support::JSONValue.dig?(part, "thinking")).each do |item|
-                Support::JSONValue.dig?(item, "text").try { |text| result.thinking << conversation_text(text) }
+                Support::JSONValue.dig?(item, "text").try { |value| result.thinking << conversation_text(value) }
               end
             when "tool_reference"
               result.citations << parse_conversation_citation(part, result.text_size)

@@ -19,6 +19,7 @@ module CrystalLLM
     #
     # :nodoc:
     module Dataset
+      # ameba:disable Lint/PercentArrays
       CORE_TAGS = %w[
         tag:yaml.org,2002:str tag:yaml.org,2002:int tag:yaml.org,2002:float tag:yaml.org,2002:bool
         tag:yaml.org,2002:null tag:yaml.org,2002:binary tag:yaml.org,2002:seq tag:yaml.org,2002:map

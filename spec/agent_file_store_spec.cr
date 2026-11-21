@@ -1,7 +1,3 @@
-require "./spec_helper"
-require "file_utils"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/agent_file_store_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm builds a fresh anonymous agent class on OpenAI for each example;
 # here each example has a named agent class on the scripted provider's
@@ -14,6 +10,11 @@ require "./support/chat_helpers"
 # Not ported:
 # - "takes no owner, which the chat decides": `file_store owner:` does not
 #   compile.
+
+require "./spec_helper"
+require "file_utils"
+require "./support/chat_helpers"
+
 module AgentFileStoreSpec
   ROOT = File.join(Dir.tempdir, "crystal_llm-agent-files-#{Random::Secure.hex(8)}")
 

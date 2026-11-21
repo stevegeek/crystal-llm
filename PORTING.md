@@ -1,73 +1,196 @@
 # Porting CrystalLLM from ruby_llm
 
 CrystalLLM is a **faithful, version-tracking port** of [ruby_llm](https://github.com/crmne/ruby_llm)
-(by Carmine Paolino). The goal: the same public API and names, so ruby_llm's docs
-work after a mechanical `RubyLLM → CrystalLLM` swap plus type annotations.
+(by Carmine Paolino). It keeps ruby_llm's public API, names, and file layout, so
+ruby_llm's documentation reads for CrystalLLM after a mechanical
+`RubyLLM -> CrystalLLM` swap plus type annotations. This document is the
+reference for contributors who port the next upstream release: how the port is
+organized, the conventions that turn Ruby into Crystal, and, per area, where the
+Crystal code differs from upstream and why.
 
-## Upstream reference
+## Upstream reference and versioning
 
-- Last complete port: **ruby_llm v1.16.0**. A re-port to **v2.2.3** is in progress
-  (see the next section).
-- Read-only clone for reference: `../ruby_llm-source/` (`lib/ruby_llm/**`).
-- Each ported source file carries a header: `# ported from lib/ruby_llm/<x>.rb @ ruby_llm <version>`.
+- **Upstream reference: ruby_llm v2.2.3.** Every ported file says so in its
+  header (see "Header convention" below).
+- **The version tracks upstream.** CrystalLLM `X.Y.Z` has the public surface of
+  ruby_llm `X.Y.Z`; the current version is **2.2.3** (`shard.yml` and
+  `CrystalLLM::VERSION` in `src/crystal_llm/version.cr`). The version moves only
+  when the port of the matching upstream release is complete.
+- Everything in upstream's `lib/` is ported except the Rails layer
+  (`lib/ruby_llm/active_record/**`, `lib/ruby_llm/railtie.rb`,
+  `lib/generators/**`, `lib/tasks/**`); see "Known differences".
 
-## Re-port to ruby_llm 2.2.3 (in progress)
+## Known differences
 
-ruby_llm 2.x rewrote the architecture (`providers/` + `protocols/` + `transport/`),
-so the port is being redone file by file against the **v2.2.3** tag. Until it is
-complete the tree is in transition:
+What a ruby_llm user notices first. Each item links to the section that has the
+details.
 
-- `src/crystal_llm.cr` requires **only** files already at 2.2.3. Sources still at
-  1.16.0 stay on disk, unrequired, until they are ported (their header still says
-  `@ ruby_llm 1.16.0`).
-- `spec/` holds only specs whose subject is at 2.2.3. Everything else waits in
-  `spec_legacy/`; a spec moves back when its subject is ported. `spec_legacy/`
-  is now empty and removed.
-- A type that ported code names before its own stage is declared in the least
-  form ported code needs, and the real file replaces that declaration in the
-  same change. (`forward_declarations.cr` did this for Context and Chat until
-  their stage; it is gone.)
-- `# TODO(2.0 port): needs <Type> — <what ruby_llm does>` marks every place that
-  waits on an unported type. `grep -rn "TODO(2.0 port)" src` lists them.
-- The shard version stays `1.16.0` until the public surface matches 2.2.3.
+- **Types where Ruby is dynamic.** Option Hashes are `Hash(String, JSON::Any)`,
+  Symbols used as data are Strings (`message.role == "assistant"`), and many
+  mistakes ruby_llm raises for at run time (an unknown keyword option, a
+  malformed declaration) are compile errors. See [Conventions](#conventions).
+- **Tool parameters come from `execute`.** The argument names and types of
+  `execute` are read while compiling; each JSON argument is converted to its
+  type, and a value of the wrong type is an `Invalid tool arguments` result.
+  Inferred parameters carry the JSON Schema type of the Crystal type (ruby_llm
+  infers "string"). See [Tools](#tools-questions-and-schemas).
+- **Schemas are in-tree.** `CrystalLLM::Schema` ports the schematist gem's DSL;
+  there is no separate shard. See [Tools](#tools-questions-and-schemas).
+- **Typed structured output** (Crystal-only): `chat.with_schema(T)` for a
+  `JSON::Serializable` type and `chat.ask_as(message, T)`. See [Chat](#chat).
+- **Prompts are compiled.** Templates are ECR (`<name>.txt.ecr`), rendered by
+  macros that take a String literal; prompt roots are added at compile time
+  (`Prompt::Roots << "path"`), and `Prompt.roots << path` does not compile. See
+  [Chat](#chat) and [Agent](#agent).
+- **Blocks run as methods.** Agent, Judge, and MCP declarations turn a block or
+  `-> { }` literal into a method of the class, which is how ruby_llm's
+  `instance_exec` is reproduced; a Proc held in a variable is called without the
+  receiver. See [Agent](#agent), [Judge](#judge), [MCP](#mcp-and-tasks).
+- **Fibers only.** Tool concurrency is `"fibers"` (`concurrency: true` means
+  fibers; `"threads"` is an unknown mode). Crystal fibers do not inherit fiber
+  storage: code that spawns fibers carries it with `Support::FiberStorage`. See
+  [Conventions](#conventions) and [Chat](#chat).
+- **No Faraday.** The middleware stack is ported on the standard library's
+  `HTTP::Client`; there is no `faraday_adapter` option. Proxies honour
+  `socks5://` and `socks5h://` (Faraday's net_http adapter does not), and
+  `WebsocketConnection` honours `http_proxy` where ruby_llm raises. TLS
+  versions are 1.2 and 1.3 only; `log_regexp_timeout` is advisory. See
+  [Transport](#transport).
+- **Google credentials in-tree.** Vertex AI reads service account keys, gcloud
+  user credentials, and the metadata server, in googleauth's order; workload
+  identity federation and impersonated credentials raise ConfigurationError. See
+  [Providers](#providers-and-protocols).
+- **Sandboxes are Linux only.** The mxc gem and MXC SDK are ported in-tree
+  (`CrystalLLM::MXC`, Bubblewrap and Landlock). Seatbelt (macOS) and process
+  containers (Windows) are not ported, so elsewhere every sandbox reports itself
+  unsupported. On Landlock every network is refused, as with mxc, so package
+  installs need Bubblewrap. `MXC.spawn` (interactive runs) is not ported and
+  `Result#cpu_time` is always nil. See [Sandbox](#sandbox-and-mxc).
+- **Code execution uses the Ruby on the PATH**, as it uses Node.js; without one,
+  Ruby is left out of the tool. See [Code execution](#code-execution).
+- **OpenTelemetry without a dependency.** The application adapts its tracing
+  library by subclassing `OpenTelemetry::TracerProvider` and friends;
+  `NoopTracerProvider` and `InMemoryTracerProvider` are ready. See
+  [OpenTelemetry](#opentelemetry).
+- **Evaluations.** Assertions are Minitest's names without Minitest, minus
+  `assert_respond_to`, `assert_predicate`, `assert_operator`, `assert_send`,
+  and `skip`. One spec integration (`crystal_llm/evaluation/spec`) stands for
+  both the RSpec and the Minitest one. The `ruby_llm:eval` rake task is not
+  ported. See [Evaluations](#evaluations).
+- **MCP over stdio** cannot start the server in a process group, so stopping
+  signals the server alone. See [MCP](#mcp-and-tasks).
+- **Not ported**: the Rails layer (ActiveRecord `acts_as_*`, the Railtie, the
+  generators, the rake tasks, Active Storage attachments, the file store's
+  `DEFAULT_STORE` and `store_lambda:`); the Marten integration lives in the
+  separate `crystal-llm-marten` shard. Also `ResearchJob::InterruptedError`
+  (Crystal has no `Interrupt` exception) and `Support::Utils.safe_constantize`.
+  See [Conventions](#conventions).
+- **Renames.** Event names end in `.crystal_llm`, environment variables are
+  `CRYSTAL_LLM_*`, the usage table is `crystal_llm_usage_entries`, the cache
+  directory is `crystal_llm`, and names ruby_llm gives provider-side objects
+  (batch files, job names, upload folders) say `crystal_llm`. See
+  [Conventions](#conventions).
+- **The test helper is opt-in.** `require "crystal_llm/test_helper"` installs a
+  `Provider.interceptor`; it is not loaded by `require "crystal_llm"`. See
+  [Test helper](#test-helper).
 
-Ported so far (the data/value layer): `error`, `support/*`, `configuration`,
-`tokens`, `cost`, `model` + `model/*`, `models` + `models/*`, `accounting/usage`,
-`files/*`, and `models.json` / `aliases.json`.
+## Layout mapping
 
-The value layer is ported too: `message`, `chunk`, `thinking`, `citation`,
-`choice`, `probability`, `content_filter`, `web_source`, `progress`,
-`queued_message`, `tool_call` + `tool_call/collection`, `server_tool_call`,
-`search_results`, `attachment`, `uploaded_file`, `downloaded_file`, `stored_file`,
-and `request_shape` + `request_shape/*`. ruby_llm 2.x deleted `Content` and
-`Content::Raw` (message content is a String, files are `Message#attachments`), so
-`content.cr` is gone.
+The layout follows upstream exactly, subdirectories and module nesting
+included: `lib/ruby_llm/support/utils.rb` is `src/crystal_llm/support/utils.cr`,
+`CrystalLLM::Support::Utils`.
 
-Tools are ported as well: `tool`, `tools/search`, `question`,
-`input_required_error`, `support/rescuable`, the `chat/tool_*` files, and
-`schema` (see "Tools, questions, and schemas").
+| ruby_llm | CrystalLLM |
+|---|---|
+| `lib/ruby_llm.rb` | `src/crystal_llm.cr` |
+| `lib/ruby_llm/<x>.rb` | `src/crystal_llm/<x>.cr` |
+| `lib/ruby_llm/providers/<p>.rb` + `providers/<p>/**` | `src/crystal_llm/providers/<p>.cr` + `providers/<p>/**` |
+| `lib/ruby_llm/protocols/<p>.rb` + `protocols/<p>/**` | `src/crystal_llm/protocols/<p>.cr` + `protocols/<p>/**` |
+| `lib/ruby_llm/models.json`, `aliases.json` | `src/crystal_llm/models.json`, `aliases.json` (copied verbatim) |
+| `lib/ruby_llm/evaluation/{rspec,minitest}.rb` | `src/crystal_llm/evaluation/spec.cr` |
+| `spec/ruby_llm/<x>_spec.rb` | `spec/<x>_spec.cr` |
+| `lib/ruby_llm/active_record/**`, `railtie.rb`, `lib/generators/**`, `lib/tasks/**` | not ported (see `crystal-llm-marten` for Marten) |
 
-So are Chat and what stands on it: `chat` + `chat/*`, `context`, `prompt` +
-`prompt/context`, `workflow`, and the module-level `chat`, `context`,
-`count_tokens`, `render_prompt`, `workflow`, and `providers` (see "Chat").
+Crystal-only files say so in their header: helpers that stand in for a gem or a
+Ruby library (`support/fiber_local.cr`, `support/json_value.cr`,
+`support/spell_checker.cr`, `transport/env.cr`, `transport/middleware.cr`,
+`transport/proxy.cr`, `transport/ssl_options.cr`, `open_telemetry/api.cr`,
+`providers/vertexai/google_auth.cr`, `protocols/cohere/avro.cr`, `mxc.cr` +
+`mxc/*`, `mcp/transport.cr`, ...), and declaration helpers Crystal needs
+(`agent/declarations.cr`, `chat/typed_schema.cr`, `evaluation/returned.cr`).
 
-OpenTelemetry tracing and the test helper are ported (see "OpenTelemetry" and
-"Test helper").
+## Porting the next upstream release
 
-Evaluations are ported (see "Evaluations").
+1. **Diff the tags.** In a clone of ruby_llm,
+   `git diff v2.2.3..<new-tag> --stat -- lib spec` lists what changed. The 1:1
+   layout keeps the rest mechanical: each changed `lib/ruby_llm/<x>.rb` maps to
+   `src/crystal_llm/<x>.cr`, each changed `spec/ruby_llm/<x>_spec.rb` to
+   `spec/<x>_spec.cr`.
+2. **Port file by file**, source and specs together, following the conventions
+   below and the section of the area the file belongs to. A new file is added to
+   the requires of `src/crystal_llm.cr`; a deleted one is deleted here too.
+3. **Update the header** of every file you bring up to the new release (see
+   below). `grep -rLE '@ ruby_llm <new>|Crystal-only' src --include='*.cr'` and
+   `grep -rLE '@ ruby_llm <new>|Crystal-only' spec --include='*_spec.cr'` then
+   list the files left (`schema.cr` names the schematist release it ports).
+4. **Re-copy the data files.** `models.json` and `aliases.json` are data, not
+   code: copy them verbatim from the gem rather than re-deriving them.
+5. **Bump the version** (`shard.yml`, `src/crystal_llm/version.cr`, and the
+   reference above) once the whole release is ported.
 
-The MCP client and Task are ported: `mcp` + `mcp/*`, `task`, their parts of
-Tool and Chat, `Context#mcp`, and `CrystalLLM.mcp` (see "MCP and tasks").
+### Header convention
 
-### Conventions the 2.x port adds
+- A source file starts with `# ported from lib/ruby_llm/<x>.rb @ ruby_llm <version>`.
+- A spec file starts with `# ported from spec/ruby_llm/<x>_spec.rb @ ruby_llm <version>`;
+  one that ports part of an upstream spec, or several, names them
+  (`# ported from the Azure examples of spec/ruby_llm/protocols/files_spec.rb
+  and ...`). The comment goes on with what differs from upstream, if anything.
+- A file with no upstream counterpart starts with `# Crystal-only: <what it
+  covers>` (for a source file: which gem or Ruby feature it stands in for).
 
-- **Layout follows upstream exactly**, subdirectories and module nesting included
-  (`support/utils.rb` -> `src/crystal_llm/support/utils.cr`,
-  `CrystalLLM::Support::Utils`). Crystal-only helper files say so in their header
-  (`support/fiber_local.cr`, `support/json_value.cr`).
+### Running the specs
+
+- `script/spec [files]` runs the suite with the toolchain `mise.toml` pins.
+  Where the system allows unprivileged user namespaces it runs inside
+  `unshare -rn`: a private network namespace with only a loopback interface, so
+  no request can leave the machine, and a host application firewall that holds
+  new connections until it decides cannot stall the specs' local servers. Set
+  `CRYSTAL_LLM_SPEC_NETNS=0` to use the host's network. `script/shards` runs
+  shards with the same toolchain.
+- **Specs are offline.** Where ruby_llm's specs call live providers through VCR
+  cassettes or stub requests with WebMock, the port runs a local server on
+  127.0.0.1 and asserts on the request it received and on what was parsed from
+  the reply. Each area's section names its spec helpers (`FakeLLM`,
+  `TransportSpec`, `ChatSpec`, `FakeOps`, the per-provider `*Spec` modules).
+- **Recorded responses.** `spec/support/recorded_chat.cr` (`RecordedChat`)
+  serves the responses ruby_llm recorded in its VCR cassettes, one JSON file per
+  upstream cassette under `spec/fixtures/cassettes/chat/`, so an upstream live
+  example runs offline. `scripts/harvest_cassettes.cr` (a development tool, not
+  part of the shard) mines the per-provider response bodies under
+  `spec/fixtures/cassettes/<provider>/` that `spec/cassettes/*_real_spec.cr`
+  parse.
+- **The network guard.** `spec/spec_helper.cr` sets
+  `CRYSTAL_LLM_BLOCK_EXTERNAL_NETWORK`; with it set, `Transport::Adapter` and
+  `WebsocketConnection` refuse any host that is not local (proxy hosts
+  included). The spec helper also resets global state before each example and
+  never touches the user's cache directory.
+- An example that needs what the host may lack (a sandbox backend; `ruby`,
+  `node`, or `python3` on the PATH) is pending there, with the reason; one that
+  would need the network (installing from a package registry) is pending
+  always.
+- `crystal build --no-codegen src/crystal_llm.cr` only checks code something
+  calls, so the specs are what compile a protocol: call every operation and
+  every hook.
+
+## Conventions
+
+These hold across the code base; the area sections below only note where an
+area goes further.
+
 - **Every `to_h` returns `Hash(String, JSON::Any)`** with String keys, and every
   constructor that reads registry or wire data takes the same shape, so
-  `Model.new(model.to_h)` round-trips as in Ruby.
+  `Model.new(model.to_h)` round-trips as in Ruby. Wire data travels as
+  `JSON::Any`.
 - **Symbols as data are Strings** (`"chat"`, `"succeeded"`, `"text_tokens"`,
   `"batch"`). Parameters that ruby_llm documents with symbols accept
   `String | Symbol`, so `model.supports?(:vision)` and `by_provider(:openai)` read
@@ -86,8 +209,11 @@ Tool and Chat, `Context#mcp`, and `CrystalLLM.mcp` (see "MCP and tasks").
   (`ToolCall.new(arguments: "{...")`, `append_arguments_fragment`).
 - **Token counts are `Int64`**, prices and costs `Float64`.
 - **Configuration options** are declared with the `option name : Type = default`
-  macro (or `nilable_string_option name`); provider files reopen `Configuration`
-  and use the same macros. Each assignment bumps `Configuration#revision`.
+  macro (or `nilable_string_option name`, whose setter turns a blank String into
+  nil as ruby_llm's option DSL does); provider files reopen `Configuration` and
+  use the same macros. Each assignment bumps `Configuration#revision`.
+  `faraday_adapter` and `broadcast_messages` are not ported (Ruby and Rails
+  only).
 - **Duck-typed collaborators become small base types**: `Instrumenter`,
   `Models::Registry::Store`, `Accounting::Usage::Ledger`,
   `Accounting::Usage::Owner`, `Provider::CapabilityAugmenter`,
@@ -97,21 +223,53 @@ Tool and Chat, `Context#mcp`, and `CrystalLLM.mcp` (see "MCP and tasks").
 - **Fiber storage** (`Fiber[key]` in Ruby) is `Support::FiberLocal(T)`. Crystal
   fibers do not inherit it: code that spawns fibers carries it across with
   `Support::FiberStorage.snapshot` / `.inherit`.
+- **Errors raised at declaration become compile errors** where Crystal can tell
+  while compiling: an unknown keyword option, a malformed `rescue_from`, a
+  callback declared with both a method name and a block. The area sections name
+  them.
 - **Renames**: `.ruby_llm` event names end in `.crystal_llm`,
   `ruby_llm_usage_entries` is `crystal_llm_usage_entries`, `RUBYLLM_*` environment
   variables are `CRYSTAL_LLM_*`, and the cache directory is `crystal_llm`.
-- **Specs** reset global state before each example (`spec/spec_helper.cr`) and
-  never touch the network or the user's cache directory.
-  `script/spec` runs them in a private network namespace (`unshare -rn`, loopback
-  only) where the system allows it, so a host application firewall that holds
-  new connections until it decides (OpenSnitch) cannot stall their local
-  servers.
+- **Equality.** Crystal's Hash and Set compare keys with `==` and `#hash`,
+  which every value class defines as upstream. `StoredFile#eql?` and
+  `Citation#eql?` exist as aliases of `==`, as ruby_llm's `alias eql? ==`.
+- **Hash conversions.** `Transcription::Segment#to_hash` is `to_h`, as
+  upstream. `ToolCall::Collection#as_json` returns the JSON-shaped
+  `Hash(String, JSON::Any)` of each call's `to_h` by ID (what `to_json`
+  writes); upstream returns Active Support's `as_json`, or `to_h` without it.
+- **Visibility.** `Transport::JsonResponse#on_complete` is public, as
+  Faraday's hook is upstream. `MCP::HTTP::Stream#headers` is a public getter;
+  `MCP::HTTP#headers(message, version, session)` is private, as upstream.
+- **`Support::Rescuable`**: ruby_llm's `rescue_handlers` list (searched at
+  run time with `const_get` and `instance_exec`) is a `RESCUE_HANDLERS`
+  constant each class builds while compiling, and `rescue_handlers?` answers
+  whether there are any (see `support/rescuable.cr`).
+- **Not ported, for want of a Crystal counterpart**:
+  `Support::Utils.safe_constantize` and the other helpers that bridge Ruby's
+  symbol and string keys (`deep_stringify_keys`, `deep_symbolize_keys`);
+  `Attachment#active_storage?` and its helpers; `ResearchJob::InterruptedError`
+  (Crystal has no `Interrupt` exception: a signal is delivered to a handler, not
+  raised in the fiber that waits, so a blocking `research` cannot cancel its job
+  when the process is interrupted; see `research_job.cr`).
+- **Crystal-only helpers** that stand in for Ruby libraries:
+  `support/spell_checker.cr` (`Support::SpellChecker`, Ruby's
+  `DidYouMean::SpellChecker`, which suggests the tool a model meant; the
+  standard library has only `Levenshtein.find`) and
+  `protocols/cohere/avro.cr` (`Protocols::Cohere::Avro`, a reader of the Avro
+  object container files Cohere stores batch results and datasets in, where
+  ruby_llm uses the optional avro gem; null, deflate, and Snappy blocks).
 
-### Transport (`transport/*`)
+## Area reference
 
-The transport layer is ported: `transport/connection`, `error_middleware`,
-`usage_middleware`, `signing_middleware`, `json_response`, `log_formatter`,
-`release_request`, `event_stream_parser`, and `websocket_connection`.
+The sections follow the order of the code: the transport, providers and
+protocols, the operations and values built on them, Chat and what extends it,
+and the opt-in pieces.
+
+### Transport
+
+Upstream: `transport/connection`, `error_middleware`, `usage_middleware`,
+`signing_middleware`, `json_response`, `log_formatter`, `release_request`,
+`event_stream_parser`, and `websocket_connection`.
 
 ruby_llm's transport is a **Faraday middleware stack**. Crystal has no Faraday,
 so the port keeps the stack and supplies what Faraday supplied, in Crystal-only
@@ -186,15 +344,15 @@ retry, usage, request encoding, signing, JSON response, errors, adapter.
 - **WebSockets** use the standard library's `HTTP::WebSocket` for frames over a
   socket the connection opens itself, so the timeouts hold. Text messages are
   Strings, binary messages `Bytes`.
-- **No HTTP client shard.** The 1.16.0 port used `crest`; it is no longer a
-  dependency.
+- **No HTTP client shard.** Requests go through the standard library's
+  `HTTP::Client`.
 - **Spec safeguard**: with `CRYSTAL_LLM_BLOCK_EXTERNAL_NETWORK` set (the spec
   helper sets it) the adapter and the WebSocket connection refuse any host that
-  is not local.
+  is not local (see "Running the specs").
 
-### Providers and protocols (`provider`, `protocol`, `protocol/*`)
+### Providers and protocols
 
-The base is ported: `provider`, `protocol`, `protocol/streaming`,
+The base: `provider`, `protocol`, `protocol/streaming`,
 `binary_streaming`, `stream_accumulator`, `cache_lifetime`, `native_content`,
 `replayed_arguments`, `request_shapes` (+ `request_shapes/analysis`),
 `stored_uploads`, `tool_namespaces`, `unsupported_operations`, and
@@ -434,7 +592,7 @@ code something calls, so specs are what compile a protocol: call every
 operation and every hook.
 
 **OpenAI-compatible providers** (`protocols/chat_completions` +
-`chat_completions/*`, `providers/openai` + `openai/*`) are ported.
+`chat_completions/*`, `providers/openai` + `openai/*`):
 `spec/support/openai_provider.cr` is their spec helper (`OpenAISpec`). A
 provider on this wire format follows `providers/openai.cr`, and where its
 dialect differs it subclasses the protocol:
@@ -489,8 +647,8 @@ end
 
 **The Responses family** (`protocols/responses` + `responses/*`,
 `protocols/files`, `protocols/openai/{files,batches,decisions}`,
-`providers/openai/responses`) is ported, and shows the patterns a protocol
-built on another one follows:
+`providers/openai/responses`) shows the patterns a protocol built on another
+one follows:
 
 - A protocol that subclasses a ported one (`Responses < ChatCompletions`)
   overrides its helpers with the same parameter and return types
@@ -519,7 +677,7 @@ built on another one follows:
   variable called something else.
 
 **The Anthropic Messages family** (`protocols/anthropic` + `anthropic/*`,
-`providers/anthropic`) is ported. `spec/protocols/anthropic_helper.cr`
+`providers/anthropic`): `spec/protocols/anthropic_helper.cr`
 (`AnthropicSpec`) is its spec helper. A host that serves Claude on this wire
 format (Bedrock InvokeModel and Mantle, Vertex AI, MiniMax) subclasses
 `Protocols::Anthropic`, as upstream:
@@ -544,8 +702,8 @@ format (Bedrock InvokeModel and Mantle, Vertex AI, MiniMax) subclasses
   reset at `message_start`, as upstream.
 
 **OpenRouter and xAI** (`providers/{openrouter,xai}` + their directories,
-`protocols/{openrouter,xai}/*`) are ported, each with a Chat Completions and a
-Responses dialect; `spec/support/{openrouter,xai}_provider.cr` are their spec
+`protocols/{openrouter,xai}/*`) each have a Chat Completions and a Responses
+dialect; `spec/support/{openrouter,xai}_provider.cr` are their spec
 helpers.
 
 - A protocol registered with `batches:` is `<Provider>::<Name>WithBatches`
@@ -556,7 +714,7 @@ helpers.
   audio; its spec runs its own local server for that.
 
 **Mistral and Azure** (`providers/{mistral,azure}` + their directories,
-`protocols/{mistral,azure}/*`) are ported; `spec/support/{mistral,azure}_provider.cr`
+`protocols/{mistral,azure}/*`): `spec/support/{mistral,azure}_provider.cr`
 are their spec helpers.
 
 - Mistral's Conversations content parses into a `Protocols::Mistral::Content::Parsed`
@@ -572,7 +730,7 @@ are their spec helpers.
   batches, and `batches?` is false.
 
 **The Gemini family** (`protocols/gemini` + `gemini/*`, `protocols/interactions`
-+ `interactions/*`, `providers/gemini`) is ported; `spec/support/gemini_provider.cr`
++ `interactions/*`, `providers/gemini`): `spec/support/gemini_provider.cr`
 (`GeminiSpec`) and `spec/protocols/interactions_helper.cr` (`InteractionsSpec`)
 are its spec helpers. Vertex AI reuses these protocols:
 
@@ -595,8 +753,8 @@ are its spec helpers. Vertex AI reuses these protocols:
 - The Files API waits through the private `processing_poll_interval` and
   `processing_timeout`, which a spec overrides so it never sleeps.
 
-**Vertex AI** (`providers/vertexai` + `vertexai/*`, `protocols/vertexai/*`) is
-ported; `spec/support/vertexai_provider.cr` (`VertexSpec`) is its spec helper.
+**Vertex AI** (`providers/vertexai` + `vertexai/*`, `protocols/vertexai/*`):
+`spec/support/vertexai_provider.cr` (`VertexSpec`) is its spec helper.
 
 - Each publisher speaks its own protocol, nested in the provider as upstream:
   `VertexAI::Gemini < Protocols::Gemini`, `VertexAI::Anthropic <
@@ -629,11 +787,10 @@ ported; `spec/support/vertexai_provider.cr` (`VertexSpec`) is its spec helper.
   stubs ruby_llm gives WebMock.
 
 **Bedrock** (`providers/bedrock` + `bedrock/*`, `protocols/converse` +
-`converse/*`, `protocols/invoke_model` + `invoke_model/*`, `protocols/bedrock/*`)
-is ported; `spec/support/bedrock_provider.cr` (`BedrockSpec`) is its spec helper.
+`converse/*`, `protocols/invoke_model` + `invoke_model/*`, `protocols/bedrock/*`):
+`spec/support/bedrock_provider.cr` (`BedrockSpec`) is its spec helper.
 
-- SigV4 is upstream's own implementation (`Bedrock::Auth`, on `openssl/hmac`);
-  the `awscr-signer` shard the 1.16.0 port used is no longer a dependency.
+- SigV4 is upstream's own implementation (`Bedrock::Auth`, on `openssl/hmac`).
   `bedrock_credential_provider` is a
   `Bedrock::CredentialProvider` (an abstract `credentials : Credentials`).
   Every attempt is signed when it is sent (`signed_connection`), and the time
@@ -662,14 +819,13 @@ is ported; `spec/support/bedrock_provider.cr` (`BedrockSpec`) is its spec helper
   it); `BedrockSpec.expected_signature` recomputes a signature the way an AWS
   signer does.
 
-### Standalone operations and their results
+### Standalone operations
 
-Ported: `accounting/operation`, `embedding`, `embedding_request`, `moderation`,
+Upstream: `accounting/operation`, `embedding`, `embedding_request`, `moderation`,
 `image`, `video`, `video_job`, `speech`, `speech_chunk`, `transcription` +
 `transcription/{segment,wav_audio}`, `transcription_chunk`, `ocr`, `rerank`,
 `tokenization`, `cached_content`, `research_job`, `judgment`, `score`, `batch`,
-and, because they need them, `fallback` and `chat/tool_call_ids`. The
-module-level entry points (`CrystalLLM.embed`, `.paint`, `.transcribe`, ...)
+`fallback`, and `chat/tool_call_ids`. The module-level entry points (`CrystalLLM.embed`, `.paint`, `.transcribe`, ...)
 forward to the class-level ones (`Embedding.embed`, ...).
 
 - **Constructors keep ruby_llm's keywords** (`Embedding.new(vectors:, model:,
@@ -677,6 +833,13 @@ forward to the class-level ones (`Embedding.embed`, ...).
   result as upstream does. A `raw:` or other provider value is stored as
   `JSON::Any` and may be given as one, as a Hash, or as a NamedTuple; counts
   take any integer.
+- **Embedding vectors have a raw view and a float view.** `raw_vectors` /
+  `raw_vector` hold what the provider returned (`Embedding::RawVector`:
+  `Array(Float64)`, `Array(Int64)` for int8 and binary types, an encoded
+  String for `encoding_format: "base64"`, or nil for an empty row), which is
+  what ruby_llm's `vectors` / `vector` return. `vectors` / `vector` read them
+  as `Array(Float64)`: integers convert, an empty row reads as `[]`, and an
+  encoded String raises `Error`.
 - **Bytes are `Bytes`** (`Image#to_blob`, `Speech#data`, `Video#data`,
   `SpeechChunk#data`); the constructors also take a String holding them.
 - **An entry point's `provider_options:` and `metadata:`** take a NamedTuple
@@ -713,9 +876,9 @@ forward to the class-level ones (`Embedding.embed`, ...).
   "embed-1", provider: :fakeops) }` speaks every operation, and
   `FakeOps.record` returns an instrumenter that keeps each event.
 
-### Tools, questions, and schemas (`tool`, `tools/search`, `question`, `chat/tool_*`, `schema`)
+### Tools, questions, and schemas
 
-Ported: `tool`, `tools/search`, `question`, `input_required_error`,
+Upstream: `tool`, `tools/search`, `question`, `input_required_error`,
 `support/rescuable`, `chat/tool_call_ids`, `chat/tool_call_state`,
 `chat/tool_concurrency`, `chat/tool_search`, `chat/tool_sequences`, and
 `schema` (the in-tree counterpart of the schematist gem).
@@ -808,7 +971,7 @@ CrystalLLM::Schema.build { string :city }         # at run time (schematist's Sc
   so nested blocks read as in Ruby; the object is also the block's parameter.
 - `to_json_schema` returns the schematist document (`$schema`, `title`, then
   the schema itself: no `{name, description, schema}` envelope and no `strict`
-  key, which the 1.16.0 port emitted). `Tool::SchemaDefinition` strips
+  key). `Tool::SchemaDefinition` strips
   `$schema` and `title` for tool parameters, as upstream.
 - `Chat#with_schema` takes what upstream takes: a Hash or NamedTuple, a
   `Schema` class or instance, or anything with `to_json_schema` (a class is
@@ -827,8 +990,8 @@ CrystalLLM::Schema.build { string :city }         # at run time (schematist's Sc
 - Not ported from schematist: the deprecation warning of `object reference:`
   (it is accepted as `of:`).
 
-**What Chat provides.** The pieces above name the smallest contracts they need
-from the chat, which is ported after them:
+**What they need from Chat.** The pieces above name the smallest contracts
+they need from the chat:
 
 - `Question::Conversation` (include it in Chat): `answer(question : Question,
   value : JSON::Any?, values : Hash(String, JSON::Any))`, `decline(question :
@@ -867,13 +1030,12 @@ from the chat, which is ported after them:
   JSON::Any)`, decline notes `JSON::Any`, and a remembered identity is
   `{namespace, name}`. `dup` copies it for a copy of the chat.
 
-### Chat (`chat`, `chat/*`, `context`, `prompt`, `workflow`)
+### Chat
 
-Ported: `chat`, `chat/agent_run`, `context_budget`, `message_queue`,
-`ownership`, `rescuable`, `run`, `chat/file_references` (see "File
-stores"), `context`,
-`prompt` + `prompt/context`, `workflow`, `Configuration#context_budget`, and
-the Crystal-only `chat/typed_schema`.
+Upstream: `chat`, `chat/agent_run`, `context_budget`, `message_queue`,
+`ownership`, `rescuable`, `run`, `chat/file_references` (see "File stores"),
+`context`, `prompt` + `prompt/context`, `workflow`, and
+`Configuration#context_budget`; plus the Crystal-only `chat/typed_schema`.
 
 **Building and asking.** `Chat.new(model:, provider:, protocol:,
 assume_model_exists:, context:)` takes keywords only (`CrystalLLM.chat(...)`
@@ -918,7 +1080,7 @@ or the Integer cap), and the concurrency mode (`"fibers"`). Option Hashes are
   values, so `["openai", "batch_1", 0]` hashes to ruby_llm's id.
 - **What a paused call comes to** is `Chat::PAUSED` (a `Chat::Paused`), and
   running a call gives a `Chat::ToolOutcome` (`ToolResult | Paused`).
-- **Instrumentation**: `Support::Instrumentation::Value` gained Chat,
+- **Instrumentation**: `Support::Instrumentation::Value` holds Chat,
   ToolResult, `Thinking::Config`, and `Array(Hash(String, JSON::Any))`.
 
 **The prepended modules.** ruby_llm prepends `AgentRun`, `Rescuable`, and
@@ -957,10 +1119,6 @@ with `to_llm`, mixed), `usage_entries=`, `add_message`, `prepare_message(&taken)
 `continue_turn`, and the callbacks. Messages point back with
 `Message::Conversation`.
 
-CodeExecution (`with_code_execution`, `code_execution`, escalation
-approvals) is ported, see "Code execution". MCP and Task are ported (see
-"MCP and tasks").
-
 **Crystal-only: typed structured output.** `with_schema(T)` for a type that
 includes `JSON::Serializable` derives the schema from its instance variables
 (nilable ones optional, `@[JSON::Field(key:)]` honoured, nested types and
@@ -968,8 +1126,8 @@ arrays described), and `ask_as(message, T)` asks and returns `T.from_json` of
 the answer, raising SchemaResponseError for an answer without content.
 
 **Context** forwards every entry point with `context: self`, each with the
-signature of its module-level counterpart (`judge` included; see "Judge");
-`mcp` waits on MCP.
+signature of its module-level counterpart (`judge` and `mcp` included; see
+"Judge" and "MCP and tasks").
 
 **Prompt** renders compile-time ECR templates (`<name>.txt.ecr` under the
 roots) where ruby_llm reads ERB at run time. `Prompt.render` and
@@ -987,8 +1145,9 @@ program runs could hold no compiled template, so `Prompt.roots << path` and
 `Prompt.roots` is the `Prompt::Roots` (an `Enumerable(String)`; `each` and
 `to_a` give the directories in lookup order), and `Prompt.path` and the
 PromptNotFoundError message read the same list. Chaining (`Prompt::Roots <<
-"a" << "b"`) does not work: write one call per root, or `push "a", "b"`. Locals are local variables of the template when their
-names are valid Crystal locals, and all are in `local_assigns` (a NamedTuple:
+"a" << "b"`) does not work: write one call per root, or `push "a", "b"`.
+Locals are local variables of the template when their names are valid Crystal
+locals, and all are in `local_assigns` (a NamedTuple:
 read an optional one with `local_assigns[:name]?`). The template's context is
 the top-level `CrystalLLMPromptContext`, so its constants resolve as the
 application's. There are no Prompt instances; `Prompt.path(name)` gives the
@@ -1005,9 +1164,9 @@ talks to the FakeLLM server (models fake-1..3 in the registry, priced), and
 script (Messages, exceptions, or Procs given the `ChatSpec::Call`), as
 ruby_llm's specs stub `provider.complete`.
 
-### File stores (`file_store`, `file_store/*`, `chat/file_references`)
+### File stores
 
-Ported: `file_store`, `file_store/{memory,directory}`, `file_store/converters`
+Upstream: `file_store`, `file_store/{memory,directory}`, `file_store/converters`
 + `converters/{text,ocr,office}` + `office/{zip,markup,prose,outline,workbook}`,
 `file_store/tools` + `tools/{base,list,read,search,write,edit,delete}`,
 `chat/file_references`, `Chat#with_file_store` / `#file_store` and their
@@ -1063,7 +1222,7 @@ attachments a provider refuses, `forget` on `with_context`), and
   `spec/support/file_store_contract.cr` holds the shared store examples as
   macros (`it_behaves_like_a_file_store { build }`).
 
-**What CodeExecution and Agent consume** (upstream's calls, all ported):
+**What CodeExecution and Agent consume** (upstream's calls):
 
 - `Chat#file_store : FileStore?`, `FileStore#local_root : String?`
   (`Directory#root`; nil for Memory), `list`, `[]`, `read`, `write`,
@@ -1083,367 +1242,11 @@ attachments a provider refuses, `forget` on `with_context`), and
   running code in `local_root`, copying attachments into a run, reporting
   files code writes to `after_file_write`, and `CodeExecution.describer`.
 
-### Code execution (`code_execution`, `code_execution/*`)
+### Sandbox and MXC
 
-Ported: `code_execution` + `code_execution/{input_names,language,node_installation,packages,ruby_installation,workspace}`,
-`Chat#with_code_execution` / `#code_execution` and their wiring (the
-`run_code` tool among `tools`, `CodeExecution.for_model` in the request view,
-`CodeExecution.describer` for attachments a provider refuses, escalation
-approvals spent once, `ToolCallState.remembered_identity` refusing to
-remember a `run_code` call, the skill loader told code can run, a copy of
-the chat getting its own tool), the `code_execution.crystal_llm` event, and
-a usage row with operation `code_execution` (provider `sandbox`, the sandbox
-class as model, `code_execution_seconds` in `server_tool_use`, priced at 0).
-
-```crystal
-chat.with_code_execution(gems: %w[prawn], escalate_to: [WorkspaceSandbox], mounts: {"templates" => "app/templates"})
-chat.code_execution.as(CrystalLLM::CodeExecution::Options).languages # => ["ruby", "shell"]
-chat.tools["run_code"].as(CrystalLLM::CodeExecution).summary("workspace")
-```
-
-- **Options are a `CodeExecution::Options`** (ruby_llm: a frozen Hash):
-  keywords or a Hash go in, `CodeExecution.options(enabled, **options)`
-  checks them with upstream's messages, and `Options#keys`, getters, and
-  `to_h` (the data options as JSON; `sandbox`, `escalate_to`, and a
-  `mounts` Proc are objects and are left out) come out.
-  `with_code_execution(options)` takes one back, as a copy of the chat and
-  an Agent need. Languages and every option name are Strings. A sandbox may
-  be any `Sandbox::Value` or a Proc returning one; mounts a Hash (String or
-  Path directories) or a Proc returning one.
-- **`execute(language, code, sandbox, reason, files, tool_call)`** is typed;
-  the schema the model sees is upstream's, from `parameters_schema`. A
-  result is the report String, or an `Array(Attachment | JSON::Any)` with
-  the report first; refusals are `{"error" => ...}`.
-- **Language checks are remembered per sandbox through a WeakRef** (a class
-  by its name; a sandbox instance a Proc returns by the tool, standing for
-  its Proc), where ruby_llm uses `ObjectSpace::WeakMap`. Every Crystal class
-  has a name, so every run has a usage entry.
-- **The Ruby is the one the PATH finds** (`RubyInstallation::Info.query`,
-  asked once), as Node.js is: a Crystal application runs on no Ruby of its
-  own. Its RbConfig and Gem settings, the gem stubs (read from each
-  gemspec's `# stub:` line or its file name), and the default and bundled
-  gems decide what is mounted and what is hidden, as upstream. Without a
-  Ruby on the PATH nothing is mounted and the Ruby check fails in the
-  sandbox, so the tool leaves Ruby out.
-- **Package installs** run as upstream: in `Sandbox::MXC#isolated`, asking
-  for `network: {allow: REGISTRIES[kind]}`. A sandbox that cannot give a
-  host allow-list refuses the run with its UnsupportedError, which reaches
-  the caller, as ruby_llm's Landlock backend does; on such a backend,
-  declared `gems:`/`python:`/`npm:` cannot be installed, and prebuilt ones
-  (`gem_home:`, `virtualenv:`, `node_modules:`) are mounted instead. The npm
-  cache key uses Crystal's target triple for RUBY_PLATFORM. The mxc_spec
-  install example is pending: the specs never reach the network.
-- **Workspace**: output files are opened with `open(2)` and `O_NOFOLLOW`
-  (an `IO::FileDescriptor`); `keep` copies them to temporary files unlinked
-  once written, so their bytes live as long as the open file, as a Ruby
-  Tempfile's do. The walk of the run directory is Find.find's.
-- **Progress** lines go to the listener of the fiber that started the run,
-  whichever fiber the sandbox reads output in.
-- `Sandbox.resolve` no longer calls itself for a class name, and its
-  catch-all takes an `MXC::Sandbox` subclass held in a union: the compiler
-  dropped the MXC runner from the type of the recursive form, and did not
-  match the virtual metaclass to the `Value` restriction.
-- `CodeExecution.mount_name` refuses `skills/...` by comparing with
-  `Skill::Loader::MOUNT`, as upstream.
-- Spec seams: `CodeExecution.max_output`, `.max_files`, `.max_model_text`
-  (class properties; the constants keep upstream's values),
-  `Workspace.store_roots`, `CodeExecution#sandbox_class`.
-  `spec/support/code_execution_helpers.cr` (`CodeExecutionSpec`) builds
-  chats on the scripted provider with a given sandbox, records events, and
-  reads reports. A `rescue_from` on CodeExecution or Tool would apply to the
-  whole suite, so those two examples are not ported.
-
-### OpenTelemetry (`open_telemetry`, `open_telemetry/*`)
-
-Ported: `open_telemetry` (`CrystalLLM::OpenTelemetry`, an `Instrumenter`
-subscribed with `Support::Instrumentation.subscribe`), `open_telemetry/attributes`
-(span names, kinds, and the GenAI semantic-convention attributes), and
-`open_telemetry/content` (the opt-in message format). It is required by
-`crystal_llm.cr`, as `RubyLLM::OpenTelemetry` is always loadable upstream.
-
-**Integration decision: a tracer seam, no tracing dependency.** ruby_llm
-traces through the opentelemetry-api gem (loaded on `enable`) and the
-application's SDK. Crystal has no maintained OpenTelemetry API shard that is
-separate from an SDK: `wyhaines/opentelemetry-api.cr` /
-`opentelemetry-sdk.cr` and `jgaskins/opentelemetry` are SDKs with exporters
-(protobuf, crystal-db, and more as dependencies), with little activity since
-early 2025, and a shard cannot be an optional dependency. So the port keeps
-every mapping ruby_llm makes and puts the tracing API behind the Crystal-only
-`open_telemetry/api.cr`: `OpenTelemetry::TracerProvider` (`tracer(name,
-version)`, `with_span(span) { }`, `current_context`, `with_current(context)
-{ }`), `Tracer#start_span(name, kind:, attributes:)`, and `Span`
-(`add_attributes`, `set_attribute`, `status=`, `finish`), with `SpanKind`,
-`Status`, an opaque `Context`, and `AttributeValue` (`String | Bool | Int64 |
-Float64 | Array(String)`). An application adapts its tracing library by
-subclassing them:
-
-```crystal
-CrystalLLM::OpenTelemetry.tracer_provider = MyTracing::Provider.new # ruby_llm: the API's global provider
-CrystalLLM::OpenTelemetry.enable(content: false)
-```
-
-- `tracer_provider` nil (the default) traces nothing, as the API does with no
-  SDK; there is no LoadError to raise. The tracer scope is "crystal_llm", and
-  operation names ruby_llm prefixes `ruby_llm.` (`code_execution`,
-  `workflow_step`, their attributes) say `crystal_llm.`.
-- The adapter owns the current span per fiber. `capture_context` returns a
-  closure over `current_context` + `with_current`, which tool concurrency
-  carries into the fibers it spawns; a fiber the application spawns is the
-  application's to carry.
-- Everything ruby_llm keeps out of spans stays out: exception messages
-  (only `error.type`, the class name), attachment bytes (described by type,
-  MIME type, and file id, credential-free URL, or filename), metadata,
-  provider options. A failure inside the tracer is logged as
-  `OpenTelemetry instrumentation failed (<class>)` and never reaches the
-  operation; the span is finished even when recording its response fails.
-- `Tool::HaltSignal` (ruby_llm's `throw`) passes through without marking the
-  span failed; any other exception, `CancelledError` included, sets
-  `error.type` and the error status.
-- Skill: an `execute_tool` span of a `load_skill` call names the skill
-  (`gen_ai.skill.name`, and in its name) when the chat has it, and with
-  content the file it reads (`gen_ai.skill.resource.name`), as upstream.
-- **Ready providers** (`open_telemetry/providers.cr`, Crystal-only):
-  `NoopTracerProvider` records nothing, as the API does without an SDK;
-  `InMemoryTracerProvider` plays the SDK with an `InMemorySpanExporter`: it
-  keeps each finished span (`spans` / `finished_spans`, `reset`) with its
-  name, kind, attributes, status, scope and version, `parent` /
-  `parent_span_id`, and timestamps, and has `in_span(name) { }` and
-  `current_span`. Its active span is per fiber in a Hash of its own (not a
-  `FiberLocal`), so only `capture_context` carries it across fibers.
-- Specs: `spec/support/open_telemetry.cr` (`OTelSpec::Provider`) is an
-  `InMemoryTracerProvider` with the sampling and failure switches the specs
-  flip.
-
-### Test helper (`test_helper`)
-
-`src/crystal_llm/test_helper.cr` is ruby_llm's "Tests Without a Provider": an
-application requires it from its spec helper, after "spec", and scripts what
-every chat replies.
-
-```crystal
-require "spec"
-require "crystal_llm/test_helper"
-include CrystalLLM::TestHelper # registers a Spec.after_each that clears the script
-
-stub_replies "Hello there", cost: 0.01
-stub_replies tool_call(:weather, city: "Berlin"), "It is sunny."
-stub_replies CrystalLLM::ServerError.new("down")
-stub_replies "A long reply", interval: 0.1 # seconds, or a Time::Span
-```
-
-- It is not required by `crystal_llm.cr` (ruby_llm's loader ignores it too):
-  requiring it changes `Provider`. Crystal has no `prepend`, so
-  `provider.cr` has a seam, `Provider.interceptor` (a
-  `Provider::Interceptor`, nil by default), and the file installs
-  `TestHelper::StubbedProvider` there. While a script is active,
-  `Provider#initialize` skips `ensure_configured!` and the keyword
-  `Provider#complete` returns the stub's reply before resolving a protocol.
-  Redefining the two methods with `previous_def` fails to compile for
-  subclasses with defaulted instance variables (Bedrock) or outside
-  `CrystalLLM` (spec providers), hence the seam. As with ruby_llm's
-  prepended module, a subclass's own `initialize` or `complete` runs first
-  and reaches the stub through `super`; one that never calls `super` is not
-  stubbed. Read and write the hook as `Provider.interceptor`: each subclass
-  has its own copy of a class variable.
-- `include` runs a `macro included` hook that registers the
-  `Spec.after_each` (ruby_llm's `included` RSpec `after`); the methods can
-  also be called on the module (`CrystalLLM::TestHelper.stub_replies`).
-  There is no Minitest `after_teardown`.
-- The script is shared across fibers and threads (a Mutex), replies come in
-  order and the last repeats, a String streams word by word to `on_chunk`,
-  and each reply reports one input and one output token and `cost:`.
-- `stub_replies` takes at least one reply (a typed splat).
-
-### Judge (`judge`, `judge/{builder,data,question}`)
-
-Ported, with `CrystalLLM.judge` and `Context#judge`. A Judge class reads as
-in ruby_llm:
-
-```crystal
-class TicketTriage < CrystalLLM::Judge
-  inputs teams : Array(String)  # typed; `inputs :ticket` is a JSON::Any input
-  model "jev-latest", provider: :typesafe
-  probability :urgent, "Does this need attention today?" do
-    yes "An explicit deadline today"
-    no "No deadline or a later deadline"
-  end
-  choice :team, "Which team?", -> { teams.to_h { |team| {team, "The #{team} team"} } }
-  score :frustration, "How frustrated?", ["Calm", "Frustrated", "Angry"]
-end
-
-TicketTriage.judge("Refund me today", teams: %w[billing support]).urgent.probability
-TicketTriage.judge(teams: %w[billing]) { message "Hi"; customer { plan "Pro" } }
-CrystalLLM.judge("Help", questions: {urgent: {type: :probability, instructions: "Urgent?"}})
-```
-
-- **Declarations are macros** (`model`, `provider_options`, `inputs`,
-  `probability`, `choice`, `score`): a block, or a `-> { }` literal given as
-  a value, becomes a `Judge::Data::Deferred` that runs when a judgment
-  resolves it, once per judgment, with `Judge::Builder` as its receiver
-  (`with ... yield`). Called on a class in a variable they are methods that
-  take values only. A field is declared through the builder's
-  `method_missing`; a call without arguments naming a public method of the
-  judge (an input) reads it, as upstream; the top-level methods a field may
-  be named after (`system`, `puts`, `sleep`, ...) are declared on the builder
-  so they are fields, not calls. Crystal keywords as fields go in a Hash.
-- **Inputs** are getters, typed (`inputs teams : Array(Team)`) or `JSON::Any`
-  (`inputs :ticket`, converted with `Support::JSONValue.any`). Each also has a
-  class-level reader that reads the judge being resolved
-  (`Judge::RESOLVING`, a FiberLocal), so a nested `-> { }` inside a block,
-  which `with` does not reach, still sees them. A missing, unknown, or
-  conflicting input does not compile (ruby_llm raises ArgumentError).
-- **Data** (`Judge::Data`): a copy is a `JSON::Any` (Symbols become Strings,
-  `true`/`false` keys "true"/"false", integers `Int64`; non-finite floats,
-  non-JSON values, other key types, and duplicate keys raise ArgumentError as
-  upstream), or a `Deferred` while a Proc waits in it. `Data.resolve(value,
-  judge)` is ruby_llm's `copy(value, &resolver)`; `Data.resolved` raises for
-  what still waits. `Score` copies its levels with it.
-- **Questions** (`Judge::Question`): name and type are Strings,
-  instructions and criteria `Data::Value`; `instructions_data` /
-  `criteria_data` give them resolved, as the decisions protocols read them.
-  A choice whose options a Hash names with `true`/`false` keys is refused
-  when the question is built from that Hash; one a Proc returns arrives with
-  "true"/"false" option names.
-- **Typed readers.** A `Judgment` answer is the union `Probability | Choice
-  | Score`, so each judge class has its own `Judgment` subclass
-  (`TicketTriage::Judgment`, a subclass of its parent judge's; the root is
-  `Judge::Judgment`), and a judge's judgments are one. `probability`,
-  `choice`, and `score` record each name, and once the program is read
-  (`macro finished`) each becomes a typed reader there (`urgent :
-  Probability`), so `.urgent.probability` reads as upstream. A redeclared
-  name in a subclass is retyped. A question with no typed reader (declared
-  through the method forms or inside a block such as a spec's `it`, passed
-  as `questions:`, named like a `Judgment` method such as `model`, or not a
-  method name) reads through `#[]`, `#fetch`, and the untyped
-  `method_missing` readers. `Judge.judge` / `Judge#judge` are still declared
-  to return `CrystalLLM::Judgment`; the compiler infers the subclass.
-- **Calls** take `model:`, `provider:`, `assume_model_exists:`, and
-  `provider_options:` (another option does not compile), plus `questions:`,
-  `with:`, `context:`, `metadata:`, `owner:`. A Symbol choice comes back a
-  String.
-- **Seams**: `Judgment.judge(questions:)`, `Provider#judge`, `Protocol#judge`,
-  `render_judgment_payload`, and `parse_judgment_response` take
-  `questions : Hash(String, Judge::Question)`, resolved.
-- **For Evaluation**: `Judge.judge(input, **options)` /
-  `Judge#judge(input, questions:, with:, context:, metadata:, owner:,
-  model:, provider:, provider_options:)` return a `Judgment`; a block
-  supplies the input; `Judge.new` builds a judge without inputs
-  (`Klass.new(input: ...)` with them); `Judge.question_definitions` and
-  `Judge::Question.from_h(name, definition)` describe questions.
-- Specs: `spec/support/judge_helpers.cr` (`JudgeSpec.questions(json)`)
-  builds the questions a protocol spec hands its seams.
-
-### Evaluations (`evaluation`, `evaluation/*`)
-
-Ported: `evaluation`, `evaluation/{assertions,case,dataset,evaluator,evidence,
-report,result,reviewer,runner,trial}`, and, for ruby_llm's `minitest` and
-`rspec` integrations, `evaluation/spec` (not required by `crystal_llm.cr`).
-The Crystal-only `evaluation/returned.cr` holds what `perform` returned. An
-evaluation reads as in ruby_llm:
-
-```crystal
-class SupportEvaluation < CrystalLLM::Evaluation
-  evaluation :grounded, "Every claim is supported by the documents in metadata"
-  evaluator model: "gpt-5-mini", provider: :openai # or a Judge or Agent class, or false
-
-  def perform(input)
-    SupportAgent.new.tap(&.ask(input.as_s))
-  end
-
-  def assertions
-    assert_includes tool_calls.map(&.name), "search_docs"
-  end
-end
-
-report = SupportEvaluation.run(only: "unopened_return", repetitions: 3) { |trial| puts trial.status }
-report.save("tmp/support.json")
-```
-
-- **Declarations are class methods** called in the class body (`dataset`,
-  `evaluator`, `evaluation`, `adapt`); a subclass copies its parent's when
-  it is defined, except the names it declares itself (ruby_llm's
-  `@declared_names`). Classes are global, so specs use one subclass per
-  scenario where ruby_llm builds an anonymous class per example.
-- **`perform(input)`** receives the inputs as a `JSON::Any` copy. Inside the
-  evaluation `result` and `output` have the type `perform` returns (`output`
-  is the last assistant answer, a `String?`, for a Chat, Agent, Message, or
-  record with `to_llm`); they are defined per subclass from
-  `typeof(perform(...))`. A Trial keeps them as `Evaluation::Returned`:
-  `==` compares the value, `value(T)` / `value?(T)` read it.
-- **A missing `perform`** raises ArgumentError when `run` starts, as
-  upstream, decided when the class compiles.
-- **Assertions are CrystalLLM's own** (`Evaluation::Assertions`): Minitest's
-  names, arguments, assertion counts, and messages, without a gem
-  (`assert`, `refute`, `assert_equal`, `assert_nil`, `assert_empty`,
-  `assert_includes`, `assert_match`, `assert_kind_of`, `assert_instance_of`,
-  `assert_in_delta`, `assert_same`, `assert_raises`, the `refute_*`
-  counterparts, `flunk`, `pass`). Those needing Ruby's runtime lookup
-  (`assert_respond_to`, `assert_predicate`, `assert_operator`) and `skip` are
-  not ported. A failure is an `Assertions::Failure`. A `JSON::Any` argument
-  is compared as the value it holds (`assert_equal expected_output, output`).
-- **Values**: statuses and criterion names are Strings; a criterion's value
-  is `Bool | Probability | Score | Choice | Nil`; `Report#counts` is keyed by
-  status; `Report#definitions` and `Trial#evidence` are `JSON::Any`;
-  `expected_output` is JSON null for a case without one.
-- **Cases** have two constructors: with `expected_output:` (nil included)
-  and without; `Case.from_h(row)` reads a dataset row. **Datasets**: an Array
-  of Cases or rows, a Hash with `cases`, a path (YAML, JSON, JSONL), a block,
-  or `app/evals/<class path>` relative to the working directory
-  (`Prompt.root`'s parent). YAML is read safely into JSON values: an alias,
-  a tag outside the core schema, or a timestamp raises ArgumentError where
-  ruby_llm raises Psych's errors. An Integer dataset key is refused as Judge
-  data refuses it.
-- **Evaluators** (`Evaluation::Evaluator`) take a model id, a Model, a Judge
-  class, an Agent class, or nil, with typed keywords `model`, `provider`,
-  `protocol`, `context`, `assume_model_exists`. A Judge or Agent class is
-  used through a Proc built where its class is known; only the settings the
-  evaluator has are passed, so a declared model stays. An Agent's chat gets
-  `context:` through `with_context`. A Judge with declared inputs does not
-  compile as an evaluator.
-- **Evidence** converts by compile-time type: the result types ruby_llm
-  lists (`Embedding`, `Transcription`, ...), the Structs it reads with
-  `to_h` (`Rerank::Result`, `OCR::Page`) by their fields, then a type's own
-  `to_h` (an Enumerable's is not used), else ArgumentError naming `adapt`.
-  `adapt(Type) { |value| ... }` replaces an adapter for the same type.
-- **Usage**: the Runner is an `Instrumenter` subscribed for its trial and
-  tells task from evaluator usage by a `FiberLocal`. A fiber the
-  application spawns counts when it carries `Support::FiberStorage` (ruby_llm
-  counts child threads and fibers by inheritance).
-- **Events**: `evaluation.crystal_llm` and `evaluation_trial.crystal_llm`,
-  payloads with String keys; `Instrumentation::Value` gained `Time`,
-  `Evaluation::Trial`, and `Evaluation::Report`.
-- **Spec integration** (`require "crystal_llm/evaluation/spec"`, after
-  "spec") stands for both `Evaluation::RSpec` and `Evaluation::Minitest`:
-
-  ```crystal
-  include CrystalLLM::Evaluation::Spec
-
-  describe SupportEvaluation do
-    evaluates SupportEvaluation # one example per case, "SupportEvaluation: <case>"
-  end
-
-  it "keeps the greeting format" do
-    SupportEvaluation.run(only: "greeting").should be_passed # fails with the report
-  end
-  ```
-
-  `evaluates(evaluation, dataset:, only:, repetitions:, id:)` lists the
-  cases when the file loads (no model request) and fails an example with
-  `Report#to_s`; `check(evaluation, test_case)` is one example's body.
-  `be_passed` takes a Report, Trial, or Result.
-- **Not ported**: the `ruby_llm:eval` rake task (`lib/tasks`), which loads
-  `app/evals/**/*_evaluation.rb` at run time; a compiled program runs its
-  evaluations from its own code or its specs.
-- **Specs**: `spec/support/evaluation_helpers.cr`. `EvalSpec.with_reviewer_server`
-  answers each reviewer request with a verdict for every criterion its schema
-  requires (and task chats, embeddings, a tool call first, malformed or
-  dropped replies); `EvalSpec.with_judge_server` answers judgments for the
-  decision model "judge-1" (FakeOps).
-
-### Sandbox (`sandbox`, `sandbox/{landlock,mxc}`) and MXC
-
-Ported, with `Configuration#sandbox` (`Sandbox::Value`: a `Runner` or
-`MXC::Sandbox`, its class, or its class name) and `CrystalLLM.sandbox`.
+Upstream: `sandbox`, `sandbox/{landlock,mxc}`, `Configuration#sandbox`
+(`Sandbox::Value`: a `Runner` or `MXC::Sandbox`, its class, or its class
+name), and `CrystalLLM.sandbox`.
 
 **What mxc is.** ruby_llm runs code through the mxc gem, a Ruby binding to
 Microsoft's MXC sandbox SDK (Rust; a fork that adds Landlock and resource
@@ -1561,9 +1364,79 @@ Bubblewrap remediation), and `Sandbox::Landlock.policy` are 1:1.
   `spec/mxc_network_spec.cr` reaches servers on the spec namespace's own
   addresses, which slirp4netns connects to from that namespace.
 
-### MCP and tasks (`mcp`, `mcp/*`, `mcp/oauth/*`, `task`)
+### Code execution
 
-Ported: `mcp` and all of `mcp/` (client, collection, content, error, http,
+Upstream: `code_execution` + `code_execution/{input_names,language,node_installation,packages,ruby_installation,workspace}`,
+`Chat#with_code_execution` / `#code_execution` and their wiring (the
+`run_code` tool among `tools`, `CodeExecution.for_model` in the request view,
+`CodeExecution.describer` for attachments a provider refuses, escalation
+approvals spent once, `ToolCallState.remembered_identity` refusing to
+remember a `run_code` call, the skill loader told code can run, a copy of
+the chat getting its own tool), the `code_execution.crystal_llm` event, and
+a usage row with operation `code_execution` (provider `sandbox`, the sandbox
+class as model, `code_execution_seconds` in `server_tool_use`, priced at 0).
+
+```crystal
+chat.with_code_execution(gems: %w[prawn], escalate_to: [WorkspaceSandbox], mounts: {"templates" => "app/templates"})
+chat.code_execution.as(CrystalLLM::CodeExecution::Options).languages # => ["ruby", "shell"]
+chat.tools["run_code"].as(CrystalLLM::CodeExecution).summary("workspace")
+```
+
+- **Options are a `CodeExecution::Options`** (ruby_llm: a frozen Hash):
+  keywords or a Hash go in, `CodeExecution.options(enabled, **options)`
+  checks them with upstream's messages, and `Options#keys`, getters, and
+  `to_h` (the data options as JSON; `sandbox`, `escalate_to`, and a
+  `mounts` Proc are objects and are left out) come out.
+  `with_code_execution(options)` takes one back, as a copy of the chat and
+  an Agent need. Languages and every option name are Strings. A sandbox may
+  be any `Sandbox::Value` or a Proc returning one; mounts a Hash (String or
+  Path directories) or a Proc returning one.
+- **`execute(language, code, sandbox, reason, files, tool_call)`** is typed;
+  the schema the model sees is upstream's, from `parameters_schema`. A
+  result is the report String, or an `Array(Attachment | JSON::Any)` with
+  the report first; refusals are `{"error" => ...}`.
+- **Language checks are remembered per sandbox through a WeakRef** (a class
+  by its name; a sandbox instance a Proc returns by the tool, standing for
+  its Proc), where ruby_llm uses `ObjectSpace::WeakMap`. Every Crystal class
+  has a name, so every run has a usage entry.
+- **The Ruby is the one the PATH finds** (`RubyInstallation::Info.query`,
+  asked once), as Node.js is: a Crystal application runs on no Ruby of its
+  own. Its RbConfig and Gem settings, the gem stubs (read from each
+  gemspec's `# stub:` line or its file name), and the default and bundled
+  gems decide what is mounted and what is hidden, as upstream. Without a
+  Ruby on the PATH nothing is mounted and the Ruby check fails in the
+  sandbox, so the tool leaves Ruby out.
+- **Package installs** run as upstream: in `Sandbox::MXC#isolated`, asking
+  for `network: {allow: REGISTRIES[kind]}`. A sandbox that cannot give a
+  host allow-list refuses the run with its UnsupportedError, which reaches
+  the caller, as ruby_llm's Landlock backend does; on such a backend,
+  declared `gems:`/`python:`/`npm:` cannot be installed, and prebuilt ones
+  (`gem_home:`, `virtualenv:`, `node_modules:`) are mounted instead. The npm
+  cache key uses Crystal's target triple for RUBY_PLATFORM. The mxc_spec
+  install example is pending: the specs never reach the network.
+- **Workspace**: output files are opened with `open(2)` and `O_NOFOLLOW`
+  (an `IO::FileDescriptor`); `keep` copies them to temporary files unlinked
+  once written, so their bytes live as long as the open file, as a Ruby
+  Tempfile's do. The walk of the run directory is Find.find's.
+- **Progress** lines go to the listener of the fiber that started the run,
+  whichever fiber the sandbox reads output in.
+- `Sandbox.resolve` does not call itself for a class name, and its
+  catch-all takes an `MXC::Sandbox` subclass held in a union: in the
+  recursive form the compiler drops the MXC runner from the type, and it does
+  not match the virtual metaclass to the `Value` restriction.
+- `CodeExecution.mount_name` refuses `skills/...` by comparing with
+  `Skill::Loader::MOUNT`, as upstream.
+- Spec seams: `CodeExecution.max_output`, `.max_files`, `.max_model_text`
+  (class properties; the constants keep upstream's values),
+  `Workspace.store_roots`, `CodeExecution#sandbox_class`.
+  `spec/support/code_execution_helpers.cr` (`CodeExecutionSpec`) builds
+  chats on the scripted provider with a given sandbox, records events, and
+  reads reports. A `rescue_from` on CodeExecution or Tool would apply to the
+  whole suite, so those two examples are not ported.
+
+### MCP and tasks
+
+Upstream: `mcp` and all of `mcp/` (client, collection, content, error, http,
 stdio, listener, outages, param_headers, prompt, resource, resource_template,
 result, session_expired, apps, input_request, input_required_error,
 insufficient_scope_error, task, tool, oauth + `oauth/{key,memory_store,proofs}`),
@@ -1639,7 +1512,7 @@ chat.with_mcp(linear, Files, defer: true)
 - **Streamable HTTP** runs on `Transport::Connection.basic`. Faraday's errors
   are the transport's: a failed status is `Transport::HTTPError`, a broken
   connection `IO::Error` or `OpenSSL::Error`, a timeout `IO::TimeoutError`.
-  Request options gained `on_open` (Crystal-only), which hands over the
+  Request options have `on_open` (Crystal-only), which hands over the
   socket so a listener can close its stream.
 - **Fibers, not threads.** The Listener runs in a fiber; stopping marks the run
   stopped (its cancellation checkpoint raises) and closes the streams the
@@ -1674,9 +1547,9 @@ chat.with_mcp(linear, Files, defer: true)
 **What Agent uses from MCP and Task**: `Chat#with_mcp(*servers, defer:)`,
 `Chat#mcp`, `Chat#pending_tasks`. See "Agent".
 
-### Agent (`agent`, `agent/*`, `agent_tool`)
+### Agent
 
-Ported: `agent`, `agent/{callbacks,context_budget,join_callbacks,model_options,ownership,tool_conversion}`,
+Upstream: `agent`, `agent/{callbacks,context_budget,join_callbacks,model_options,ownership,tool_conversion}`,
 `agent_tool`, and the Crystal-only `agent/declarations` (what a class
 declares) and `agent/chat_record` (the persisted-chat contract). An agent
 reads as in ruby_llm:
@@ -1796,9 +1669,9 @@ chat.with_tools(SupportAgent.to_tool(workspace: ws))
 `Klass.chat_kwargs` (the declared model options), `Klass.declarations`; an
 Agent class is an `Agent.class` value whose `new` takes keywords only.
 
-### Skills (`skill`, `skill/loader`)
+### Skills
 
-Ported: `skill`, `skill/loader`, `Chat#with_skills` / `#skills`, the skill
+Upstream: `skill`, `skill/loader`, `Chat#with_skills` / `#skills`, the skill
 listing (a system message before the first other message of each request),
 the `load_skill` tool among `Chat#tools`, the Agent `skills` declaration,
 and the skill attributes of OpenTelemetry.
@@ -1818,168 +1691,301 @@ and the skill attributes of OpenTelemetry.
 - `Skill::Loader.resource_name(skill, file)` takes the file as a String or
   the call's `JSON::Any` argument.
 
-## Versioning policy
+### Judge
 
-- **At parity: adopt matching version numbers.** Once the public surface matches a
-  given ruby_llm release, CrystalLLM `X.Y.Z` ⇔ ruby_llm `X.Y.Z`.
-- **Now: `1.16.0`.** The public surface matches ruby_llm 1.16.0 (see the Status
-  block below), so `shard.yml` and `VERSION` were bumped from the pre-parity
-  `0.1.0` to `1.16.0` to match.
-- Re-porting a new upstream release = `git diff <old-tag>..<new-tag>` on the gem,
-  mapped file-by-file. The 1:1 layout keeps this mechanical.
+Upstream: `judge`, `judge/{builder,data,question}`, `CrystalLLM.judge`, and
+`Context#judge`. A Judge class reads as in ruby_llm:
 
-## Layout mapping (ruby_llm → CrystalLLM)
+```crystal
+class TicketTriage < CrystalLLM::Judge
+  inputs teams : Array(String)  # typed; `inputs :ticket` is a JSON::Any input
+  model "jev-latest", provider: :typesafe
+  probability :urgent, "Does this need attention today?" do
+    yes "An explicit deadline today"
+    no "No deadline or a later deadline"
+  end
+  choice :team, "Which team?", -> { teams.to_h { |team| {team, "The #{team} team"} } }
+  score :frustration, "How frustrated?", ["Calm", "Frustrated", "Angry"]
+end
 
-| ruby_llm | CrystalLLM |
-|---|---|
-| `lib/ruby_llm.rb` | `src/crystal_llm.cr` |
-| `lib/ruby_llm/<x>.rb` | `src/crystal_llm/<x>.cr` |
-| `lib/ruby_llm/providers/<p>/**` | `src/crystal_llm/providers/<p>/**` |
-| `lib/ruby_llm/active_record/**` | (separate shard) `crystal-llm-marten` |
-| `models.json` / `aliases.json` | vendored verbatim, re-synced per release |
+TicketTriage.judge("Refund me today", teams: %w[billing support]).urgent.probability
+TicketTriage.judge(teams: %w[billing]) { message "Hi"; customer { plan "Pro" } }
+CrystalLLM.judge("Help", questions: {urgent: {type: :probability, instructions: "Urgent?"}})
+```
 
-## Key Crystal divergences
+- **Declarations are macros** (`model`, `provider_options`, `inputs`,
+  `probability`, `choice`, `score`): a block, or a `-> { }` literal given as
+  a value, becomes a `Judge::Data::Deferred` that runs when a judgment
+  resolves it, once per judgment, with `Judge::Builder` as its receiver
+  (`with ... yield`). Called on a class in a variable they are methods that
+  take values only. A field is declared through the builder's
+  `method_missing`; a call without arguments naming a public method of the
+  judge (an input) reads it, as upstream; the top-level methods a field may
+  be named after (`system`, `puts`, `sleep`, ...) are declared on the builder
+  so they are fields, not calls. Crystal keywords as fields go in a Hash.
+- **Inputs** are getters, typed (`inputs teams : Array(Team)`) or `JSON::Any`
+  (`inputs :ticket`, converted with `Support::JSONValue.any`). Each also has a
+  class-level reader that reads the judge being resolved
+  (`Judge::RESOLVING`, a FiberLocal), so a nested `-> { }` inside a block,
+  which `with` does not reach, still sees them. A missing, unknown, or
+  conflicting input does not compile (ruby_llm raises ArgumentError).
+- **Data** (`Judge::Data`): a copy is a `JSON::Any` (Symbols become Strings,
+  `true`/`false` keys "true"/"false", integers `Int64`; non-finite floats,
+  non-JSON values, other key types, and duplicate keys raise ArgumentError as
+  upstream), or a `Deferred` while a Proc waits in it. `Data.resolve(value,
+  judge)` is ruby_llm's `copy(value, &resolver)`; `Data.resolved` raises for
+  what still waits. `Score` copies its levels with it.
+- **Questions** (`Judge::Question`): name and type are Strings,
+  instructions and criteria `Data::Value`; `instructions_data` /
+  `criteria_data` give them resolved, as the decisions protocols read them.
+  A choice whose options a Hash names with `true`/`false` keys is refused
+  when the question is built from that Hash; one a Proc returns arrives with
+  "true"/"false" option names.
+- **Typed readers.** A `Judgment` answer is the union `Probability | Choice
+  | Score`, so each judge class has its own `Judgment` subclass
+  (`TicketTriage::Judgment`, a subclass of its parent judge's; the root is
+  `Judge::Judgment`), and a judge's judgments are one. `probability`,
+  `choice`, and `score` record each name, and once the program is read
+  (`macro finished`) each becomes a typed reader there (`urgent :
+  Probability`), so `.urgent.probability` reads as upstream. A redeclared
+  name in a subclass is retyped. A question with no typed reader (declared
+  through the method forms or inside a block such as a spec's `it`, passed
+  as `questions:`, named like a `Judgment` method such as `model`, or not a
+  method name) reads through `#[]`, `#fetch`, and the untyped
+  `method_missing` readers. `Judge.judge` / `Judge#judge` are still declared
+  to return `CrystalLLM::Judgment`; the compiler infers the subclass.
+- **Calls** take `model:`, `provider:`, `assume_model_exists:`, and
+  `provider_options:` (another option does not compile), plus `questions:`,
+  `with:`, `context:`, `metadata:`, `owner:`. A Symbol choice comes back a
+  String.
+- **Seams**: `Judgment.judge(questions:)`, `Provider#judge`, `Protocol#judge`,
+  `render_judgment_payload`, and `parse_judgment_response` take
+  `questions : Hash(String, Judge::Question)`, resolved.
+- **For Evaluation**: `Judge.judge(input, **options)` /
+  `Judge#judge(input, questions:, with:, context:, metadata:, owner:,
+  model:, provider:, provider_options:)` return a `Judgment`; a block
+  supplies the input; `Judge.new` builds a judge without inputs
+  (`Klass.new(input: ...)` with them); `Judge.question_definitions` and
+  `Judge::Question.from_h(name, definition)` describe questions.
+- Specs: `spec/support/judge_helpers.cr` (`JudgeSpec.questions(json)`)
+  builds the questions a protocol spec hands its seams.
 
-See `docs/specs/2026-06-04-crystal-llm-port-design.md` §11 for the full list. In short:
-tool arguments read from the `execute` signature while compiling (1.16.0 used an
-explicit `param` macro; see "Tools, questions, and schemas"); `ToolResult`
-union return; `JSON::Any` on the wire (`alias JSONData = Hash(String, JSON::Any)`);
-typed `with_schema(T)`/`ask_as` + `DynamicTool` escape hatches; explicit-context
-Agent API; symbols-as-runtime-data → `String`/enum. The standard library's HTTP
-client replaces Faraday (see "Transport" above; 1.16.0 used the `crest` shard); SSE
-parsed in-tree. **Utils.safe_constantize not ported:** Ruby runtime constant lookup
-has no Crystal equivalent; its only consumer is ActiveStorage duck-typing (N/A).
+### Evaluations
 
-### Smaller differences (2.2.3 parity audit)
+Upstream: `evaluation`, `evaluation/{assertions,case,dataset,evaluator,evidence,
+report,result,reviewer,runner,trial}`, and, for ruby_llm's `minitest` and
+`rspec` integrations, `evaluation/spec` (not required by `crystal_llm.cr`).
+The Crystal-only `evaluation/returned.cr` holds what `perform` returned. An
+evaluation reads as in ruby_llm:
 
-- **Equality.** Crystal's Hash and Set compare keys with `==` and `#hash`,
-  which every value class defines as upstream. `StoredFile#eql?` and
-  `Citation#eql?` exist as aliases of `==`, as ruby_llm's `alias eql? ==`.
-- **Hash conversions.** `Transcription::Segment#to_hash` is `to_h`, as
-  upstream. `ToolCall::Collection#as_json` returns the JSON-shaped
-  `Hash(String, JSON::Any)` of each call's `to_h` by ID (what `to_json`
-  writes); upstream returns Active Support's `as_json`, or `to_h` without it.
-- **Visibility.** `Transport::JsonResponse#on_complete` is public, as
-  Faraday's hook is upstream. `MCP::HTTP::Stream#headers` is a public getter;
-  `MCP::HTTP#headers(message, version, session)` is private, as upstream.
-- **`Support::Rescuable`**: ruby_llm's `rescue_handlers` list (searched at
-  run time with `const_get` and `instance_exec`) is a `RESCUE_HANDLERS`
-  constant each class builds while compiling, and `rescue_handlers?` answers
-  whether there are any (see `support/rescuable.cr`).
-- **`ResearchJob::InterruptedError`** is not ported: Crystal has no
-  `Interrupt` exception (a signal is delivered to a handler, not raised in
-  the fiber that waits), so a blocking `research` cannot cancel its job when
-  the process is interrupted (see `research_job.cr`).
-- **Crystal-only helpers** that stand in for Ruby libraries:
-  `support/spell_checker.cr` (`Support::SpellChecker`, Ruby's
-  `DidYouMean::SpellChecker`, which suggests the tool a model meant; the
-  standard library has only `Levenshtein.find`) and
-  `protocols/cohere/avro.cr` (`Protocols::Cohere::Avro`, a reader of the Avro
-  object container files Cohere stores batch results and datasets in, where
-  ruby_llm uses the optional avro gem; null, deflate, and Snappy blocks).
+```crystal
+class SupportEvaluation < CrystalLLM::Evaluation
+  evaluation :grounded, "Every claim is supported by the documents in metadata"
+  evaluator model: "gpt-5-mini", provider: :openai # or a Judge or Agent class, or false
 
-## Data files
+  def perform(input)
+    SupportAgent.new.tap(&.ask(input.as_s))
+  end
 
-`models.json` / `aliases.json` are **data, not code** — copy verbatim from the gem
-and re-sync per release rather than re-deriving.
+  def assertions
+    assert_includes tool_calls.map(&.name), "search_docs"
+  end
+end
 
-## Multipart uploads (done) — transcription + image editing
+report = SupportEvaluation.run(only: "unopened_return", repetitions: 3) { |trial| puts trial.status }
+report.save("tmp/support.json")
+```
 
-The media pipeline's file-upload paths are **ported** (previously deferred because
-`Connection#post` sent a JSON-String body only):
+- **Declarations are class methods** called in the class body (`dataset`,
+  `evaluator`, `evaluation`, `adapt`); a subclass copies its parent's when
+  it is defined, except the names it declares itself (ruby_llm's
+  `@declared_names`). Classes are global, so specs use one subclass per
+  scenario where ruby_llm builds an anonymous class per example.
+- **`perform(input)`** receives the inputs as a `JSON::Any` copy. Inside the
+  evaluation `result` and `output` have the type `perform` returns (`output`
+  is the last assistant answer, a `String?`, for a Chat, Agent, Message, or
+  record with `to_llm`); they are defined per subclass from
+  `typeof(perform(...))`. A Trial keeps them as `Evaluation::Returned`:
+  `==` compares the value, `value(T)` / `value?(T)` read it.
+- **A missing `perform`** raises ArgumentError when `run` starts, as
+  upstream, decided when the class compiles.
+- **Assertions are CrystalLLM's own** (`Evaluation::Assertions`): Minitest's
+  names, arguments, assertion counts, and messages, without a gem
+  (`assert`, `refute`, `assert_equal`, `assert_nil`, `assert_empty`,
+  `assert_includes`, `assert_match`, `assert_kind_of`, `assert_instance_of`,
+  `assert_in_delta`, `assert_same`, `assert_raises`, the `refute_*`
+  counterparts, `flunk`, `pass`). Those needing Ruby's runtime lookup
+  (`assert_respond_to`, `assert_predicate`, `assert_operator`) and `skip` are
+  not ported. A failure is an `Assertions::Failure`. A `JSON::Any` argument
+  is compared as the value it holds (`assert_equal expected_output, output`).
+- **Values**: statuses and criterion names are Strings; a criterion's value
+  is `Bool | Probability | Score | Choice | Nil`; `Report#counts` is keyed by
+  status; `Report#definitions` and `Trial#evidence` are `JSON::Any`;
+  `expected_output` is JSON null for a case without one.
+- **Cases** have two constructors: with `expected_output:` (nil included)
+  and without; `Case.from_h(row)` reads a dataset row. **Datasets**: an Array
+  of Cases or rows, a Hash with `cases`, a path (YAML, JSON, JSONL), a block,
+  or `app/evals/<class path>` relative to the working directory
+  (`Prompt.root`'s parent). YAML is read safely into JSON values: an alias,
+  a tag outside the core schema, or a timestamp raises ArgumentError where
+  ruby_llm raises Psych's errors. An Integer dataset key is refused as Judge
+  data refuses it.
+- **Evaluators** (`Evaluation::Evaluator`) take a model id, a Model, a Judge
+  class, an Agent class, or nil, with typed keywords `model`, `provider`,
+  `protocol`, `context`, `assume_model_exists`. A Judge or Agent class is
+  used through a Proc built where its class is known; only the settings the
+  evaluator has are passed, so a declared model stays. An Agent's chat gets
+  `context:` through `with_context`. A Judge with declared inputs does not
+  compile as an evaluator.
+- **Evidence** converts by compile-time type: the result types ruby_llm
+  lists (`Embedding`, `Transcription`, ...), the Structs it reads with
+  `to_h` (`Rerank::Result`, `OCR::Page`) by their fields, then a type's own
+  `to_h` (an Enumerable's is not used), else ArgumentError naming `adapt`.
+  `adapt(Type) { |value| ... }` replaces an adapter for the same type.
+- **Usage**: the Runner is an `Instrumenter` subscribed for its trial and
+  tells task from evaluator usage by a `FiberLocal`. A fiber the
+  application spawns counts when it carries `Support::FiberStorage` (ruby_llm
+  counts child threads and fibers by inheritance).
+- **Events**: `evaluation.crystal_llm` and `evaluation_trial.crystal_llm`,
+  payloads with String keys; `Instrumentation::Value` holds `Time`,
+  `Evaluation::Trial`, and `Evaluation::Report`.
+- **Spec integration** (`require "crystal_llm/evaluation/spec"`, after
+  "spec") stands for both `Evaluation::RSpec` and `Evaluation::Minitest`:
 
-- **`Connection#post_multipart(url, form, headers)`** POSTs `multipart/form-data` via
-  crest (`Crest.post(url, form, multipart: true)`), with the same retry + error-map
-  wrapping as `#post`. The *form* is `Hash(String, Crest::ParamsValue)`: String scalar
-  fields plus IO/`File` values, which crest emits as file parts (sniffing filename +
-  MIME). The JSON `#post` path stays for non-file requests (embed / moderate / image
-  *generation*).
-- **`Provider#transcribe`** routes through `post_multipart`: the audio is added as a
-  `file` part (a real `File` opened from `build_audio_file_part`'s path) alongside the
-  rendered non-file fields. OpenAI's `render_transcription_payload` no longer emits a
-  `file` JSON placeholder — the pipeline owns the part.
-- **Image editing** (`paint` with `with:`/`mask:` → `images/edits`) routes through
-  `post_multipart`: `render_image_edit_form` builds `image[N]` + `mask` file parts via
-  `build_upload_part` (ruby_llm's `build_upload_part(s)`), rejecting non-image sources
-  with `UnsupportedAttachmentError`. In-memory / URL sources are materialized to a
-  temp file (extension-named so crest sniffs MIME); the pipeline closes/cleans up file
-  parts after the request (`close_file_parts`).
+  ```crystal
+  include CrystalLLM::Evaluation::Spec
 
-Residual deferral: `transcribe`'s `speaker_references` encoding still needs
-`Attachment#for_llm` (the attachment-provider data-URL surface) and raises a clear
-"deferred" error.
+  describe SupportEvaluation do
+    evaluates SupportEvaluation # one example per case, "SupportEvaluation: <case>"
+  end
 
-## Status: FULL PARITY (2026-06-08)
+  it "keeps the greeting format" do
+    SupportEvaluation.run(only: "greeting").should be_passed # fails with the report
+  end
+  ```
 
-Every item on the roadmap below is now implemented. The full ruby_llm 1.15.0 surface is ported: all 13 providers (chat sync+stream, tool-call loop, tool_prefs, **vision/attachments for every provider**, thinking round-trip, structured output incl. Gemini/Vertex schema rewriter); the media pipeline (embed/paint/moderate/transcribe incl. multipart + `speaker_references`); **provider auth** (Bedrock SigV4 via `awscr-signer`, **VertexAI OAuth2 service-account bearer** via `jwt`, **Azure AAD client-credentials token** — the last exceeds ruby_llm, which only consumes a pre-minted token); instrumentation; cost aggregation (+ String-model-id `normalize_model`); the full Schema DSL; the explicit-context Agent (+ class macros); `Context#chat/embed/paint/moderate/transcribe/connection_for`; `Models.refresh!` (models.dev fetch **+ provider-fetch + merge**). The `crystal-llm-marten` companion adds `acts_as_chat/message/tool_call/model/agent`, the Marten generator commands, `Content::Raw` round-trip, `has_many tool_results`, and **attachment persistence via the optional `marten_storages` shard**.
+  `evaluates(evaluation, dataset:, only:, repetitions:, id:)` lists the
+  cases when the file loads (no model request) and fails an example with
+  `Report#to_s`; `check(evaluation, test_case)` is one example's body.
+  `be_passed` takes a Report, Trial, or Result.
+- **Not ported**: the `ruby_llm:eval` rake task (`lib/tasks`), which loads
+  `app/evals/**/*_evaluation.rb` at run time; a compiled program runs its
+  evaluations from its own code or its specs.
+- **Specs**: `spec/support/evaluation_helpers.cr`. `EvalSpec.with_reviewer_server`
+  answers each reviewer request with a verdict for every criterion its schema
+  requires (and task chats, embeddings, a tool call first, malformed or
+  dropped replies); `EvalSpec.with_judge_server` answers judgments for the
+  decision model "judge-1" (FakeOps).
 
-**Genuine "within the limits of each language" items (NOT gaps — documented divergences):**
-- **Agent prompt templates: ported via ECR** (not deferred). ruby_llm's runtime ERB `*.txt.erb` prompt files become compile-time **ECR** templates declared with `prompt_template "name"[, "#{__DIR__}/x.ecr"]` and rendered by `ctx.prompt("name")` in the Context's scope — so a template's `<%= user %>` resolves to the typed `input` getter (type-safe locals, stricter than ruby_llm). **The path is optional**: omit it and it is inferred by convention as `"#{__DIR__}/prompts/<class_snake_path>/<name>.ecr"` rooted at the agent's own source dir (the analog of ruby_llm's project-root `app/prompts/<class>/<name>.txt.erb`). Divergences: the path resolves at COMPILE time (the template ships in the binary; a missing file fails the build, not a runtime `PromptNotFoundError`), and arbitrary `**locals` aren't threaded (declare an `input`). The `instance_exec` runtime-context *blocks* (`instructions`/`tools`/… evaluated against a synthesized receiver) are the genuine Crystal limit — replaced by the typed explicit-context block API (Crystal has no `instance_exec`/`define_method`).
-- **Concurrent tool execution: fibers-only** (ruby_llm 1.16.0 / `6695a859` + `6d850443`). `ToolConcurrency` runs a chat's tool calls concurrently, with `Chat#concurrency` + a `concurrency:` kwarg on `with_tool`/`with_tools` and `Configuration#tool_concurrency`. Ruby offers two modes (`:threads`, `:fibers`) and wraps each threaded call in the Rails executor; **Crystal's runtime concurrency IS fibers**, so `MODES = ["fibers"]` is the only mode, `concurrency: true` maps to `"fibers"` (not Ruby's `:threads` default), `"threads"` raises `ArgumentError` naming the available modes, and the Rails-executor wrap is N/A. The whole Ruby `run_with_threads`/`run_with_fibers`/`capture_result`/`run_tool_call`/`rails_executor` helper set collapses into one fiber-spawning `run` over a `Channel`. Public contract preserved: results come back in input order, `on_result` fires per call in COMPLETION order (so `handle_concurrent_tool_calls` appends tool-result messages as each finishes, serialized on the calling fiber), a failing call doesn't stop the others, the first error re-raises only after all complete, and a `Tool::Halt` records `halt_result` without cancelling in-flight calls. Two extra notes: (1) `Chat#normalize_tool_concurrency` treats a **blank/whitespace string as nil (disabled)** — the config DSL strips blank strings to nil for every option, but `Configuration#tool_concurrency : Bool | String` is a non-nilable union that can't carry that treatment, so it normalizes here instead. Divergence: this makes the port's `normalize_tool_concurrency` blank-tolerant on EVERY path, including the direct `concurrency:` kwarg (`with_tool`/`with_tools`); upstream Ruby's `normalize_tool_concurrency` has no such guard, so on that direct-kwarg path a blank string reaches `concurrency.to_sym` and RAISES `ArgumentError` — blank-stripping in Ruby lives only in the config DSL, one call site earlier, not in `normalize_tool_concurrency` itself. (2) `with_tools`'s splat is UNTYPED (`*tools`, not `*tools : Tool?`): a type-restricted splat can't be called with zero positional args in Crystal, and `with_tools(concurrency: …)` (no tools) is a supported call; each element is still type-checked at the `with_tool(tool)` call.
-- **Index-keyed tool-call streaming** (ruby_llm 1.16.0 / `ff19c933`). Anthropic streams parallel tool calls as interleaved `content_block_start`/`content_block_delta` events distinguished only by an integer content-block `index`; `StreamAccumulator` now keys in-flight calls by a provider "stream key" (`@tool_call_ids_by_index : Hash(String, String)`, mapping stream key → tool-call id) instead of a single global `@latest_tool_call_id`, split into `start_tool_call`/`append_tool_call_fragment`/`find_tool_call` (same names as upstream). Two divergences from Ruby, both forced by Crystal's typed `Hash(String, ToolCall)` (vs Ruby's untyped hash, which can key by `nil` or an `Integer`): (1) Anthropic's `extract_tool_calls` (in `providers/anthropic/streaming.cr`, not `tools.rb`'s `tools.cr` counterpart — see file-location note below) stringifies the block index (`data["index"].to_s`) so the returned hash stays single-keyed; (2) Ruby's `nil` stream key (id-keyed providers with no index concept) becomes `stream_key == ""` in Crystal — the same empty-string-marks-continuation sentinel `ToolCall#id` already used pre-1.16.0, so `find_tool_call("")` falls back to `@latest_tool_call_id` exactly like Ruby's `find_tool_call(nil)`. **File-location divergence**: upstream's fix lives in `providers/anthropic/tools.rb`; this port had already located `extract_tool_calls` in `streaming.cr` (a pre-1.16.0 organizational choice, since it's an SSE-event→Chunk concern), so the parity fix was applied there instead of in `tools.cr`.
-- **models.dev metadata: `reasoning_options` + registry resync** (ruby_llm 1.16.0 / `3f27b864`, `48f851db`). `Model::Info#reasoning_options` normalizes `data["reasoning_options"]` (preferred) or `metadata["reasoning_options"]` into `Array(Hash(String, JSON::Any))` — ruby_llm's `transform_keys(&:to_sym)` has no Crystal analogue (no runtime symbols), so keys stay String throughout; `#reasoning_option(type)`/`#reasoning_option_values(type)` mirror upstream's finder + `Array(...&.fetch(:values, nil))` (the latter as `[] of String` on a missing option/key). `#initialize` `.dup`s `@metadata` before `store_reasoning_options_metadata` mutates it in place (delete + re-set), matching ruby_llm's `data[:metadata]&.dup` — needed because Crystal's `JSON::Any#as_h` returns the underlying Hash by reference, not a copy, so skipping the dup would corrupt a caller's still-held parsed JSON. `models.cr` gained the matching upstream pieces: `xai` joined `MODELS_DEV_PROVIDER_MAP`; `MODELS_DEV_INPUT_MODALITIES`/`MODELS_DEV_OUTPUT_MODALITIES` intersect (`&`, Ruby and Crystal agree on set-intersection-preserving-receiver-order semantics) each side of `normalize_models_dev_modalities` against the models.dev-owned vocab; `models_dev_capabilities` grants `"reasoning"` when EITHER `reasoning` OR `reasoning_options` is present; `add_provider_metadata`'s capability union now strips `MODELS_DEV_AUTHORITY_CAPABILITIES` (function_calling/structured_output/reasoning/vision) from the PROVIDER side unless models.dev also grants them — models.dev is the authority for those four, so a stale/wrong provider-side claim no longer survives the merge (this is the actual bug upstream fixes, #782/#766). Also (`48f851db`): models.dev `created_at` now goes through Task 1's `Utils.iso_date_prefix_to_utc_midnight_string` (handles `YYYY-MM-DD`/`YYYY-MM`/`YYYY`) instead of a bare `"#{date} 00:00:00 UTC"` concat, which left month/year-only dates unparseable by `Info#to_time`. DeepSeek's `Capabilities` gained `context_window_for`/`max_tokens_for` (fixed constants) + `critical_capabilities_for`/`pricing_for` (model-id-keyed, `deepseek-v4-pro` gets `PRO_PRICES`). xAI's `Providers::XAI` dropped the hard-coded `IMAGE_MODELS`/`VISION_MODELS`/`REASONING_MODELS` id lists (vision/reasoning/function_calling/structured_output for chat models now come from models.dev via the provider-map addition above); the live `list_models` parse now only self-classifies image/video-*generation* models via `image_model?`/`video_model?` regex predicates (`\Agrok-(?:2-)?imagine-image`/`-video`, plus the legacy `grok-2-image-1212` id), giving every other model a bare `["streaming"]` capability.
-- **Anthropic adaptive thinking + content formatting fixes** (ruby_llm 1.16.0 / `3f27b864` anthropic part, `a6a02653`, `a66e7005`). `Providers::Anthropic#build_thinking_payload(thinking, model)` (in `providers/anthropic/chat.cr`) now consults `Model::Info#reasoning_option(type)` instead of unconditionally requiring a budget: a budget on a model whose registry entry has the `budget_tokens` reasoning option → `enabled_thinking_payload` (`{thinking:{type:"enabled",budget_tokens:}}`); no budget + an effort (not `"none"`) on a model with the `effort` option → `adaptive_thinking_payload` (`{thinking:{type:"adaptive"},output_config:{effort:}}`); `effort == "none"` disables thinking outright; a budget/effort requested on a model that doesn't advertise the matching option raises `ArgumentError` naming the model id; no budget and no usable effort raises `ArgumentError` ("Anthropic adaptive thinking requires an effort"). `add_thinking_fields`/`resolve_effort`/`resolve_budget` are ported under the same names as upstream. The adaptive-thinking `output_config` and the schema-driven `output_config` (`build_output_config`) now MERGE (`Utils.deep_merge`, factored into a shared `merge_output_config` helper) instead of the schema clobbering thinking's `effort` key. Separately, `format_tool_call_message` (this port's location for upstream `tools.rb`'s `format_tool_call` — see the file-location divergence noted above) was stringifying `Content` via `.to_s` before formatting, silently dropping attachments on assistant tool-call messages; it now routes through the already-ported `append_formatted_content` (which concats an `Array` of formatted blocks rather than nesting them), matching `format_basic_message`, which was already correct. `Content#empty?` (attachments empty + text nil/blank) landed and is used by this exact guard (`unless content.empty?`) instead of a raw `.to_s`/nil check. `Content#add_attachment`/`build_attachment` now accept an existing `Attachment` and reuse it as-is (only re-wrapping via `Attachment.new(source.source, filename:)` when a NEW filename is given) — `add_attachment`'s parameter widened from `Source` to `Source | Attachment`; the `Source` alias itself (and the broader `Attachable` used by `Chat#ask`/`Content.new`) is untouched, so this is reachable via a direct `add_attachment(existing_attachment)` call, not yet via the public multi-source constructor path. `ErrorMiddleware::CONTEXT_LENGTH_PATTERNS` gained `/prompt is too long/i` so Anthropic's `"prompt is too long: N tokens > max maximum"` 400 maps to `ContextLengthExceededError` instead of `BadRequestError`.
-- `railtie.rb` auto-wiring → N/A; Marten uses explicit `include` macros.
-- Live-cloud verification needs real credentials (the structure is unit-tested offline; the spec suites BLOCK external network via `CRYSTAL_LLM_BLOCK_EXTERNAL_NETWORK`). Run the TaskPilot POC with a real key to exercise it end-to-end.
+### OpenTelemetry
 
-The original prioritized roadmap (kept for history):
+Upstream: `open_telemetry` (`CrystalLLM::OpenTelemetry`, an `Instrumenter`
+subscribed with `Support::Instrumentation.subscribe`), `open_telemetry/attributes`
+(span names, kinds, and the GenAI semantic-convention attributes), and
+`open_telemetry/content` (the opt-in message format). It is required by
+`crystal_llm.cr`, as `RubyLLM::OpenTelemetry` is always loadable upstream.
 
-## Path to full parity — roadmap (2026-06-04 audit)
+**Integration decision: a tracer seam, no tracing dependency.** ruby_llm
+traces through the opentelemetry-api gem (loaded on `enable`) and the
+application's SDK. Crystal has no maintained OpenTelemetry API shard that is
+separate from an SDK: `wyhaines/opentelemetry-api.cr` /
+`opentelemetry-sdk.cr` and `jgaskins/opentelemetry` are SDKs with exporters
+(protobuf, crystal-db, and more as dependencies), with little activity since
+early 2025, and a shard cannot be an optional dependency. So the port keeps
+every mapping ruby_llm makes and puts the tracing API behind the Crystal-only
+`open_telemetry/api.cr`: `OpenTelemetry::TracerProvider` (`tracer(name,
+version)`, `with_span(span) { }`, `current_context`, `with_current(context)
+{ }`), `Tracer#start_span(name, kind:, attributes:)`, and `Span`
+(`add_attributes`, `set_attribute`, `status=`, `finish`), with `SpanKind`,
+`Status`, an opaque `Context`, and `AttributeValue` (`String | Bool | Int64 |
+Float64 | Array(String)`). An application adapts its tracing library by
+subclassing them:
 
-A systematic parity audit (172 features) put CrystalLLM at **~80–85% functional parity** with ruby_llm 1.15.0: the core paths (chat ask/complete sync+stream, the tool-call loop, primitive/object/array Schemas, raw structured output, the facade, OpenAI/Anthropic/Gemini chat, base Configuration) are ported and working. **All remaining work below is now DONE (see the Status block above).**
+```crystal
+CrystalLLM::OpenTelemetry.tracer_provider = MyTracing::Provider.new # ruby_llm: the API's global provider
+CrystalLLM::OpenTelemetry.enable(content: false)
+```
 
-**Critical (blocks real use — "looks ported but doesn't work"):**
-1. **Provider auth** — ✅ **Bedrock DONE.** SigV4 is now threaded into every request via a `Provider#sign_headers(method, url, body)` hook (default `{}`), merged by the sync/stream/list pipeline (`provider_completion.cr` + `streaming.cr`). Bedrock overrides it (`providers/bedrock/auth.cr`) to compute SigV4 with the `awscr-signer` shard: it builds an `HTTP::Request` mirroring the crest call, sets `Host`, signs (service "bedrock", `bedrock_region`/`bedrock_api_key`/`bedrock_secret_key`; `bedrock_session_token` → `amz_security_token:`, so it lands in SignedHeaders), and lifts `Authorization`/`X-Amz-Date`/`X-Amz-Content-Sha256`(+`X-Amz-Security-Token`) back out. `models_url` returns the FULL control-plane URL (`https://bedrock.<region>.amazonaws.com/foundation-models`) so the list GET routes + signs against the control plane. Unit-tested structurally (no live AWS). **VertexAI: ✅ DONE** — `providers/vertexai/auth.cr` mints an OAuth2 bearer from a service-account key (builds + signs an RS256 JWT assertion via the `jwt` shard, exchanges it at the jwt-bearer grant endpoint, caches until `exp`). **Azure: ✅ DONE** — `providers/azure.cr` consumes a pre-minted `azure_ai_auth_token` (ruby_llm's only path) AND adds an AAD client-credentials flow (mints + caches a bearer when tenant/client id/secret are set — a divergence that EXCEEDS ruby_llm 1.15.0).
-2. **Thinking round-trip** — ✅ **DONE.** `Message#thinking` (a `Thinking` value: text + signature) + the `thinking:` constructor kwarg + `Message#to_h` (incl. `thinking`/`thinking_signature`) landed, with the same field on `Chunk`. Inbound thinking is now attached instead of dropped: Anthropic (thinking/redacted_thinking blocks + streamed thinking_delta/signature_delta), Gemini (thought parts + thoughtSignature, sync + stream), OpenAI base (thinking content blocks + `reasoning_content`/`reasoning` keys, sync + stream — covers Mistral inbound), and OpenRouter (`reasoning` String / `reasoning_details` array via overridden extract helpers). `StreamAccumulator#append_thinking_from_chunk` folds streamed thinking and sets it on the final Message. Outbound: Anthropic prepends thinking/redacted_thinking blocks to assistant messages when thinking is enabled; OpenAI base re-emits `reasoning`/`reasoning_content`/`reasoning_signature`; OpenRouter emits `reasoning_details`; Mistral emits thinking content blocks. Residual: full structural `content`/`tool_calls` serialization in `Message#to_h` stays a crystal-llm-marten persistence concern.
+- `tracer_provider` nil (the default) traces nothing, as the API does with no
+  SDK; there is no LoadError to raise. The tracer scope is "crystal_llm", and
+  operation names ruby_llm prefixes `ruby_llm.` (`code_execution`,
+  `workflow_step`, their attributes) say `crystal_llm.`.
+- The adapter owns the current span per fiber. `capture_context` returns a
+  closure over `current_context` + `with_current`, which tool concurrency
+  carries into the fibers it spawns; a fiber the application spawns is the
+  application's to carry.
+- Everything ruby_llm keeps out of spans stays out: exception messages
+  (only `error.type`, the class name), attachment bytes (described by type,
+  MIME type, and file id, credential-free URL, or filename), metadata,
+  provider options. A failure inside the tracer is logged as
+  `OpenTelemetry instrumentation failed (<class>)` and never reaches the
+  operation; the span is finished even when recording its response fails.
+- `Tool::HaltSignal` (ruby_llm's `throw`) passes through without marking the
+  span failed; any other exception, `CancelledError` included, sets
+  `error.type` and the error status.
+- Skill: an `execute_tool` span of a `load_skill` call names the skill
+  (`gen_ai.skill.name`, and in its name) when the chat has it, and with
+  content the file it reads (`gen_ai.skill.resource.name`), as upstream.
+- **Ready providers** (`open_telemetry/providers.cr`, Crystal-only):
+  `NoopTracerProvider` records nothing, as the API does without an SDK;
+  `InMemoryTracerProvider` plays the SDK with an `InMemorySpanExporter`: it
+  keeps each finished span (`spans` / `finished_spans`, `reset`) with its
+  name, kind, attributes, status, scope and version, `parent` /
+  `parent_span_id`, and timestamps, and has `in_span(name) { }` and
+  `current_span`. Its active span is per fiber in a Hash of its own (not a
+  `FiberLocal`), so only `capture_context` carries it across fibers.
+- Specs: `spec/support/open_telemetry.cr` (`OTelSpec::Provider`) is an
+  `InMemoryTracerProvider` with the sampling and failure switches the specs
+  flip.
 
-**High:**
-3. **Streaming error handling** — ✅ **DONE.** Generic SSE error mapping (`raise_if_stream_error` → `parse_streaming_error` → `ErrorMiddleware`) and the non-200 stream-start `map_error` path both landed. Bedrock binary-eventstream decode now landed too: `Bedrock#stream_response` overrides the SSE mixin to read `application/vnd.amazon.eventstream` frames off `body_io` (`decode_event_stream`/`read_event_frame` — big-endian total/headers len, prelude CRC32, payload, message CRC32 via `Digest::CRC32`), peels the base64 `{"bytes": …}` envelope (`decode_event_payload`), raises mapped errors for exception/`type:error` events (`stream_error_status`), and feeds the rest to `build_chunk`. CRC/truncation failures raise `Bedrock::EventStreamError`. *(M)*
-4. **tool_prefs forwarding** — ✅ **DONE.** `Chat#complete_once` now passes `@tool_prefs` through `Provider#complete` → `render_payload` (a new `tool_prefs : Hash(String, String?)? = nil` param on the base hook + every provider override + both `complete` overloads). Each provider emits its wire-specific control: OpenAI-family `tool_choice` (`"auto"/"none"/"required"`/`{type:function,function:{name}}`) + `parallel_tool_calls` (`calls == "many"`); Anthropic `tool_choice {type: auto|none|any|tool, name?, disable_parallel_tool_use?}` (`calls == "one"`); Gemini/Vertex `toolConfig.functionCallingConfig` (mode AUTO/NONE/ANY + allowedFunctionNames; no parallel control); Bedrock `toolConfig.toolChoice` (`{auto:{}}`/nil/`{any:{}}`/`{tool:{name}}`); Mistral inherits OpenAI then maps required→"any"/single-tool normalization. The `:calls` per-turn limit still drives the forced-choice reset in chat.cr. Tested per provider + an end-to-end Chat threading/reset test.
-5. **Vision/attachments parity + Gemini/Vertex structured-output schema** — Bedrock/Vertex emit no image blocks. **Gemini/Vertex structured-output schema: DONE.** The recursive GeminiSchema rewriter (uppercase TYPE values STRING/NUMBER/INTEGER/BOOLEAN/ARRAY/OBJECT, propertyOrdering, nullable, anyOf `[T,null]` collapse, `$ref`/`$defs`/`definitions` resolution-or-strip with override-merge + cycle guard, strip strict/additionalProperties) plus the `responseJsonSchema`-vs-`responseSchema` version gate (Gemini >= 2.5 -> cleaned raw schema; older -> rewritten) live in `providers/gemini/schema.cr` (`Providers::GeminiSchema` + `GeminiVersion`), SHARED by both the native Gemini and VertexAI providers via `structured_output_config(schema, model)`. Tested: nested object+array+enum+nullable+anyOf rewrite, $ref/$defs (+cycle), both gate branches, for Gemini and Vertex. **Vision/attachment blocks: DONE**, with one deferred inbound gap noted below. `providers/bedrock/media.cr` (`Bedrock::Media`) emits Converse `image`/`document` blocks (format + base64 bytes, doc-name sanitize + per-payload de-dup via `@used_document_names`), wired through `bedrock/chat.cr#render_attachment_blocks`. `providers/vertexai/media.cr` now emits Gemini-style `inline_data` parts (text-file -> `{text}`, image/audio/pdf/video -> `{inline_data}`, document/unknown -> UnsupportedAttachmentError) instead of raising NotImplementedError. DeepSeek/xAI attachment **gating** is ported as overridable `format_content` hooks on the OpenAI base: DeepSeek gates ALL media off (text-only); xAI permits images only (documents/audio -> UnsupportedAttachmentError). Tested in `spec/providers/attachment_media_spec.cr`. *DONE covers OUTBOUND attachment formatting only* — VertexAI's INBOUND attachment parsing (`build_response_content`/`build_inline_attachment`/`build_file_attachment`, turning a response's `inlineData`/`fileData` parts back into a `Content` with attachments) is still deferred: a VertexAI response carrying inline media collapses to text only, see the `DEFERRED (inbound...)` note at `src/crystal_llm/providers/vertexai/media.cr:24`. Native Gemini already has this wired via `providers/gemini/inbound_media.cr`; lifting the same logic into VertexAI (they share the wire format) is a queued follow-up, not yet started. *(M)*
+### Test helper
 
-**Medium:** 6. Instrumentation — ✅ **DONE.** `src/crystal_llm/instrumentation.cr` ports ruby_llm's `Instrumentation` module as `CrystalLLM::Instrumentation.instrument(name, payload, config) { |event| ... }` (surfaced on the facade as `CrystalLLM.instrument`). The ActiveSupport::Notifications seam is reified as an overridable `CrystalLLM::Instrumenter` base (concrete, not abstract — Crystal can't `abstract def` a free `forall T` return; the default `instrument` just yields, so a bare instance is a transparent instrumenter) plus a bundled `ProcInstrumenter`. `Configuration#instrumenter : Instrumenter? = nil` is added by reopening Configuration in instrumentation.cr (late-require pattern); `nil` = no-op. Payloads are `Hash(String, Instrumentation::Value)` (an explicit union of the live objects ruby_llm stuffs in — Chat/Message/Tool/ToolCall/token counts/etc; symbol keys → String). `Chat#complete` now wraps `complete_once` in `instrument_completion` (emits `chat.crystal_llm` with model/messages/tools/options + response-side token counts), and `execute_tool` wraps the call in `instrument_tool_call` (`tool_call.crystal_llm` + result/result_content). Event-name suffix renamed `ruby_llm` → `crystal_llm`. ruby_llm's `build_payload(**attributes)` kwarg-merge has no Crystal analogue (no runtime kwargs) — callers build the payload up-front. Tested in `spec/instrumentation_spec.cr` (configured recorder sees chat + tool_call events with expected keys; nil instrumenter is a transparent no-op). 7. Cost aggregation (`Chat#cost`/`Message#cost`/`Image#cost`). 8. Marten persistence completion (`acts_as_model`, full message persistence incl. thinking/content_raw/attachments). 9. Schema validator + conditionals (`any_of`/`one_of`/`define`/`$ref`). 10. Agent class macros (headers/schema/thinking/context).
+`src/crystal_llm/test_helper.cr` is ruby_llm's "Tests Without a Provider": an
+application requires it from its spec helper, after "spec", and scripts what
+every chat replies.
 
-**Low:** 11. typed `ask_as(T)` + legacy callbacks. 12. Models `refresh!`/json persistence. 13. Marten generators. 14. Transcription `speaker_references` + `Attachment#for_llm`.
+```crystal
+require "spec"
+require "crystal_llm/test_helper"
+include CrystalLLM::TestHelper # registers a Spec.after_each that clears the script
 
-**Quick wins (existing infra, just wiring):** ~~tool_prefs → `render_payload`~~ (DONE); non-200 guard on the stream path → `map_error`; ~~thread the done Bedrock SigV4 into requests~~ (DONE); `Image#to_blob` URL branch via `Connection.basic_get`; `CrystalLLM.deprecator` facade accessor; `Chat#cost`/`Message#cost` over the existing `Cost.aggregate` + Models registry.
+stub_replies "Hello there", cost: 0.01
+stub_replies tool_call(:weather, city: "Berlin"), "It is sunny."
+stub_replies CrystalLLM::ServerError.new("down")
+stub_replies "A long reply", interval: 0.1 # seconds, or a Time::Span
+```
 
-## Foundation review (2026-06-04) — tracked deferrals
+- It is not required by `crystal_llm.cr` (ruby_llm's loader ignores it too):
+  requiring it changes `Provider`. Crystal has no `prepend`, so
+  `provider.cr` has a seam, `Provider.interceptor` (a
+  `Provider::Interceptor`, nil by default), and the file installs
+  `TestHelper::StubbedProvider` there. While a script is active,
+  `Provider#initialize` skips `ensure_configured!` and the keyword
+  `Provider#complete` returns the stub's reply before resolving a protocol.
+  Redefining the two methods with `previous_def` fails to compile for
+  subclasses with defaulted instance variables (Bedrock) or outside
+  `CrystalLLM` (spec providers), hence the seam. As with ruby_llm's
+  prepended module, a subclass's own `initialize` or `complete` runs first
+  and reaches the stub through `super`; one that never calls `super` is not
+  stubbed. Read and write the hook as `Provider.interceptor`: each subclass
+  has its own copy of a class variable.
+- `include` runs a `macro included` hook that registers the
+  `Spec.after_each` (ruby_llm's `included` RSpec `after`); the methods can
+  also be called on the module (`CrystalLLM::TestHelper.stub_replies`).
+  There is no Minitest `after_teardown`.
+- The script is shared across fibers and threads (a Mutex), replies come in
+  order and the last repeats, a String streams word by word to `on_chunk`,
+  and each reply reports one input and one output token and `cost:`.
+- `stub_replies` takes at least one reply (a typed splat).
 
-A multi-lens review validated the foundation (error, configuration, mime_type).
-These items are **deliberately deferred** to a later phase — recorded here so they
-read as decisions, not omissions:
+## History
 
-- **`Configuration#instrumenter`** — deferred to the instrumentation port (typing it
-  `String?` now would be wrong). `model_registry_file` / `model_registry_source` were
-  added (pure data); only `instrumenter` waits.
-- **`register_provider_options`** → there is no runtime registry method; each provider
-  file reopens `class Configuration` and adds `property <provider>_api_key : String? = nil`
-  (etc.) at compile time. `Provider.register`'s option-registration call is dropped.
-  **Update (ruby_llm 1.16.0 / `93a47e3b`):** ruby_llm's `option` DSL now strips blank
-  strings to nil in every setter. Since Crystal has no shared setter hook, every
-  `String?` option (system-level in `configuration.cr` and provider-added) uses the
-  `private macro nilable_string_option(name)` defined once in `configuration.cr`
-  instead of bare `property foo : String? = nil` — it expands to an identical getter
-  plus a setter that maps a blank/whitespace-only string to nil. Private macros ARE
-  visible across files that reopen the same class (verified: no file-scoping like
-  private top-level defs), so every provider file calls it the same way. Non-nilable
-  and non-String options (Bool, Int32, Float64, …) are untouched — they can't hold
-  blank-as-nil.
-- **`Configuration#[]?(key : String)`** — a macro-over-`instance_vars` string-key reader
-  (the Crystal analog of ruby_llm's `@config.send(req)`). Add when the **Connection**
-  layer / first provider lands; it powers `ensure_configured!` / `configured?`.
-- **`Error#response` is a concrete `Crest::Response?`** for now (correct — don't
-  over-abstract pre-Connection). When **Connection** lands, narrow it behind a 2-method
-  seam (`status`, `body`) that `Crest::Response` satisfies, or have Connection wrap
-  responses before they reach `Error`.
-- **`CrystalLLM.logger`** — the memoized top-level logger (`config.logger || ::Log.for(...)`,
-  honoring `log_level`/`log_file`) is wired in the **Connection/logging** phase.
-- **Secret redaction** — ruby_llm hides `*_key`/`*_secret`/`*_token` from `inspect`.
-  `JSON::Serializable` covers *serialization* only, NOT `inspect`/`to_s`. When the first
-  api-key property lands, add a redacting `Configuration#inspect`. (Design spec §13 was
-  corrected accordingly.)
-- **`MimeType.for` replaces marcel** — fixed precedence (magic bytes > filename >
-  declared_type > octet-stream), a ~5-format sniff set, and a `Bytes?` first arg (callers
-  materialize IO/Path → bytes). The **attachment** port must reproduce ruby_llm's
-  two-stage detection (name-first, then re-sniff raw bytes if `octet-stream`) and the
-  `audio/x-wav → audio/wav` normalization (verify `.m4a`/`.flac` stdlib-vs-marcel drift).
+- **1.x.** The first port tracked ruby_llm 1.15.0 and then 1.16.0 (CrystalLLM
+  1.16.0). It used the `crest` HTTP client shard and the `awscr-signer` shard
+  for Bedrock's SigV4, and an explicit `param` macro for tool parameters.
+- **2.x.** ruby_llm 2.0 rewrote the architecture into `providers/`,
+  `protocols/`, and `transport/`, so the port was redone file by file against
+  the v2.2.3 tag rather than patched forward. Neither `crest` nor
+  `awscr-signer` is a dependency any more: the transport runs on the standard
+  library and SigV4 is upstream's own implementation. Every ported file now
+  carries `@ ruby_llm 2.2.3`.

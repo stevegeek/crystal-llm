@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/interactions/videos_spec.rb @ ruby_llm 2.2.3.
+
 require "../interactions_helper"
 
 private def j(text : String) : JSON::Any
@@ -69,7 +71,6 @@ private def render_extension(prompt : String?, source) : JSON::Any
     .as(CrystalLLM::Protocol::Payload))
 end
 
-# Ports spec/ruby_llm/protocols/interactions/videos_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Interactions::Videos do
   it "routes every Gemini video model to Interactions" do
     config = InteractionsSpec.config

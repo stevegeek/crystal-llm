@@ -1,9 +1,10 @@
-require "../spec_helper"
-
-# ported from spec/ruby_llm/chat/tool_concurrency_lifecycle_spec.rb @ ruby_llm
-# 2.2.3. Crystal runs tool calls on fibers only, so the example runs once,
+# ported from spec/ruby_llm/chat/tool_concurrency_lifecycle_spec.rb @ ruby_llm 2.2.3.
+# Crystal runs tool calls on fibers only, so the example runs once,
 # for "fibers", where ruby_llm runs it for threads and for fibers. ruby_llm's
 # tool calls are plain values; here they are ToolCalls named after them.
+
+require "../spec_helper"
+
 module ToolConcurrencyLifecycleSpec
   class Account
     include CrystalLLM::Accounting::Usage::Owner

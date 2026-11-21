@@ -1,3 +1,7 @@
+# ported from spec/ruby_llm/protocols/cohere/rerank_spec.rb @ ruby_llm 2.2.3.
+# Fixtures are the request and response example published at
+# https://docs.cohere.com/reference/rerank.
+
 require "../cohere_helper"
 
 private DOCUMENTS = [
@@ -29,9 +33,6 @@ private def parse : CrystalLLM::Rerank
   parse { }
 end
 
-# Ports spec/ruby_llm/protocols/cohere/rerank_spec.rb @ ruby_llm 2.2.3.
-# Fixtures are the request and response example published at
-# https://docs.cohere.com/reference/rerank.
 describe CrystalLLM::Protocols::Cohere::Rerank do
   describe "#rerank_url" do
     it "posts to the v2 rerank endpoint" do

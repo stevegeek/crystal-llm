@@ -1,3 +1,6 @@
+# ported from spec/ruby_llm/providers/vertexai/videos_spec.rb @ ruby_llm 2.2.3. The
+# requests go to a local server; the live examples are not ported.
+
 require "../../spec_helper"
 require "../../support/vertexai_provider"
 
@@ -32,8 +35,6 @@ private def poll(body : String, & : CrystalLLM::VideoJob, Array(TransportSpec::R
   end
 end
 
-# Ports spec/ruby_llm/providers/vertexai/videos_spec.rb @ ruby_llm 2.2.3. The
-# requests go to a local server; the live examples are not ported.
 describe CrystalLLM::Providers::VertexAI::Videos do
   describe "#animate_later" do
     it "submits a non-idempotent prediction to the Vertex model endpoint" do

@@ -1,3 +1,5 @@
+# Crystal-only: the Choice and Probability answers of a judgment.
+
 require "./spec_helper"
 
 describe CrystalLLM::Choice do

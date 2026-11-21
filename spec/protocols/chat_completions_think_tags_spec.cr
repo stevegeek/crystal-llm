@@ -1,3 +1,8 @@
+# ported from spec/ruby_llm/protocols/chat_completions_think_tags_spec.rb @ ruby_llm 2.2.3.
+# The sample that is not valid UTF-8 cannot travel in a JSON body and is
+# covered by the ThinkTags spec; reading the setting from a Context waits for
+# Context.
+
 require "../spec_helper"
 require "../support/openai_provider"
 
@@ -45,10 +50,6 @@ private def cite(start_index : Int32, end_index : Int32)
   {url_citation: {url: "https://example.com", start_index: start_index, end_index: end_index}}
 end
 
-# Ports spec/ruby_llm/protocols/chat_completions_think_tags_spec.rb @ ruby_llm 2.2.3.
-# The sample that is not valid UTF-8 cannot travel in a JSON body and is
-# covered by the ThinkTags spec; reading the setting from a Context waits for
-# Context.
 describe CrystalLLM::Protocols::ChatCompletions do
   describe "with split_think_tags off" do
     it "leaves every completion as the provider sent it" do

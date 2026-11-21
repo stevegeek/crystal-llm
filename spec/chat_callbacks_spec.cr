@@ -1,12 +1,13 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_callbacks_spec.rb @ ruby_llm 2.2.3. ruby_llm
 # stubs `provider.complete`; these examples script the provider instead.
 # Crystal runs concurrent tools in fibers only, so "keeps progress with its
 # own tool call when tools run with threads" is the fibers example alone,
 # and "passes reports from threads the tool starts" spawns a fiber that
 # carries the tool's fiber storage across, as Crystal requires.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatCallbacksSpec
   class CallbackProbe < CrystalLLM::Tool
     description "Returns a callback probe result"

@@ -1,10 +1,11 @@
-require "./spec_helper"
-
 # ported from spec/ruby_llm/chat_model_aliases_spec.rb @ ruby_llm 2.2.3
 # The lookups run against the bundled models.json and aliases.json, with
 # stand-ins registered under the slugs of the providers the models belong
 # to, and the Bedrock provider: only Bedrock changes how ids resolve (its
 # region prefixes), so the others need nothing from their provider class.
+
+require "./spec_helper"
+
 module ChatModelAliasesSpec
   # A provider that needs no configuration and is never asked to talk.
   abstract class StandIn < CrystalLLM::Provider

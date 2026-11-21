@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/deepgram/speech_spec.rb @ ruby_llm 2.2.3.
+
 require "../deepgram_helper"
 
 private def protocol
@@ -8,7 +10,6 @@ private def query_for(url : String) : Hash(String, String)
   AudioSpec.query(url).to_h
 end
 
-# Ports spec/ruby_llm/protocols/deepgram/speech_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Deepgram::Speech do
   describe "#speech_url" do
     it "posts to the speak endpoint with the model in the query" do

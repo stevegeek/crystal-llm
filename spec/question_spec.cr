@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/question_spec.rb @ ruby_llm 2.2.3
+
 require "./spec_helper"
 
 private def form(properties : String, required = [] of String) : CrystalLLM::Question

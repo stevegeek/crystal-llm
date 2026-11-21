@@ -1,3 +1,7 @@
+# ported from the Mistral examples of spec/ruby_llm/provider_spec.rb,
+# provider_api_base_spec.rb, provider_account_identity_spec.rb and
+# protocol_supported_attachment_spec.rb @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 require "../support/mistral_provider"
 
@@ -9,9 +13,6 @@ private def attachment(name : String) : CrystalLLM::Attachment
   CrystalLLM::Attachment.new(IO::Memory.new("bytes"), filename: name)
 end
 
-# Ports the Mistral examples of spec/ruby_llm/provider_spec.rb,
-# provider_api_base_spec.rb, provider_account_identity_spec.rb and
-# protocol_supported_attachment_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::Mistral do
   describe "registration" do
     it "registers its protocols, chat completions first" do

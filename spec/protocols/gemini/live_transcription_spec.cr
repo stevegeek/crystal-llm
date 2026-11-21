@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/gemini/live_transcription_spec.rb @ ruby_llm 2.2.3.
+
 # ruby_llm stubs the WebSocket connection. Here a local WebSocket server
 # plays the Live API: it answers the setup message with the first scripted
 # event and the end of the audio with the others. The audio is a WAV built
@@ -134,7 +136,6 @@ private def eventually(& : -> Bool) : Nil
   fail "the condition never held"
 end
 
-# Ports spec/ruby_llm/protocols/gemini/live_transcription_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Gemini::LiveTranscription do
   it "keeps partial text separate and waits for generation completion before returning final text and usage" do
     with_live_server(EVENTS) do |server, api_base|

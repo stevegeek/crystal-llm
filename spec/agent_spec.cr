@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/agent_spec.rb @ ruby_llm 2.2.3. Upstream tags
 # the file live, but only "can ask using the first configured chat model"
 # calls a provider; here the scripted provider answers it. The other
@@ -18,6 +15,10 @@ require "./support/chat_helpers"
 # Not ported: "does not load a conventional prompt implicitly for anonymous
 # agents" (every Crystal class has a name) and "rejects an unknown fallback
 # option when the class is defined" (an unknown keyword does not compile).
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 CrystalLLM::Prompt.add_root "spec/fixtures/prompts/app"
 CrystalLLM::Prompt.add_root "spec/fixtures/prompts/engine"
 

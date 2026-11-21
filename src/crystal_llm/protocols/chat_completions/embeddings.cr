@@ -64,9 +64,10 @@ module CrystalLLM
           positions.none?(Nil) && positions.compact.sort! == (0_i64...positions.size.to_i64).to_a
         end
 
-        private def parse_embedding_vector(row : JSON::Any) : Embedding::Vector
-          values = Support::JSONValue.dig?(row, "embedding").try(&.as_a?) || [] of JSON::Any
-          values.compact_map { |value| Support::JSONValue.float?(value) }
+        # A row's embedding as the server sent it: floats, or an encoded
+        # String when the request asked for `encoding_format: "base64"`.
+        private def parse_embedding_vector(row : JSON::Any) : Embedding::RawVector
+          Embedding.raw_vector(Support::JSONValue.dig?(row, "embedding"))
         end
 
         # Sparse-capable models return a token-to-weight map beside the dense

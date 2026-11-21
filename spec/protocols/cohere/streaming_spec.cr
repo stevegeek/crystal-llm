@@ -1,3 +1,7 @@
+# ported from spec/ruby_llm/protocols/cohere/streaming_spec.rb @ ruby_llm 2.2.3.
+# Event fixtures are the SSE stream published at
+# https://docs.cohere.com/reference/chat-stream.
+
 require "../cohere_helper"
 
 private def build_chunk(json : String, protocol = CohereSpec.protocol) : CrystalLLM::Chunk
@@ -22,9 +26,6 @@ private MESSAGE_START = %({"delta":{"message":{"role":"assistant"}},"id":"29f14a
 private CONTENT_START = %({"delta":{"message":{"content":{"text":"","type":"text"}}},"index":0,"type":"content-start"})
 private CONTENT_END   = %({"index":0,"type":"content-end"})
 
-# Ports spec/ruby_llm/protocols/cohere/streaming_spec.rb @ ruby_llm 2.2.3.
-# Event fixtures are the SSE stream published at
-# https://docs.cohere.com/reference/chat-stream.
 describe CrystalLLM::Protocols::Cohere::Streaming do
   describe "#build_chunk" do
     it "reads text from content-delta events" do

@@ -1,3 +1,5 @@
+# Crystal-only: QueuedMessage and the queue contract it works with.
+
 require "./spec_helper"
 
 # A queue that holds messages the way a chat's does.

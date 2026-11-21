@@ -1,8 +1,8 @@
+# ported from spec/ruby_llm/providers/vertexai_spec.rb @ ruby_llm 2.2.3. The
+# requests go to a local server, which also answers the OAuth token exchange.
+
 require "../spec_helper"
 require "../support/vertexai_provider"
-
-# Ports spec/ruby_llm/providers/vertexai_spec.rb @ ruby_llm 2.2.3. The
-# requests go to a local server, which also answers the OAuth token exchange.
 
 private alias VertexAI = CrystalLLM::Providers::VertexAI
 

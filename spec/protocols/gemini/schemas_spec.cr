@@ -1,3 +1,9 @@
+# ported from spec/ruby_llm/protocols/gemini/schemas_spec.rb @ ruby_llm 2.2.3.
+#
+# A schema always has String keys here, so the example about Symbol keys has
+# no counterpart. The examples marked as additions cover the branches the
+# upstream ones leave out.
+
 require "../../spec_helper"
 require "../../support/gemini_provider"
 
@@ -27,11 +33,6 @@ private def depth_of_values(schema : Hash(String, JSON::Any), node : JSON::Any =
   properties ? 1 + depth_of_values(schema, properties["child"], key) : 0
 end
 
-# Ports spec/ruby_llm/protocols/gemini/schemas_spec.rb @ ruby_llm 2.2.3.
-#
-# A schema always has String keys here, so the example about Symbol keys has
-# no counterpart. The examples marked as additions cover the branches the
-# upstream ones leave out.
 describe CrystalLLM::Protocols::Gemini::Schemas do
   describe ".nesting" do
     it "counts objects and arrays" do

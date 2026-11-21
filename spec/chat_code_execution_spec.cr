@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/code_execution_helpers"
-
 # ported from spec/ruby_llm/chat_code_execution_spec.rb @ ruby_llm 2.2.3
 # ruby_llm chats on OpenAI and stubs `provider.complete`; here chats run on
 # the scripted provider (`ChatSpec.script`). Stubs become subclasses: a
@@ -15,6 +12,10 @@ require "./support/code_execution_helpers"
 # - "adds no entry for a sandbox class without a name": every Crystal class
 #   has a name.
 # - "running code locally" (live, against OpenAI and Anthropic).
+
+require "./spec_helper"
+require "./support/code_execution_helpers"
+
 module ChatCodeExecutionSpec
   # A sandbox that runs every command as code, language checks included.
   class Unchecking < FakeSandbox
@@ -888,7 +889,7 @@ describe CrystalLLM::Chat do
       files.map(&.source).all?(File).should be_true
       files.map { |file| File.basename(file.source.as(File).path) }.all?(&.starts_with?("crystal_llm-output-")).should be_true
       files.map(&.mime_type).uniq.should eq(["application/octet-stream"])
-      files.map(&.@content).all?(&.nil?).should be_true
+      files.map(&.@content).all?(Nil).should be_true
       files.map(&.content).should eq(%w[first second])
     end
 

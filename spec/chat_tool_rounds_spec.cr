@@ -1,11 +1,12 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_tool_rounds_spec.rb @ ruby_llm 2.2.3
 # Not ported: "refuses 1.5", "refuses \"25\"", "refuses :many", "refuses true"
 # and "names rounds among the valid options" (`rounds:` takes an Int and the
 # options are keyword arguments, so these are compile errors in Crystal).
 # The agent runs on "scripted-1" where ruby_llm's runs on an Anthropic model.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatToolRoundsSpec
   class_property counter = 0
 

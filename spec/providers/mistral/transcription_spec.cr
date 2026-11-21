@@ -1,3 +1,7 @@
+# ported from spec/ruby_llm/providers/mistral/transcription_spec.rb and the Mistral
+# examples of protocol_render_transcription_options_spec.rb and
+# rejected_options_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/mistral_provider"
 
@@ -18,9 +22,6 @@ private def transcribe_events(*events) : {CrystalLLM::Transcription, Array(Cryst
   {result.not_nil!, chunks, request.not_nil!}
 end
 
-# Ports spec/ruby_llm/providers/mistral/transcription_spec.rb and the Mistral
-# examples of protocol_render_transcription_options_spec.rb and
-# rejected_options_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::Mistral::Transcription do
   it "streams Mistral text and preserves the final language, audio duration, and usage" do
     done = {type: "transcription.done", text: "Hello, Ruby.", language: "en",

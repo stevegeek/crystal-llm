@@ -1,7 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-require "./support/openai_provider"
-
 # ported from spec/ruby_llm/chat_request_shape_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm's examples refuse a Gemini chat (and an OpenAI one for compaction
 # and the failed response event); here a fake chat is refused by a local
@@ -10,6 +6,11 @@ require "./support/openai_provider"
 # is a named attachment, thinking is not sent).
 # Not ported: the Marshal round trip of "describes nothing for an error raised
 # before the request goes out" (Crystal has no Marshal).
+
+require "./spec_helper"
+require "./support/chat_helpers"
+require "./support/openai_provider"
+
 module ChatRequestShapeSpec
   REFUSAL = {error: {code: 400, message: "Request contains an invalid argument.", status: 400}}
 

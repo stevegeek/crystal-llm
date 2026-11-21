@@ -1,3 +1,12 @@
+# ported from spec/ruby_llm/protocols/gemini/long_decode_spec.rb @ ruby_llm 2.2.3.
+#
+# Upstream drives these through Chat. Here they go through the provider and
+# a local server: Chat's usage entries are what the usage recorder receives,
+# its progress what the progress recorder receives, and a follow-up turn is
+# another completion, prepared as Chat prepares it. What only Chat does
+# (message history and hooks, chunk indices, `cancel`) is left to Chat's
+# specs, as is the example of a fallback model, which only Chat has.
+
 require "../../spec_helper"
 require "../../support/gemini_provider"
 
@@ -105,14 +114,6 @@ private def cited_text(message : CrystalLLM::Message, citation : CrystalLLM::Cit
   message.content.not_nil![citation.start_index.not_nil!...citation.end_index.not_nil!]
 end
 
-# Ports spec/ruby_llm/protocols/gemini/long_decode_spec.rb @ ruby_llm 2.2.3.
-#
-# Upstream drives these through Chat. Here they go through the provider and
-# a local server: Chat's usage entries are what the usage recorder receives,
-# its progress what the progress recorder receives, and a follow-up turn is
-# another completion, prepared as Chat prepares it. What only Chat does
-# (message history and hooks, chunk indices, `cancel`) is left to Chat's
-# specs, as is the example of a fallback model, which only Chat has.
 describe CrystalLLM::Protocols::Gemini::LongDecode do
   it "continues an empty thinking hop and records one completed assistant turn" do
     with_hops([reply(hop(reason: "CONTINUATION", token: "next", output: 0, thinking: 8)), reply(hop("Answer"))]) do |provider, requests|

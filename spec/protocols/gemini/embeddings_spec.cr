@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/gemini/embeddings_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/gemini_provider"
 
@@ -28,7 +30,6 @@ private class Ledger < CrystalLLM::Accounting::Usage::Ledger
   end
 end
 
-# Ports spec/ruby_llm/protocols/gemini/embeddings_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Gemini::Embeddings do
   describe "#render_embedding_payload" do
     it "renders one request per text" do

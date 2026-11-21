@@ -1,3 +1,5 @@
+# Crystal-only: parses recorded OpenRouter API responses.
+
 # Parses responses the OpenRouter API really sent, kept under
 # spec/fixtures/cassettes/openrouter/ (taken from ruby_llm's recorded
 # cassettes), through OpenRouter's Chat Completions dialect, its default:

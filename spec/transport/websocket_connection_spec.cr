@@ -1,10 +1,11 @@
+# ported from spec/ruby_llm/transport/websocket_connection_spec.rb @ ruby_llm 2.2.3.
+# The cases that stub Ruby's Socket.tcp to observe its timeouts are covered
+# here by servers that do not answer.
+
 require "../spec_helper"
 require "../support/transport_helpers"
 require "digest/sha1"
 
-# Ports spec/ruby_llm/transport/websocket_connection_spec.rb @ ruby_llm 2.2.3.
-# The cases that stub Ruby's Socket.tcp to observe its timeouts are covered
-# here by servers that do not answer.
 private alias WebsocketConnection = CrystalLLM::Transport::WebsocketConnection
 
 private FIXTURES = File.join(__DIR__, "..", "fixtures", "transport")

@@ -16,11 +16,9 @@ chat.with_model("claude-sonnet-5").ask "Now say it as a haiku"
 CrystalLLM.paint("a sunset over mountains in watercolor").save("sunset.png")
 ```
 
-> **Status:** this README describes the port of ruby_llm **2.2.3**. Agents,
-> skills, code execution, and evaluations are still being ported; the sections
-> on them below show the API they will have. The shard is versioned 2.2.3 once
-> its public surface matches. [`PORTING.md`](PORTING.md) records what is ported
-> and every place the Crystal API differs.
+> **Status:** this README describes the port of ruby_llm **2.2.3**.
+> [`PORTING.md`](PORTING.md) records what is ported and every place the
+> Crystal API differs.
 
 ---
 
@@ -95,7 +93,7 @@ class Urgency < CrystalLLM::Judge
   probability :urgent, "Does this need attention today?"
 end
 
-Urgency.judge("Please refund my duplicate charge today.").urgent.as(CrystalLLM::Probability).probability
+Urgency.judge("Please refund my duplicate charge today.").urgent.probability
 ```
 
 ```crystal
@@ -314,7 +312,7 @@ end
 
 ### Agents
 
-Agents are being ported. Declarations are macros, and inputs are typed:
+Declarations are macros, and inputs are typed:
 
 ```crystal
 class SupportAgent < CrystalLLM::Agent
@@ -329,7 +327,7 @@ SupportAgent.new(customer: current_customer).ask "Where is my order R-1042?"
 
 ### Code execution and skills
 
-Being ported. Code runs in a sandbox class, never in your process:
+Code runs in a sandbox class, never in your process:
 
 ```crystal
 class ApplicationSandbox < CrystalLLM::MXC::Sandbox
@@ -352,13 +350,17 @@ from registries at run time: bake them into the image and point at them
 
 ### Evaluations
 
-Being ported. A dataset of cases sits beside the evaluation
+A dataset of cases sits beside the evaluation
 (`app/evals/support_evaluation.yml`), and correctness is checked by default:
 
 ```crystal
+class ReturnsAgent < CrystalLLM::Agent
+  instructions "Accept returns of unopened items within 30 days."
+end
+
 class SupportEvaluation < CrystalLLM::Evaluation
   def perform(input : JSON::Any)
-    SupportAgent.new.ask(input.as_s)
+    ReturnsAgent.new.ask(input.as_s)
   end
 end
 

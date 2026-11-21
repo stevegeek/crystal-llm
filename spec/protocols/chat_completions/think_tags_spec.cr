@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/chat_completions/think_tags_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 
 private alias ThinkTags = CrystalLLM::Protocols::ChatCompletions::ThinkTags
@@ -17,7 +19,6 @@ private def chars(text : String) : Array(String)
   text.chars.map(&.to_s)
 end
 
-# Ports spec/ruby_llm/protocols/chat_completions/think_tags_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::ChatCompletions::ThinkTags do
   it "splits a leading block from the answer" do
     split("<think>reasoning</think>\nanswer").should eq({"answer", "reasoning"})

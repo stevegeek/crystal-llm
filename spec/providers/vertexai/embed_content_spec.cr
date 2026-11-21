@@ -1,3 +1,6 @@
+# ported from spec/ruby_llm/providers/vertexai/embed_content_spec.rb @ ruby_llm 2.2.3.
+# The live example is not ported.
+
 require "../../spec_helper"
 require "../../support/vertexai_provider"
 
@@ -18,8 +21,6 @@ private def embed_request : CrystalLLM::Provider::Request
   CrystalLLM::Provider::Request.new(operation: "embed")
 end
 
-# Ports spec/ruby_llm/providers/vertexai/embed_content_spec.rb @ ruby_llm 2.2.3.
-# The live example is not ported.
 describe CrystalLLM::Providers::VertexAI::EmbedContent do
   it "routes Gemini Embedding 2 to embedContent and keeps text embeddings on predict" do
     vertex = provider

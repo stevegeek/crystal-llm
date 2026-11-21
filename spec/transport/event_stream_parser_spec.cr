@@ -1,11 +1,12 @@
-require "../spec_helper"
-
-# Ports spec/ruby_llm/transport/event_stream_parser_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/transport/event_stream_parser_spec.rb @ ruby_llm 2.2.3.
 # The comparison with the event_stream_parser gem over recorded streams is
 # not ported: there is no such reference parser in Crystal.
 #
 # The cases follow "Interpreting an event stream" in the HTML standard:
 # https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation
+
+require "../spec_helper"
+
 private alias Parser = CrystalLLM::Transport::EventStreamParser
 private alias Event = {String, String, String}
 

@@ -1,10 +1,11 @@
+# ported from spec/ruby_llm/chat_queued_request_shapes_spec.rb @ ruby_llm 2.2.3.
+# The example runs on ruby_llm's eight wire formats, on the fake provider, and
+# on OpenAI's Chat Completions, each against a local server.
+
 require "./spec_helper"
 require "./support/chat_helpers"
 require "./support/openai_provider"
 
-# ported from spec/ruby_llm/chat_queued_request_shapes_spec.rb @ ruby_llm 2.2.3.
-# The example runs on ruby_llm's eight wire formats, on the fake provider, and
-# on OpenAI's Chat Completions, each against a local server.
 module ChatQueuedRequestShapesSpec
   REFUSAL      = {error: {code: 400, message: "Request contains an invalid argument.", status: 400}}
   SECRET_IMAGE = "#{__DIR__}/fixtures/ruby.png"

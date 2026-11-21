@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/models_json_validation_spec.rb @ ruby_llm 2.2.3.
+
 require "./spec_helper"
 
 # A validator for the JSON Schema keywords the registry schema uses.
@@ -57,7 +59,6 @@ private def schema_errors(schema : JSON::Any, data : JSON::Any, pointer : String
   end
 end
 
-# Ports spec/ruby_llm/models_json_validation_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Models do
   models_data = JSON.parse(CrystalLLM::Models::MODELS_JSON)
 

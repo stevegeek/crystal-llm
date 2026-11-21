@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/agent_tool_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm stubs `provider.complete` on the calling chat and on each
 # subagent's chat; here one scripted provider answers both in turn, and a
@@ -10,6 +7,10 @@ require "./support/chat_helpers"
 # declaring it, and the tools of the agent that stops to wait are set for
 # each example. Not ported: "refuses an agent class without a name" (every
 # Crystal class has one).
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 private class Person
   include CrystalLLM::Accounting::Usage::Owner
   getter name : String

@@ -1,6 +1,7 @@
+# ported from spec/ruby_llm/error_spec.rb @ ruby_llm 2.2.3.
+
 require "./spec_helper"
 
-# Ports spec/ruby_llm/error_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Error do
   describe "#initialize" do
     it "uses the message and leaves response nil" do

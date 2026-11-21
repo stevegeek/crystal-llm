@@ -1,10 +1,11 @@
+# ported from spec/ruby_llm/chat_client_tool_search_spec.rb @ ruby_llm 2.2.3
+# The live xAI example runs against a local server that answers with the
+# responses upstream recorded for it.
+
 require "./spec_helper"
 require "./support/chat_helpers"
 require "./support/recorded_chat"
 
-# ported from spec/ruby_llm/chat_client_tool_search_spec.rb @ ruby_llm 2.2.3
-# The live xAI example runs against a local server that answers with the
-# responses upstream recorded for it.
 module ChatClientToolSearchSpec
   class CurrentTime < CrystalLLM::Tool
     description "Returns the current time"

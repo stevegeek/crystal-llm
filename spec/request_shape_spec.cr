@@ -1,6 +1,6 @@
-require "./spec_helper"
+# ported from spec/ruby_llm/request_shape_spec.rb @ ruby_llm 2.2.3.
 
-# Ports spec/ruby_llm/request_shape_spec.rb @ ruby_llm 2.2.3.
+require "./spec_helper"
 
 private def part(**options) : CrystalLLM::RequestShape::Part
   CrystalLLM::RequestShape::Part.new(**options)

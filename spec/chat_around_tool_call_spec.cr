@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_around_tool_call_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm stubs `provider.complete`; these examples script the provider
 # instead. `Fiber[key]` is a `Support::FiberLocal`. Crystal runs concurrent
@@ -8,6 +5,10 @@ require "./support/chat_helpers"
 # declare "scripted-1" and a typed `account : String?` input (a nil JSON::Any
 # input would be truthy); a block that takes only `&run` is a block that
 # takes nothing and calls `run`, the callback's parameter.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatAroundToolCallSpec
   TENANT = CrystalLLM::Support::FiberLocal(String).new
 

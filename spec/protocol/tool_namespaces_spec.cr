@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocol/tool_namespaces_spec.rb @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 require "../support/fake_provider"
 
@@ -46,7 +48,6 @@ private def asked_with_namespace : Array(CrystalLLM::Message)
    CrystalLLM::Message.new(role: "tool", content: "found", tool_call_id: "call_1")]
 end
 
-# Ports spec/ruby_llm/protocol/tool_namespaces_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocol::ToolNamespaces do
   before_each { FakeLLM.register }
 

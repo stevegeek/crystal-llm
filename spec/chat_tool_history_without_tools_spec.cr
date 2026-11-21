@@ -1,10 +1,11 @@
+# ported from spec/ruby_llm/chat_tool_history_without_tools_spec.rb @ ruby_llm 2.2.3.
+# The live Bedrock Converse example runs against the fake provider,
+# asserting what the chat sends and answers: a history of tool calls asked
+# about without declaring tools.
+
 require "./spec_helper"
 require "./support/chat_helpers"
 
-# ported from spec/ruby_llm/chat_tool_history_without_tools_spec.rb @ ruby_llm
-# 2.2.3. The live Bedrock Converse example runs against the fake provider,
-# asserting what the chat sends and answers: a history of tool calls asked
-# about without declaring tools.
 describe CrystalLLM::Chat do
   it "answers on Bedrock Converse over a history of tool calls without declaring tools" do
     ChatSpec.with_server(FakeLLM.message("The weather tool reported 15°C and sunny.")) do |requests|

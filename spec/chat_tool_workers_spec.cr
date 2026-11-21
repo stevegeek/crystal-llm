@@ -1,12 +1,13 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_tool_workers_spec.rb @ ruby_llm 2.2.3. Crystal
 # runs tool calls on fibers only, so `concurrency: :threads` is
 # `concurrency: :fibers`.
 # Not ported: "refuses 1.5", "refuses \"4\"", "refuses :many" and "refuses true"
 # (`workers:` takes an Int, so these are compile errors in Crystal). The agent
 # declares "scripted-1" where ruby_llm's runs on the default model.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatToolWorkersSpec
   class_property now = 0
   class_property peak = 0

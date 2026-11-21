@@ -1,3 +1,5 @@
+# ported from the transport-free parts of spec/ruby_llm/models/registry_spec.rb @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 require "../support/fake_providers"
 
@@ -37,7 +39,6 @@ end
 
 private ENTRY = %({"id": "m1", "name": "Model One", "provider": "openai"})
 
-# Ports the transport-free parts of spec/ruby_llm/models/registry_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Models::Registry do
   registry = CrystalLLM::Models::Registry
 

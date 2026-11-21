@@ -1,7 +1,7 @@
-require "./spec_helper"
-
-# Ports spec/ruby_llm/message_spec.rb @ ruby_llm 2.2.3. The examples that parse a
+# ported from spec/ruby_llm/message_spec.rb @ ruby_llm 2.2.3. The examples that parse a
 # provider's response return with the protocols; a spec provider stands in.
+
+require "./spec_helper"
 
 # A provider whose answer is the text after the last blank line.
 class SpecAnswerProvider < CrystalLLM::Provider

@@ -1,4 +1,4 @@
-# The Perplexity examples of spec/ruby_llm/protocols/chat_completions/chat_spec.rb and
+# ported from the Perplexity examples of spec/ruby_llm/protocols/chat_completions/chat_spec.rb and
 # request_shapes_spec.rb @ ruby_llm 2.2.3, with the rest of the Sonar Chat
 # Completions dialect (providers/perplexity/{chat,media}.rb).
 require "../perplexity_helper"

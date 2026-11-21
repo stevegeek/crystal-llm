@@ -141,7 +141,7 @@ module CrystalLLM
         raise UnsupportedError.new("Bubblewrap (bwrap) #{version} is too old: version 0.5.0 or newer is required. " \
                                    "Upgrade the bubblewrap package.", code: :backend_unavailable,
           remediation: Native::INSTALL_BUBBLEWRAP)
-      rescue error : File::NotFoundError | IO::Error
+      rescue File::NotFoundError | IO::Error
         raise UnsupportedError.new("Bubblewrap (bwrap) is not installed or not on PATH. Install it via your package " \
                                    "manager (e.g., apt install bubblewrap). Version 0.5.0 or newer is required.",
           code: :backend_unavailable, remediation: Native::INSTALL_BUBBLEWRAP)

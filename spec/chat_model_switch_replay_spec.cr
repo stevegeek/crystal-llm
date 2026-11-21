@@ -1,8 +1,9 @@
+# ported from spec/ruby_llm/chat_model_switch_replay_spec.rb @ ruby_llm 2.2.3
+# Every example is ported.
+
 require "./spec_helper"
 require "./support/chat_helpers"
 
-# ported from spec/ruby_llm/chat_model_switch_replay_spec.rb @ ruby_llm 2.2.3
-# Every example is ported.
 module ChatModelSwitchReplaySpec
   NOVA   = "amazon.nova-2-lite-v1:0"
   CLAUDE = "claude-haiku-4-5"

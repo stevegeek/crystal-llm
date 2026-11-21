@@ -1,3 +1,5 @@
+# Crystal-only: Chat's operations rescue and ensure in every compile order (`@[Raises]`, a Crystal 1.21 workaround).
+
 require "./spec_helper"
 require "./support/chat_helpers"
 
@@ -45,11 +47,9 @@ describe CrystalLLM::Chat do
     ensured = false
 
     expect_raises(CrystalLLM::RateLimitError, "slow down") do
-      begin
-        chat.ask("Read this", with: ChatRaisesOrderSpec::Note.new)
-      ensure
-        ensured = true
-      end
+      chat.ask("Read this", with: ChatRaisesOrderSpec::Note.new)
+    ensure
+      ensured = true
     end
     ensured.should be_true
   end

@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/elevenlabs/transcription_spec.rb @ ruby_llm 2.2.3.
+
 require "../elevenlabs_helper"
 
 private def protocol
@@ -12,7 +14,6 @@ private def render(part = file_part, **options)
   protocol.render_transcription_payload(part, **options).as(CrystalLLM::Transport::Multipart::Form)
 end
 
-# Ports spec/ruby_llm/protocols/elevenlabs/transcription_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::ElevenLabs::Transcription do
   describe "#transcription_url" do
     it "posts to the speech-to-text endpoint" do

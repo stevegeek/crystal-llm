@@ -1,10 +1,11 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_loop_spec.rb @ ruby_llm 2.2.3. ruby_llm
 # stubs `provider.complete`; these examples script the provider instead.
 # The MCP::Prompt examples build a prompt of a server that is never
 # contacted, where ruby_llm allocates one.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatLoopSpec
   class_property runs = [] of String
   class_property current : CrystalLLM::Chat? = nil

@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/providers/xai/responses_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/xai_provider"
 
@@ -14,7 +16,6 @@ private def completed(response : String) : CrystalLLM::Chunk
   XAISpec.responses.build_chunk(XAISpec.json(%({"type": "response.completed", "response": #{response}})))
 end
 
-# Ports spec/ruby_llm/providers/xai/responses_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::XAI::Responses do
   it "uses portable MCP server names and URLs" do
     aliases = XAISpec.responses.server_tool_aliases.not_nil!

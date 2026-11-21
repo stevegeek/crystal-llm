@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/gemini/streaming_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/gemini_provider"
 
@@ -39,12 +41,10 @@ private def stream(*replies : FakeLLM::Reply) : {CrystalLLM::Message, Array(Crys
   message = nil
   seen = [] of TransportSpec::Request
   GeminiSpec.with_server(*replies) do |provider, requests|
-    begin
-      message = provider.complete([GeminiSpec.user("Hi")], tools: GeminiSpec.tools, temperature: nil,
-        model: GeminiSpec.model) { |chunk| chunks << chunk }
-    ensure
-      seen.concat(requests)
-    end
+    message = provider.complete([GeminiSpec.user("Hi")], tools: GeminiSpec.tools, temperature: nil,
+      model: GeminiSpec.model) { |chunk| chunks << chunk }
+  ensure
+    seen.concat(requests)
   end
   {message.not_nil!, chunks, seen}
 end
@@ -53,7 +53,6 @@ private def sse(body : String) : FakeLLM::Reply
   FakeLLM::Reply.new(body: body, content_type: "text/event-stream")
 end
 
-# Ports spec/ruby_llm/protocols/gemini/streaming_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Gemini::Streaming do
   it "captures cached token usage on chunks when present" do
     chunk = protocol.build_chunk(event(%({"candidates": [{"content": {"parts": [{"text": "hello"}]}}],
@@ -156,7 +155,7 @@ describe CrystalLLM::Protocols::Gemini::Streaming do
       "content": {"parts": [{"text": "Ruby 4.0.7"}]}, "finishReason": "STOP",
       "groundingMetadata": {"searchEntryPoint": {"renderedContent": #{suggestions.to_json}},
                             "webSearchQueries": ["\\"Ruby 4.0.7\\" released"]}}]})))
-    search = chunk.server_tool_calls.find { |call| call.type == "google_search" }.not_nil!
+    search = chunk.server_tool_calls.find! { |call| call.type == "google_search" }
 
     search.search_suggestions.should eq(suggestions)
     search.to_h.to_json.should_not contain("container")

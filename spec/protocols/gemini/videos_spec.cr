@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/gemini/videos_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/gemini_provider"
 
@@ -70,7 +72,6 @@ private def with_video_server(handler : String, String -> FakeLLM::Reply, & : Vi
   end
 end
 
-# Ports spec/ruby_llm/protocols/gemini/videos_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Gemini::Videos do
   describe "#render_video_payload" do
     it "wraps the prompt in a predict instance and nests options through provider_options" do

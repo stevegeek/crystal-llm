@@ -1,10 +1,11 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_compact_spec.rb @ ruby_llm 2.2.3
 # xAI's compaction endpoint answers from a local server.
 # Not ported: "compacts and continues a conversation with xai / openai /
 # azure / ollama", which are live.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatCompactSpec
   MODEL  = "grok-4.3"
   OUTPUT = %([{"type": "compaction", "id": "cmp_1", "encrypted_content": "opaque context"}])
@@ -140,7 +141,7 @@ describe CrystalLLM::Chat do
 
   it "leaves history unchanged after cancellation during the request while retaining billed usage" do
     chats = [] of CrystalLLM::Chat
-    handler = ->(context : HTTP::Server::Context, count : Int32) do
+    handler = ->(context : HTTP::Server::Context, _count : Int32) do
       chats.each(&.cancel)
       context.response.content_type = "application/json"
       context.response.print(ChatCompactSpec.body)

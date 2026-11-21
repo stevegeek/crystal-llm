@@ -1,14 +1,15 @@
+# ported from spec/ruby_llm/chat_citations_spec.rb @ ruby_llm 2.2.3
+# The live examples run against a local server that answers with the
+# responses upstream recorded for them (spec/fixtures/cassettes/chat).
+# facts.txt is upstream's fixture. "warns when citations are requested"
+# answers with a response written here.
+
 require "./spec_helper"
 require "./support/chat_helpers"
 require "./support/openai_provider"
 require "./support/recorded_chat"
 require "./support/vertexai_provider"
 
-# ported from spec/ruby_llm/chat_citations_spec.rb @ ruby_llm 2.2.3
-# The live examples run against a local server that answers with the
-# responses upstream recorded for them (spec/fixtures/cassettes/chat).
-# facts.txt is upstream's fixture. "warns when citations are requested"
-# answers with a response written here.
 module ChatCitationsSpec
   FACTS = "#{__DIR__}/fixtures/facts.txt"
   PDF   = "#{__DIR__}/fixtures/sample.pdf"

@@ -1,10 +1,11 @@
-require "../spec_helper"
-
-# Crystal-only unit specs of the Chat mixins Chat::ToolSequences and
+# Crystal-only: unit specs of the Chat mixins Chat::ToolSequences and
 # Chat::ToolSearch (ruby_llm has none). A host with only the members they
 # read calls their private methods directly; what a chat does with them is
 # specified through Chat in spec/chat_tool_namespaces_spec.cr,
 # spec/chat_exclusive_tools_spec.cr, and spec/chat_tool_search_spec.cr.
+
+require "../spec_helper"
+
 module ToolMixinSpec
   # A wire format without tool search and without ordered toolsets.
   class Plain < CrystalLLM::Protocol

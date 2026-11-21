@@ -1,7 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-require "./support/mcp_helpers"
-
 # ported from spec/ruby_llm/chat_with_mcp_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm stubs `provider.complete`; these examples script the provider
 # instead. Its fixture server runs as `MCPSpec.command`. Class-level
@@ -18,6 +14,11 @@ require "./support/mcp_helpers"
 # class is a compile error). The agents declare OpenAI's Responses API where
 # ruby_llm's use an Anthropic model; the one given its server at run time
 # takes it through `mcp` called on the class, and its server input is typed.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+require "./support/mcp_helpers"
+
 module ChatWithMCPSpec
   class_property closes = [] of CrystalLLM::MCP
   class_property listings = 0
@@ -670,7 +671,7 @@ describe CrystalLLM::Chat do
         ChatWithMCPSpec.answer) do |chat, files|
         chat.with_mcp(files).ask("Deploy")
 
-        (chat.waiting? && chat.pending_questions.reject(&.approval?).any?).should be_true
+        (chat.waiting? && chat.pending_questions.any? { |question| !question.approval? }).should be_true
         requests = chat.pending_questions.reject(&.approval?)
         requests.size.should eq(1)
         request = requests.first
@@ -679,7 +680,7 @@ describe CrystalLLM::Chat do
         chat.answer(request, environment: "production").complete
 
         ChatWithMCPSpec.result(chat).should eq("Deployed to production")
-        (chat.waiting? && chat.pending_questions.reject(&.approval?).any?).should be_false
+        (chat.waiting? && chat.pending_questions.any? { |question| !question.approval? }).should be_false
       end
     end
 
@@ -712,7 +713,7 @@ describe CrystalLLM::Chat do
 
         chat.pending_questions.map { |question| {question.tool_call.not_nil!.name, question.approval?} }
           .should eq([{"deploy", false}, {"add", true}])
-        (chat.waiting? && chat.pending_questions.reject(&.approval?).any?).should be_true
+        (chat.waiting? && chat.pending_questions.any? { |question| !question.approval? }).should be_true
         (chat.waiting? && chat.pending_questions.any?(&.approval?)).should be_true
         expect_raises(CrystalLLM::PendingToolCallsError, /answering their questions/) { chat.ask_later("Next") }
       end

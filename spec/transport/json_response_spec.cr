@@ -1,7 +1,8 @@
+# ported from spec/ruby_llm/transport/json_response_spec.rb @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 require "../support/transport_helpers"
 
-# Ports spec/ruby_llm/transport/json_response_spec.rb @ ruby_llm 2.2.3.
 private def response_for(body : String?, content_type : String? = "application/json", status : Int32 = 200,
                          *, preserve_raw : Bool = false, raw : Bool = false) : CrystalLLM::Transport::Response
   app = SpecApp.new do |env, _|

@@ -1,11 +1,12 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/agent_skills_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm builds a fresh anonymous agent class on OpenAI for each example;
 # here each example has a named agent class on the scripted provider's
 # model. Declarations ruby_llm expects to raise are made on throwaway
 # classes, called through a variable.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module AgentSkillsSpec
   FIXTURES = File.expand_path("fixtures/skills", __DIR__)
 

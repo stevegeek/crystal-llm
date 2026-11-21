@@ -1,3 +1,5 @@
+# Crystal-only: parses recorded xAI API responses.
+
 # Parses responses the xAI API really sent, kept under
 # spec/fixtures/cassettes/xai/ (taken from ruby_llm's recorded cassettes).
 # They were recorded against xAI's Chat Completions endpoint, so they go

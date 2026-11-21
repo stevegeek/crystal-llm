@@ -1,7 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-require "./support/openai_provider"
-
 # ported from spec/ruby_llm/chat_request_options_spec.rb @ ruby_llm 2.2.3.
 # The live examples that loop over the chat models run once each: the
 # OpenAI ones against a local server speaking the Responses API and Chat
@@ -9,6 +5,11 @@ require "./support/openai_provider"
 # provider options reach the request and the scripted JSON answer parses.
 # Not ported: "requires provider options" (`with_provider_options` without
 # an argument does not compile in Crystal).
+
+require "./spec_helper"
+require "./support/chat_helpers"
+require "./support/openai_provider"
+
 module ChatRequestOptionsSpec
   MODEL  = "gpt-5.4-nano"
   PROMPT = "What is the square root of 64? Answer with a JSON object with the key `result`."

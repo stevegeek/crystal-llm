@@ -1,3 +1,5 @@
+# Crystal-only: the module-level entry points that no other spec calls.
+
 require "./spec_helper"
 require "./support/fake_operations"
 

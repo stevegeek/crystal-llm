@@ -1,7 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-require "./support/mcp_helpers"
-
 # ported from spec/ruby_llm/chat_mcp_unreachable_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm stubs `provider.complete`; these examples script the provider,
 # whose calls record the messages and tools each request sent. A server
@@ -28,6 +24,11 @@ require "./support/mcp_helpers"
 # - "keeps the backoff for other contexts when the TLS settings change in
 #   place afterwards" (`Transport::SSLOptions` is a value, which cannot
 #   change in place).
+
+require "./spec_helper"
+require "./support/chat_helpers"
+require "./support/mcp_helpers"
+
 module ChatMCPUnreachableSpec
   @@servers = [] of TCPServer
 

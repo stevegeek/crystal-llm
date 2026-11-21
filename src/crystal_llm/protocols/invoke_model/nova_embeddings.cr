@@ -71,8 +71,8 @@ module CrystalLLM
           end
         end
 
-        private def parse_embedding(body : JSON::Any) : Embedding::Vector?
-          embedding_vector(Support::JSONValue.dig?(body, "embeddings", 0, "embedding"))
+        private def parse_embedding(body : JSON::Any) : Embedding::RawVector
+          Embedding.raw_vector(Support::JSONValue.dig?(body, "embeddings", 0, "embedding"))
         end
 
         # Nova leaves the count out of its body and sends it as a header.

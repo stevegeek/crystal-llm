@@ -1,6 +1,7 @@
+# ported from spec/ruby_llm/models/aliases_spec.rb @ ruby_llm 2.2.3, plus resolution.
+
 require "../spec_helper"
 
-# Ports spec/ruby_llm/models/aliases_spec.rb @ ruby_llm 2.2.3, plus resolution.
 describe CrystalLLM::Models::Aliases do
   aliases = CrystalLLM::Models::Aliases
 

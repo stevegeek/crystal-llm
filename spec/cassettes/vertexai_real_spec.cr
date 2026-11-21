@@ -1,3 +1,5 @@
+# Crystal-only: parses recorded Vertex AI responses.
+
 # Parses responses Vertex AI really sent, kept under
 # spec/fixtures/cassettes/vertexai/ (taken from ruby_llm's recorded cassettes):
 #

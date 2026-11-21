@@ -1,3 +1,7 @@
+# ported from spec/ruby_llm/protocols/cohere/models_spec.rb @ ruby_llm 2.2.3.
+# Fixtures follow the response example published at
+# https://docs.cohere.com/reference/list-models.
+
 require "../cohere_helper"
 
 private BODY = <<-JSON
@@ -23,9 +27,6 @@ private def modalities(endpoints : Array(String)) : {Array(String), Array(String
   {found.input, found.output}
 end
 
-# Ports spec/ruby_llm/protocols/cohere/models_spec.rb @ ruby_llm 2.2.3.
-# Fixtures follow the response example published at
-# https://docs.cohere.com/reference/list-models.
 describe CrystalLLM::Protocols::Cohere::Models do
   describe "#models_url" do
     # The model catalog is the one Cohere endpoint still served from v1.

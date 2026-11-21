@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/providers/openrouter/images_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/openrouter_provider"
 
@@ -15,7 +17,6 @@ private RESPONSE = %({"created": 0, "data": [{"b64_json": "/9j/4AAQSkZJRg==", "m
   "usage": {"prompt_tokens": 7, "completion_tokens": 1120, "total_tokens": 1127, "cost": 0.0336,
             "is_byok": false, "cost_details": {"upstream_inference_cost": 0.0336}}})
 
-# Ports spec/ruby_llm/providers/openrouter/images_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::OpenRouter::Images do
   describe "#images_url" do
     it "returns the unified images endpoint" do

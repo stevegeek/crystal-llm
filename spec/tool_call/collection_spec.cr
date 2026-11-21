@@ -1,6 +1,6 @@
-require "../spec_helper"
+# ported from spec/ruby_llm/tool_call/collection_spec.rb @ ruby_llm 2.2.3.
 
-# Ports spec/ruby_llm/tool_call/collection_spec.rb @ ruby_llm 2.2.3.
+require "../spec_helper"
 
 private def second_call : CrystalLLM::ToolCall
   CrystalLLM::ToolCall.new(id: "call_b", name: "second")

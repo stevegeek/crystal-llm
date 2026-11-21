@@ -1,3 +1,5 @@
+# Crystal-only: what Transport::Connection sends and returns, against local servers.
+
 require "../spec_helper"
 require "../support/transport_helpers"
 

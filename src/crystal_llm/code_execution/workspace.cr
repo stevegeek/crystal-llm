@@ -60,7 +60,7 @@ module CrystalLLM
       def self.open(*, attachments : Bool = true, & : Workspace -> T) : T forall T
         root = File.tempname("crystal_llm-code-")
         Dir.mkdir(root, 0o700)
-        workspace = nil
+        workspace = nil # ameba:disable Lint/UselessAssign
         begin
           workspace = new(root, attachments: attachments)
           yield workspace

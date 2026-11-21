@@ -1,3 +1,5 @@
+# Crystal-only: multipart and JSON request bodies of Transport::Connection.
+
 require "../spec_helper"
 require "../support/transport_helpers"
 

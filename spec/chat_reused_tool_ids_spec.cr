@@ -1,10 +1,11 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_reused_tool_ids_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm stubs `complete` on the OpenAI provider of the chat; here an
 # OpenAI provider whose `complete` answers from a script stands in for it,
 # so rendering, approvals, and replay still go through the OpenAI protocols.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatReusedToolIdsSpec
   OPENAI = "gpt-5.6-luna"
 

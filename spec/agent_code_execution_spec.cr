@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/code_execution_helpers"
-
 # ported from spec/ruby_llm/agent_code_execution_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm builds an agent class per example with `class_exec`; here each
 # example has an agent class of its own, on the scripted provider, with a
@@ -9,6 +6,10 @@ require "./support/code_execution_helpers"
 # nil and unknown options when declared" in its macro form, where they do
 # not compile; the class methods taking values raise ArgumentError as
 # upstream, and those are checked.
+
+require "./spec_helper"
+require "./support/code_execution_helpers"
+
 module AgentCodeExecutionSpec
   class Enabled < CrystalLLM::Agent
     model "scripted-1"

@@ -1,3 +1,6 @@
+# ported from spec/ruby_llm/protocols/elevenlabs/assets_spec.rb @ ruby_llm 2.2.3,
+# against a local server.
+
 require "../elevenlabs_helper"
 
 private def asset(base : String, content_url : String? = "/signed/ruby.png?signature=fresh") : String
@@ -9,8 +12,6 @@ private def json(body : String) : {Int32, String, String}
   {200, "application/json", body}
 end
 
-# Ports spec/ruby_llm/protocols/elevenlabs/assets_spec.rb @ ruby_llm 2.2.3,
-# against a local server.
 describe CrystalLLM::Protocols::ElevenLabs::Assets do
   it "uploads, finds and downloads managed assets without sending API credentials to the signed host" do
     routes = ->(route : String, base : String, _count : Int32) do

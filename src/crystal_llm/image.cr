@@ -144,25 +144,23 @@ module CrystalLLM
       operation = painting(model, provider: provider, assume_model_exists: assume_model_exists, context: context,
         owner: owner)
       loop do
-        begin
-          return with_fallback_ready(queue) do
-            operation.run(prompt: prompt, size: size, count: count, provider_options: provider_options,
-              metadata: metadata) do |provider_instance, image_model|
-              provider_instance.paint(prompt, model: image_model, size: size, count: count, with: sources,
-                mask: mask, provider_options: provider_options)
-            end
+        return with_fallback_ready(queue) do
+          operation.run(prompt: prompt, size: size, count: count, provider_options: provider_options,
+            metadata: metadata) do |provider_instance, image_model|
+            provider_instance.paint(prompt, model: image_model, size: size, count: count, with: sources,
+              mask: mask, provider_options: provider_options)
           end
-        rescue error : Exception
-          raise error unless Fallback.error?(error, Fallback::DEFAULT_ERRORS)
-
-          usable = Fallback.next_usable(queue) do |fallback|
-            painting(fallback.id, provider: fallback.provider, context: context, owner: owner,
-              resolved: fallback.model)
-          end
-          raise error unless usable
-
-          operation = usable[1]
         end
+      rescue error : Exception
+        raise error unless Fallback.error?(error, Fallback::DEFAULT_ERRORS)
+
+        usable = Fallback.next_usable(queue) do |fallback|
+          painting(fallback.id, provider: fallback.provider, context: context, owner: owner,
+            resolved: fallback.model)
+        end
+        raise error unless usable
+
+        operation = usable[1]
       end
     end
 

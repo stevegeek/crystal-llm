@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocol/native_content_spec.rb @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 require "../support/fake_provider"
 
@@ -36,7 +38,6 @@ private def answer(provider : String?, model_id : String?, **native) : CrystalLL
   CrystalLLM::Message.new(**native, role: "assistant", content: "Done.", usage_entries: entries)
 end
 
-# Ports spec/ruby_llm/protocol/native_content_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocol::NativeContent do
   before_each do
     FakeLLM.register

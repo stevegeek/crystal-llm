@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/models_spec.rb @ ruby_llm 2.2.3.
+
 require "./spec_helper"
 require "./support/fake_providers"
 require "file_utils"
@@ -43,7 +45,6 @@ private class SpecOpenWorld < CrystalLLM::Provider
   end
 end
 
-# Ports spec/ruby_llm/models_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Models do
   describe "the global registry" do
     it "loads the bundled registry once" do
@@ -66,7 +67,7 @@ describe CrystalLLM::Models do
     end
 
     it "finds a bundled model through its alias" do
-      name, providers = CrystalLLM::Models::Aliases.aliases.find! do |name, providers|
+      name, providers = CrystalLLM::Models::Aliases.aliases.find! do |_name, providers|
         providers.any? { |provider, id| CrystalLLM.models.any? { |model| model.id == id && model.provider == provider } }
       end
       found = CrystalLLM.models.find(name)

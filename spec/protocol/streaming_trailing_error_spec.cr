@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocol/streaming_trailing_error_spec.rb @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 require "../support/fake_provider"
 require "./streaming_support"
@@ -18,7 +20,6 @@ private def recorder(into recorded : Array(CrystalLLM::Accounting::Usage::Entry)
   ->(entry : CrystalLLM::Accounting::Usage::Entry) { recorded << entry; nil }
 end
 
-# Ports spec/ruby_llm/protocol/streaming_trailing_error_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocol::Streaming do
   before_each { FakeLLM.register }
 

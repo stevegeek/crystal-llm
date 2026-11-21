@@ -1,3 +1,6 @@
+# ported from spec/ruby_llm/protocols/gemini/file_transcription_spec.rb @ ruby_llm 2.2.3.
+# The requests go through a local server.
+
 require "../interactions_helper"
 require "../../../src/crystal_llm/providers/gemini"
 require "../../support/vertexai_provider"
@@ -43,8 +46,6 @@ private def vertex_model(id : String = VERTEX_MODEL) : CrystalLLM::Model
   CrystalLLM::Model.build(id: id, name: id, provider: "vertexai")
 end
 
-# Ports spec/ruby_llm/protocols/gemini/file_transcription_spec.rb @ ruby_llm 2.2.3.
-# The requests go through a local server.
 describe CrystalLLM::Protocols::Gemini::FileTranscription do
   it "routes only dedicated transcription models to their dedicated protocols" do
     config = InteractionsSpec.config

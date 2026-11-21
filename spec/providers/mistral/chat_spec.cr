@@ -1,3 +1,6 @@
+# ported from spec/ruby_llm/providers/mistral/chat_spec.rb and the parsing examples
+# of mistral/reference_citations_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/mistral_provider"
 
@@ -36,8 +39,6 @@ private class MistralSpecTool < CrystalLLM::Tool
   end
 end
 
-# Ports spec/ruby_llm/providers/mistral/chat_spec.rb and the parsing examples
-# of mistral/reference_citations_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::Mistral::Chat do
   describe "#render_payload" do
     it "renders system messages before conversation messages for Mistral" do

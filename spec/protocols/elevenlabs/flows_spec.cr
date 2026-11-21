@@ -1,3 +1,6 @@
+# ported from spec/ruby_llm/protocols/elevenlabs/flows_spec.rb @ ruby_llm 2.2.3,
+# against a local server. The live examples are not ported.
+
 require "../elevenlabs_helper"
 
 private IMAGE_MODEL = ElevenLabsSpec::IMAGE_MODEL
@@ -26,8 +29,6 @@ private def bodies(requests : Array(TransportSpec::Request), method : String, pa
     .map { |request| JSON.parse(request.body) }
 end
 
-# Ports spec/ruby_llm/protocols/elevenlabs/flows_spec.rb @ ruby_llm 2.2.3,
-# against a local server. The live examples are not ported.
 describe CrystalLLM::Protocols::ElevenLabs::Flows do
   it "generates and edits images through the public API with typed output and safe download headers" do
     routes = ->(route : String, base : String, _count : Int32) do

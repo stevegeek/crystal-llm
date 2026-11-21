@@ -1,3 +1,6 @@
+# ported from spec/ruby_llm/providers/vertexai/models_spec.rb @ ruby_llm 2.2.3. The
+# catalogs are served by a local server.
+
 require "../../spec_helper"
 require "../../support/vertexai_provider"
 
@@ -86,8 +89,6 @@ private def list_across_locations(answers : Hash(String, {Int32, String})) : Arr
   models
 end
 
-# Ports spec/ruby_llm/providers/vertexai/models_spec.rb @ ruby_llm 2.2.3. The
-# catalogs are served by a local server.
 describe CrystalLLM::Providers::VertexAI::Models do
   describe "#determine_model_family" do
     {

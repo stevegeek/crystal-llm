@@ -1,3 +1,5 @@
+# Crystal-only: Model::PricingCategory.
+
 require "../spec_helper"
 
 private def category(text : String) : CrystalLLM::Model::PricingCategory

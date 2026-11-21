@@ -16,19 +16,19 @@ PER_KIND  = 4 # cap fixtures per (provider, kind) to keep the library lean
 
 def provider_for(uri : String) : String
   case uri
-  when .includes?("api.openai.com")            then "openai"
-  when .includes?("api.anthropic.com")         then "anthropic"
-  when .includes?("generativelanguage.google") then "gemini"
-  when .includes?("aiplatform.google")         then "vertexai"
-  when .includes?("bedrock")                   then "bedrock"
-  when .includes?("api.mistral.ai")            then "mistral"
-  when .includes?("api.deepseek.com")          then "deepseek"
-  when .includes?("openrouter.ai")             then "openrouter"
-  when .includes?("api.perplexity.ai")         then "perplexity"
-  when .includes?("api.x.ai")                  then "xai"
-  when .includes?("azure.com")                 then "azure"
+  when .includes?("api.openai.com")              then "openai"
+  when .includes?("api.anthropic.com")           then "anthropic"
+  when .includes?("generativelanguage.google")   then "gemini"
+  when .includes?("aiplatform.google")           then "vertexai"
+  when .includes?("bedrock")                     then "bedrock"
+  when .includes?("api.mistral.ai")              then "mistral"
+  when .includes?("api.deepseek.com")            then "deepseek"
+  when .includes?("openrouter.ai")               then "openrouter"
+  when .includes?("api.perplexity.ai")           then "perplexity"
+  when .includes?("api.x.ai")                    then "xai"
+  when .includes?("azure.com")                   then "azure"
   when .includes?("11434"), .includes?("ollama") then "ollama"
-  else                                              "other"
+  else                                                "other"
   end
 end
 
@@ -38,11 +38,11 @@ def kind_for(uri : String, body : String) : String
     case uri
     when .includes?("chat/completions"), .includes?(":generateContent"), .includes?(":streamGenerateContent"), .includes?("/messages"), .includes?("/converse") then "chat"
     when .includes?("embeddings"), .includes?(":embedContent"), .includes?(":batchEmbed")                                                                       then "embedding"
-    when .includes?("images")                                                                                                                                    then "image"
-    when .includes?("moderations")                                                                                                                               then "moderation"
-    when .includes?("transcriptions"), .includes?("audio")                                                                                                       then "transcription"
-    when .includes?("/models")                                                                                                                                   then "models"
-    else                                                                                                                                                            "chat"
+    when .includes?("images")                                                                                                                                   then "image"
+    when .includes?("moderations")                                                                                                                              then "moderation"
+    when .includes?("transcriptions"), .includes?("audio")                                                                                                      then "transcription"
+    when .includes?("/models")                                                                                                                                  then "models"
+    else                                                                                                                                                             "chat"
     end
   streaming && base == "chat" ? "stream" : base
 end

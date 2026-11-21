@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/agent_callbacks_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm stubs `provider.complete`; these examples script the provider
 # instead. Callbacks are declared when a class is defined, so each example
@@ -8,6 +5,10 @@ require "./support/chat_helpers"
 # `if: :loud` input is a Bool, since a JSON input is always truthy. Not
 # ported: "refuses a callback with both a method name and a block, or
 # neither, and unknown options" (compile errors here).
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module AgentCallbacksSpec
   def self.answer(content = "Done") : CrystalLLM::Message
     CrystalLLM::Message.new(role: :assistant, content: content, input_tokens: 1, output_tokens: 1)

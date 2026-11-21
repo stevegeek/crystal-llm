@@ -72,7 +72,7 @@ module CrystalLLM
               positions.uniq.size == positions.size && positions.max < count
           end
 
-          private def embedding_batch_vectors(rows : Array(JSON::Any)) : Array(Embedding::Vector)?
+          private def embedding_batch_vectors(rows : Array(JSON::Any)) : Array(Embedding::RawVector)?
             vectors = rows.map do |row|
               Support::JSONValue.dig?(row, "response", "embedding", "values") ||
                 Support::JSONValue.dig?(row, "predictions", 0, "embeddings", "values")
@@ -83,7 +83,7 @@ module CrystalLLM
             end
             return unless valid
 
-            vectors.map { |vector| vector.not_nil!.as_a.map { |value| value.as_f? || value.as_i64.to_f64 } }
+            vectors.map { |vector| Embedding.raw_vector(vector) }
           end
 
           private def embedding_batch_tokens(row : JSON::Any) : Int64?

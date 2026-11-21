@@ -277,17 +277,15 @@ module CrystalLLM
       result = ProviderFetch.new(providers.map(&.display_name))
 
       providers.each do |provider_class|
-        begin
-          models = provider_class.new(config).list_models
-          if models.empty?
-            result.empty << EmptyProvider.new(provider_class.display_name, provider_class.slug)
-          else
-            result.models.concat(models)
-            result.fetched_providers << provider_class.slug
-          end
-        rescue e
-          result.failed << ProviderFailure.new(provider_class.display_name, provider_class.slug, e)
+        models = provider_class.new(config).list_models
+        if models.empty?
+          result.empty << EmptyProvider.new(provider_class.display_name, provider_class.slug)
+        else
+          result.models.concat(models)
+          result.fetched_providers << provider_class.slug
         end
+      rescue e
+        result.failed << ProviderFailure.new(provider_class.display_name, provider_class.slug, e)
       end
 
       result

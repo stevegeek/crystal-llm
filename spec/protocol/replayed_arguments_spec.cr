@@ -1,3 +1,5 @@
+# Crystal-only: Protocol::ReplayedArguments.
+
 require "../spec_helper"
 
 private def replayed_message : CrystalLLM::Message

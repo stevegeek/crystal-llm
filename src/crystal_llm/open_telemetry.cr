@@ -76,20 +76,18 @@ module CrystalLLM
 
       result = nil.as(T?)
       provider.with_span(span) do
-        begin
-          result = block.call(payload)
-        rescue error : Tool::HaltSignal
-          # ruby_llm's halt is a `throw`, which passes through without
-          # marking the span failed.
-          raise error
-        rescue error : Exception
-          record_error(span, error)
-          raise error
-        ensure
-          safely { span.add_attributes(Attributes.response(payload)) }
-          safely { span.add_attributes(Content.response(operation, payload)) } if content
-          safely { span.finish }
-        end
+        result = block.call(payload)
+      rescue error : Tool::HaltSignal
+        # ruby_llm's halt is a `throw`, which passes through without
+        # marking the span failed.
+        raise error
+      rescue error : Exception
+        record_error(span, error)
+        raise error
+      ensure
+        safely { span.add_attributes(Attributes.response(payload)) }
+        safely { span.add_attributes(Content.response(operation, payload)) } if content
+        safely { span.finish }
       end
       result.as(T)
     end

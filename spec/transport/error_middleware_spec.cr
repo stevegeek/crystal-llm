@@ -1,7 +1,8 @@
+# ported from spec/ruby_llm/transport/error_middleware_spec.rb @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 require "../support/transport_helpers"
 
-# Ports spec/ruby_llm/transport/error_middleware_spec.rb @ ruby_llm 2.2.3.
 private alias ErrorMiddleware = CrystalLLM::Transport::ErrorMiddleware
 private alias Env = CrystalLLM::Transport::Env
 private alias Response = CrystalLLM::Transport::Response

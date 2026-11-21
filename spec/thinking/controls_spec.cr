@@ -1,7 +1,7 @@
-require "../spec_helper"
-
-# Ports spec/ruby_llm/thinking/controls_spec.rb @ ruby_llm 2.2.3. The Anthropic and Bedrock
+# ported from spec/ruby_llm/thinking/controls_spec.rb @ ruby_llm 2.2.3. The Anthropic and Bedrock
 # off controls return with those providers; a spec provider stands in.
+
+require "../spec_helper"
 
 # A provider whose models turn thinking off with a control of their own.
 class SpecThinkingProvider < CrystalLLM::Provider

@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/providers/mistral/ocr_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/mistral_provider"
 
@@ -9,7 +11,6 @@ private def render(file, **options) : MistralSpec::Payload
     .as(MistralSpec::Payload)
 end
 
-# Ports spec/ruby_llm/providers/mistral/ocr_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::Mistral::OCR do
   describe "#render_ocr_payload" do
     it "sends remote documents as document_url references" do

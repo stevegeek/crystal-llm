@@ -1,3 +1,7 @@
+# ported from spec/ruby_llm/protocols/deepgram/streaming_transcription_spec.rb @ ruby_llm 2.2.3,
+# and the streaming example of
+# spec/ruby_llm/providers/deepgram_spec.rb against a local WebSocket server.
+
 require "../deepgram_helper"
 
 private def protocol(provider = DeepgramSpec.provider)
@@ -25,9 +29,6 @@ private def answering(*events : String) : Proc(HTTP::WebSocket, String, AudioSpe
   end
 end
 
-# Ports spec/ruby_llm/protocols/deepgram/streaming_transcription_spec.rb @
-# ruby_llm 2.2.3, and the streaming example of
-# spec/ruby_llm/providers/deepgram_spec.rb against a local WebSocket server.
 describe CrystalLLM::Protocols::Deepgram::StreamingTranscription do
   it "separates revisable partials from timed committed segments and word speakers" do
     event = JSON.parse(RESULT)

@@ -1,8 +1,9 @@
+# ported from spec/ruby_llm/transport/connection_retry_spec.rb @ ruby_llm 2.2.3,
+# against a server on 127.0.0.1 where the Ruby specs stub requests.
+
 require "../spec_helper"
 require "../support/transport_helpers"
 
-# Ports spec/ruby_llm/transport/connection_retry_spec.rb @ ruby_llm 2.2.3,
-# against a server on 127.0.0.1 where the Ruby specs stub requests.
 private alias Connection = CrystalLLM::Transport::Connection
 
 private def connection_to(base : String, *, max_retries : Int32 = 1, retry_max_interval : Int32 = 30) : Connection

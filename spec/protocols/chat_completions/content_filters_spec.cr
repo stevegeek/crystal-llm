@@ -1,3 +1,5 @@
+# Crystal-only: ChatCompletions::ContentFilters.
+
 require "../../spec_helper"
 
 private alias ContentFilters = CrystalLLM::Protocols::ChatCompletions::ContentFilters

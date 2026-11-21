@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_tool_attachments_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm calls the private `add_tool_result_message` with each result; here
 # a scripted tool returns the result and the chat saves it, which runs the
@@ -12,6 +9,10 @@ require "./support/chat_helpers"
 # inside functionResponse.parts", "raises for tool audio on providers without
 # audio support" (DeepSeek), and "raises for tool PDFs on providers without
 # document support" (xAI).
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatToolAttachmentsSpec
   IMAGE_PATH = File.expand_path("fixtures/ruby.png", __DIR__)
 

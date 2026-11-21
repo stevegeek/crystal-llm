@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_pending_questions_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm stubs `provider.complete`; these examples script the provider
 # instead. Not ported: "keeps the first decision when two threads answer and decline one
@@ -10,6 +7,10 @@ require "./support/chat_helpers"
 # decline alone" checks instances, as Crystal has no `method_defined?`. The
 # `ActionController::Parameters` form is a Hash here, without the field
 # it would not permit (see Question).
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatPendingQuestionsSpec
   class_getter runs = [] of String
 

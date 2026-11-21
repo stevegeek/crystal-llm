@@ -1,6 +1,3 @@
-require "../spec_helper"
-require "file_utils"
-
 # ported from spec/ruby_llm/code_execution/ruby_installation_spec.rb @ ruby_llm 2.2.3
 # ruby_llm stubs RbConfig::CONFIG, RUBY_VERSION, and the installation's
 # `bundled_gems` and `bundled_gems_constant`. Here the settings come from a
@@ -10,6 +7,10 @@ require "file_utils"
 # `bundled_gems` is a subclass that returns `csv`. The examples that read the
 # real Ruby's settings are pending without a `ruby` on the PATH.
 # Not ported: nothing.
+
+require "../spec_helper"
+require "file_utils"
+
 module RubyInstallationSpec
   alias RubyInstallation = CrystalLLM::CodeExecution::RubyInstallation
   alias Info = RubyInstallation::Info

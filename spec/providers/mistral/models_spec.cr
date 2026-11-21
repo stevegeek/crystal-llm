@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/providers/mistral/models_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/mistral_provider"
 
@@ -27,7 +29,6 @@ private def parse(data : Hash(String, JSON::Any)) : CrystalLLM::Model
   MistralSpec.chat_completions.parse_list_models_response(response, "mistral").first
 end
 
-# Ports spec/ruby_llm/providers/mistral/models_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::Mistral::Models do
   describe "#parse_list_models_response" do
     it "keeps the model identity from the provider" do

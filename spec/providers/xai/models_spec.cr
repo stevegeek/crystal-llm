@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/providers/xai/models_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/xai_provider"
 
@@ -5,7 +7,6 @@ private def models(body : String) : Array(CrystalLLM::Model)
   XAISpec.chat_completions.parse_list_models_response(OpenAISpec.response(JSON.parse(body)), "xai")
 end
 
-# Ports spec/ruby_llm/providers/xai/models_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::XAI::Models do
   describe "#parse_list_models_response" do
     it "keeps only metadata the model list reports" do

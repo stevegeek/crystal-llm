@@ -1,3 +1,7 @@
+# ported from spec/ruby_llm/protocols/interactions/request_shapes_spec.rb @ ruby_llm 2.2.3.
+# The conversation ruby_llm sends through a Chat is rendered here by the
+# protocol, and refused by a local server.
+
 require "../interactions_helper"
 
 private def j(text : String) : JSON::Any
@@ -41,9 +45,6 @@ private def expect_no_secrets(shape : CrystalLLM::RequestShape) : Nil
   shown.should_not contain(SECRET_DATA)
 end
 
-# Ports spec/ruby_llm/protocols/interactions/request_shapes_spec.rb @ ruby_llm 2.2.3.
-# The conversation ruby_llm sends through a Chat is rendered here by the
-# protocol, and refused by a local server.
 describe CrystalLLM::Protocols::Interactions::RequestShapes do
   it "describes a refused conversation without its contents" do
     shape = nil

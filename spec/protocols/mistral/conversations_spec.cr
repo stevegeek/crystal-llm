@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/mistral/conversations_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/mistral_provider"
 
@@ -37,7 +39,6 @@ private def response_with(outputs) : JSON::Any
   })
 end
 
-# Ports spec/ruby_llm/protocols/mistral/conversations_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Mistral::Conversations do
   it "raises for one tool call per response, which completion_args cannot carry" do
     expect_raises(ArgumentError, /does not accept calls: :one/) do

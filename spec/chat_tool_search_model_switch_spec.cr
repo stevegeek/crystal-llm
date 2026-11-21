@@ -1,7 +1,8 @@
+# ported from spec/ruby_llm/chat_tool_search_model_switch_spec.rb @ ruby_llm 2.2.3
+
 require "./spec_helper"
 require "./support/chat_helpers"
 
-# ported from spec/ruby_llm/chat_tool_search_model_switch_spec.rb @ ruby_llm 2.2.3
 module ChatToolSearchModelSwitchSpec
   class WeatherLookup < CrystalLLM::Tool
     description "Looks up the current weather for a city"

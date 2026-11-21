@@ -1,13 +1,14 @@
-require "../../spec_helper"
-require "compress/deflate"
-require "digest/crc32"
-
 # ported from spec/ruby_llm/file_store/converters/office_spec.rb @ ruby_llm 2.2.3
 # Where ruby_llm stubs MAX_SIZE, the spec lowers `Office.max_size`.
 # Not ported: "never raises out of FileStore#text, whatever goes wrong
 # inside it", which stubs `Zip.new` to raise. "reads unclosed tags in linear
 # time" runs without Ruby's `Regexp.timeout`, which has no counterpart: the
 # scanner uses no regular expression across tags.
+
+require "../../spec_helper"
+require "compress/deflate"
+require "digest/crc32"
+
 module OfficeSpec
   extend self
 
@@ -135,7 +136,7 @@ module OfficeSpec
   # Finds the last occurrence of *text* in *bytes*.
   def rindex(bytes : Bytes, text : String) : Int32
     needle = text.to_slice
-    (0..bytes.size - needle.size).to_a.reverse.find { |index| bytes[index, needle.size] == needle }.not_nil!
+    (0..bytes.size - needle.size).to_a.reverse.find! { |index| bytes[index, needle.size] == needle }
   end
 
   STYLES = <<-XML

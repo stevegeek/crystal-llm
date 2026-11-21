@@ -1,10 +1,11 @@
+# ported from spec/ruby_llm/chat_spec.rb @ ruby_llm 2.2.3. The live examples
+# run against the scripted fake provider, and "binds skills and code
+# execution to the copy" runs code in a FakeSandbox.
+
 require "./spec_helper"
 require "./support/chat_helpers"
 require "./support/fake_sandbox"
 
-# ported from spec/ruby_llm/chat_spec.rb @ ruby_llm 2.2.3. The live examples
-# run against the scripted fake provider, and "binds skills and code
-# execution to the copy" runs code in a FakeSandbox.
 private class ChatSpecWeather < CrystalLLM::Tool
   description "Looks up weather"
   requires_approval

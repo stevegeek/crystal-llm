@@ -1,3 +1,7 @@
+# ported from spec/ruby_llm/protocols/gemini/transcription_spec.rb @ ruby_llm 2.2.3.
+#
+# The audio is held in memory rather than read from a fixture file.
+
 require "../../spec_helper"
 require "../../support/gemini_provider"
 
@@ -44,9 +48,6 @@ end
 private USAGE = %({"promptTokenCount": 133, "totalTokenCount": 133, "promptTokensDetails": [
   {"modality": "TEXT", "tokenCount": 14}, {"modality": "AUDIO", "tokenCount": 119}]})
 
-# Ports spec/ruby_llm/protocols/gemini/transcription_spec.rb @ ruby_llm 2.2.3.
-#
-# The audio is held in memory rather than read from a fixture file.
 describe CrystalLLM::Protocols::Gemini::Transcription do
   describe "#render_transcription_payload" do
     it "sends the audio inline with the default prompt" do

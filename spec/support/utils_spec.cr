@@ -1,6 +1,7 @@
+# ported from spec/ruby_llm/support/utils_spec.rb @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 
-# Ports spec/ruby_llm/support/utils_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Support::Utils do
   utils = CrystalLLM::Support::Utils
 

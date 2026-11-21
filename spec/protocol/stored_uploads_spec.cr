@@ -1,3 +1,5 @@
+# Crystal-only: Protocol::StoredUploads.
+
 require "../spec_helper"
 require "../support/fake_provider"
 

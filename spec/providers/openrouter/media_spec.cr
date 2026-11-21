@@ -1,7 +1,8 @@
+# ported from spec/ruby_llm/providers/openrouter/media_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/openrouter_provider"
 
-# Ports spec/ruby_llm/providers/openrouter/media_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::OpenRouter::Media do
   it "formats video attachments as video_url parts" do
     message = OpenAISpec.user("what happens here?", attachments: "https://example.com/clip.mp4")

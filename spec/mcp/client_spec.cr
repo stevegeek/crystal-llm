@@ -22,7 +22,7 @@ module ClientSpec
     end
 
     def request(message : Message, *, version : String?, timeout : Float64?,
-                headers : Hash(String, String), &on_notification : Message ->) : Message
+                headers : Hash(String, String), &_on_notification : Message ->) : Message
       @requests << message
       if message["method"] == "server/discover"
         return ClientSpec.hash({result: {supportedVersions: ["2026-07-28"]}})
@@ -61,7 +61,7 @@ module ClientSpec
     end
 
     def request(message : Message, *, version : String?, timeout : Float64?,
-                headers : Hash(String, String), &on_notification : Message ->) : Message
+                headers : Hash(String, String), &_on_notification : Message ->) : Message
       method = message["method"].as_s
       @sent << method
       @params[method] = message["params"]
@@ -137,7 +137,7 @@ module ClientSpec
     end
 
     def request(message : Message, *, version : String?, timeout : Float64?,
-                headers : Hash(String, String), &on_notification : Message ->) : Message
+                headers : Hash(String, String), &_on_notification : Message ->) : Message
       method = message["method"].as_s
       @sent.send(method)
       case method
@@ -150,7 +150,7 @@ module ClientSpec
       end
     end
 
-    def listen(message : Message?, *, version : String?, &on_message : Message ->) : Message?
+    def listen(message : Message?, *, version : String?, &_on_message : Message ->) : Message?
       hold(1)
       current_session
       nil

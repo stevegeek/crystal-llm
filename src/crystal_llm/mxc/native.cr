@@ -249,7 +249,7 @@ module CrystalLLM
         status = nil
         timed_out = false
         open_streams = 2
-        finished = false
+        finished = false # ameba:disable Lint/UselessAssign
         begin
           while status.nil? || open_streams > 0
             remaining = if status

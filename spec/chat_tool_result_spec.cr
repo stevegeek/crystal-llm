@@ -1,9 +1,10 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_tool_result_spec.rb @ ruby_llm 2.2.3. ruby_llm
 # stubs `provider.complete`; this example scripts the provider instead.
 # Every upstream example is ported.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatToolResultSpec
   class_property runs = [] of String
 

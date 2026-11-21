@@ -1,3 +1,8 @@
+# ported from spec/ruby_llm/protocols/interactions_spec.rb @ ruby_llm 2.2.3.
+# What ruby_llm renders and replays through a Chat is rendered here by the
+# protocol from the messages a chat would hold, and what it stubs or records
+# is served by a local server.
+
 require "./interactions_helper"
 
 private def j(text : String) : JSON::Any
@@ -161,10 +166,6 @@ end
 
 private MCP_QUESTION = "Use the Microsoft Learn MCP search tool to find the Azure Functions overview. Reply briefly."
 
-# Ports spec/ruby_llm/protocols/interactions_spec.rb @ ruby_llm 2.2.3.
-# What ruby_llm renders and replays through a Chat is rendered here by the
-# protocol from the messages a chat would hold, and what it stubs or records
-# is served by a local server.
 describe CrystalLLM::Protocols::Interactions do
   it "keeps generateContent as the default and renders the opt-in protocol through Chat" do
     CrystalLLM::Providers::Gemini.default_protocol.should eq("gemini")

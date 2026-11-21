@@ -1,3 +1,5 @@
+# Crystal-only: Model::PricingTier.
+
 require "../spec_helper"
 
 describe CrystalLLM::Model::PricingTier do

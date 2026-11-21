@@ -1,3 +1,5 @@
+# Crystal-only: parses recorded Gemini API responses.
+
 # Parses responses the Gemini API really sent, kept under
 # spec/fixtures/cassettes/gemini/ (taken from ruby_llm's recorded cassettes):
 #

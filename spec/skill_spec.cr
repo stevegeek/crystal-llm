@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "file_utils"
-
 # ported from spec/ruby_llm/skill_spec.rb @ ruby_llm 2.2.3.
 # Skill folders are written to a temporary directory removed after each
 # example, and `Skill.roots` is reset after each. "reads a skill under a
@@ -8,6 +5,10 @@ require "file_utils"
 # folder name: Crystal Strings have no encoding to lose.
 # Not ported:
 # - "starts with app/skills under Rails.root in Rails" (Rails).
+
+require "./spec_helper"
+require "file_utils"
+
 module SkillSpec
   FIXTURES = File.expand_path("fixtures/skills", __DIR__)
 

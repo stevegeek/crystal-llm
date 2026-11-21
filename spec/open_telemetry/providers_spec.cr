@@ -1,4 +1,4 @@
-# Crystal-only spec (no ruby_llm counterpart): the ready tracer providers of
+# Crystal-only: the ready tracer providers of
 # `src/crystal_llm/open_telemetry/providers.cr`.
 require "../spec_helper"
 require "../support/chat_helpers"

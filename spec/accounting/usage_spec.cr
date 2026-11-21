@@ -1,3 +1,7 @@
+# ported from spec/ruby_llm/accounting/usage_spec.rb, usage_owner_spec.rb, and
+# usage_workflow_spec.rb @ ruby_llm 2.2.3, driving the tracker directly where
+# the Ruby specs go through the transport.
+
 require "../spec_helper"
 require "../support/fake_providers"
 
@@ -68,9 +72,6 @@ private def refused(status : Int32) : CrystalLLM::Error
   CrystalLLM::BadRequestError.new("refused", response: http_response(status))
 end
 
-# Ports spec/ruby_llm/accounting/usage_spec.rb, usage_owner_spec.rb, and
-# usage_workflow_spec.rb @ ruby_llm 2.2.3, driving the tracker directly where
-# the Ruby specs go through the transport.
 describe CrystalLLM::Accounting::Usage do
   before_each { CrystalLLM::Provider.register(:alpha, SpecAlphaProvider) }
 

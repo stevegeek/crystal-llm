@@ -1,3 +1,6 @@
+# ported from spec/ruby_llm/protocols/gemini/decisions_spec.rb @ ruby_llm 2.2.3.
+# Questions are built from their definitions with `JudgeSpec.questions`.
+
 require "../interactions_helper"
 require "../../support/judge_helpers"
 
@@ -53,8 +56,6 @@ private def body(&) : JSON::Any
   JSON::Any.new(fields)
 end
 
-# Ports spec/ruby_llm/protocols/gemini/decisions_spec.rb @ ruby_llm 2.2.3.
-# Questions are built from their definitions with `JudgeSpec.questions`.
 describe CrystalLLM::Protocols::Gemini::Decisions do
   it "renders named questions with the Decisions vocabulary" do
     protocol.judgment_url.should eq("decisions")

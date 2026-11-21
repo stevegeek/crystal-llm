@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/cohere/datasets_spec.rb @ ruby_llm 2.2.3.
+
 require "../cohere_helper"
 require "./avro_helper"
 
@@ -31,7 +33,6 @@ private def datasets(provider) : CrystalLLM::Protocols::Cohere::Datasets
   CrystalLLM::Protocols::Cohere::Datasets.new(provider)
 end
 
-# Ports spec/ruby_llm/protocols/cohere/datasets_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Cohere::Datasets do
   it "uploads a dataset with query options and downloads original bytes without sending provider credentials" do
     content = %({"text":"Ruby"}\n)

@@ -1,14 +1,15 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-require "./support/openai_provider"
-require "./support/recorded_chat"
-
 # ported from spec/ruby_llm/chat_tool_search_spec.rb @ ruby_llm 2.2.3
 # Upstream runs these live against each of TOOL_SEARCH_MODELS. Here they run
 # against a local server that answers with the responses upstream recorded
 # for them: for openai/gpt-5.4 the output items and usage of each, rebuilt
 # here; for anthropic/claude-haiku-4-5 and bedrock/claude-haiku-4-5 the
 # recorded bodies themselves (spec/fixtures/cassettes/chat).
+
+require "./spec_helper"
+require "./support/chat_helpers"
+require "./support/openai_provider"
+require "./support/recorded_chat"
+
 module ChatToolSearchSpec
   class WeatherLookup < CrystalLLM::Tool
     description "Looks up the current weather for a city"

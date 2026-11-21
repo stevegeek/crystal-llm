@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_options_spec.rb @ ruby_llm 2.2.3. ruby_llm
 # reads the chat's instance variables; these examples read the getters
 # (`tool_prefs`, `concurrency`, `schema`). The examples run on the fake
@@ -10,6 +7,10 @@ require "./support/chat_helpers"
 # block registers nothing" (`before_message` requires its block in Crystal).
 # Crystal's concurrency is fibers, so "reads true as threads" expects "fibers"
 # and the context examples configure "fibers".
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatOptionsSpec
   class LookupTool < CrystalLLM::Tool
     def self.tool_name : String

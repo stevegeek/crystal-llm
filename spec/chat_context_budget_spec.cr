@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_context_budget_spec.rb @ ruby_llm 2.2.3
 # ruby_llm stubs the model's context window and `provider.complete`; here
 # the chat runs on a scripted model whose registry entry has the window
@@ -12,6 +9,10 @@ require "./support/chat_helpers"
 # - "takes options or a block, not both": a compile error in Crystal.
 # - "rejects fields it cannot change": `Message#with` takes typed keywords,
 #   so an unknown field does not compile.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatContextBudgetSpec
   class Fetch < CrystalLLM::Tool
     def initialize(@content : String)

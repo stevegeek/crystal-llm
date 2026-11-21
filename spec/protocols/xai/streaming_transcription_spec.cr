@@ -1,3 +1,7 @@
+# ported from spec/ruby_llm/protocols/xai/streaming_transcription_spec.rb @ ruby_llm 2.2.3.
+# The live example is replayed against a local WebSocket
+# server.
+
 require "http/server"
 require "../../spec_helper"
 require "../../support/xai_provider"
@@ -87,9 +91,6 @@ private def with_stt_server(events : Array(String), & : String, Session ->) : Ni
   end
 end
 
-# Ports spec/ruby_llm/protocols/xai/streaming_transcription_spec.rb @
-# ruby_llm 2.2.3. The live example is replayed against a local WebSocket
-# server.
 describe CrystalLLM::Protocols::XAI::StreamingTranscription do
   it "deduplicates repeated finalized segments while keeping interim revisions separate" do
     segments = [] of CrystalLLM::Protocol::Payload

@@ -1,7 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-require "./support/recorded_chat"
-
 # ported from spec/ruby_llm/chat_cache_until_here_spec.rb @ ruby_llm 2.2.3
 # The live examples of "Bedrock cache points" and "prompt cache round-trip"
 # run offline: a local server answers with the responses ruby_llm recorded
@@ -9,6 +5,11 @@ require "./support/recorded_chat"
 # Not ported:
 # - "rejects any other direct value": `with_caching("cachedContents/abc")`
 #   does not compile in Crystal, which has no overload for a String.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+require "./support/recorded_chat"
+
 module ChatCacheUntilHereSpec
   # Haiku models require at least 4096 tokens for a cacheable prefix.
   CACHEABLE_INSTRUCTIONS = <<-INSTRUCTIONS * 150

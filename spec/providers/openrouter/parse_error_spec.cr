@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/providers/openrouter/parse_error_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/openrouter_provider"
 
@@ -8,7 +10,6 @@ private def parse_error(body : String, *, raw : Bool = true) : String | JSON::An
   OpenRouterSpec.provider.parse_error(response)
 end
 
-# Ports spec/ruby_llm/providers/openrouter/parse_error_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::OpenRouter do
   describe "#parse_error" do
     it "appends nested provider message from metadata.raw when present" do

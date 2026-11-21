@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/providers/openrouter/videos_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/openrouter_provider"
 
@@ -15,7 +17,6 @@ private def response(body : String) : CrystalLLM::Transport::Response
   OpenAISpec.response(JSON.parse(body))
 end
 
-# Ports spec/ruby_llm/providers/openrouter/videos_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::OpenRouter::Videos do
   describe "#render_video_payload" do
     it "sends model, prompt, and provider options" do

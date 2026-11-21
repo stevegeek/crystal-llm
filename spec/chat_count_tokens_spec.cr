@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_count_tokens_spec.rb @ ruby_llm 2.2.3
 # The live contexts (OpenAI, Moonshot, Anthropic, Gemini, Vertex AI) ask
 # the same of every provider, so their examples run once against a
@@ -8,6 +5,10 @@ require "./support/chat_helpers"
 # one token per four bytes of the request it received. "with a provider
 # without token counting" uses a provider whose protocol has no counting
 # endpoint instead of DeepSeek. Every upstream example is ported.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatCountTokensSpec
   class CountingWeather < CrystalLLM::Tool
     description "Gets current weather for a city"

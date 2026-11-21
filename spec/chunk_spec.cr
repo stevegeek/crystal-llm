@@ -1,7 +1,7 @@
-require "./spec_helper"
-
-# Ports spec/ruby_llm/chunk_spec.rb @ ruby_llm 2.2.3. The example that numbers the chunks
+# ported from spec/ruby_llm/chunk_spec.rb @ ruby_llm 2.2.3. The example that numbers the chunks
 # of a chat's responses returns with Chat.
+
+require "./spec_helper"
 
 describe CrystalLLM::Chunk do
   it "is a Message" do

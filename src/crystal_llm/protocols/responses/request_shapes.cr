@@ -22,7 +22,7 @@ module CrystalLLM
         end
 
         private def shape_input_speaker(item : Hash(String, JSON::Any)) : String
-          case type = item["type"]?.try(&.as_s?)
+          case item["type"]?.try(&.as_s?)
           when nil, "message"
             ChatCompletions::RequestShapes::SPEAKERS.fetch(item["role"]?.try(&.as_s?) || "", "user")
           when /_output\z|_response\z/ then "tool"

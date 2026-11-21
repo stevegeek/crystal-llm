@@ -129,11 +129,11 @@ describe CrystalLLM::MXC::Bubblewrap do
     policy = args.join(" ")
     policy.should contain("--ro-bind /data /data")
     policy.should_not contain("--bind /data /data")
-    policy.index("--ro-bind /data /data").not_nil!.should be < policy.index("--tmpfs /data/secrets").not_nil!
-    policy.index("--tmpfs /data/secrets").not_nil!.should be < policy.index("--ro-bind /data/secrets/key /data/secrets/key").not_nil!
+    policy.index!("--ro-bind /data /data").should be < policy.index!("--tmpfs /data/secrets")
+    policy.index!("--tmpfs /data/secrets").should be < policy.index!("--ro-bind /data/secrets/key /data/secrets/key")
     policy.should contain("--ro-bind /dev/null /data/secret.txt")
     policy.should contain("--bind /data/out /data/out")
-    policy.index("--tmpfs /tmp").not_nil!.should be < policy.index("--ro-bind /data /data").not_nil!
+    policy.index!("--tmpfs /tmp").should be < policy.index!("--ro-bind /data /data")
     args.last(8).should eq(["--clearenv", "--setenv", "PATH", "/usr/bin", "--", "sh", "-c", "echo hi"])
     policy.should contain("--chdir /data --json-status-fd 3")
   end

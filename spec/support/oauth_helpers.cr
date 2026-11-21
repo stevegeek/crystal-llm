@@ -114,7 +114,7 @@ module OAuthSpec
       answer = route ? route.call(hit) : Answer.new(404)
 
       head = answer.headers.merge({"Content-Length" => answer.body.bytesize.to_s, "Connection" => "close"})
-        .join { |name, value| "#{name}: #{value}\r\n" }
+        .join { |field, content| "#{field}: #{content}\r\n" }
       socket << "HTTP/1.1 #{answer.status} Status\r\n" << head << "\r\n" << answer.body
       socket.flush
       # Let the client close first, so the closed connection waits out

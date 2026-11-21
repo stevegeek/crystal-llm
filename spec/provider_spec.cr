@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/provider_spec.rb @ ruby_llm 2.2.3
+
 require "./spec_helper"
 require "./support/fake_provider"
 require "./support/fake_providers"
@@ -1315,7 +1317,7 @@ describe CrystalLLM::Provider do
 
     it "preprocesses each message through the protocol" do
       messages = [FakeLLM.user("Hi"), CrystalLLM::Message.new(role: "assistant", content: "Hello")]
-      handler = ->(attachment : CrystalLLM::Attachment) { nil.as(CrystalLLM::Attachment?) }
+      handler = ->(_attachment : CrystalLLM::Attachment) { nil.as(CrystalLLM::Attachment?) }
 
       fake_provider.preprocess_messages(messages, model: model).should eq(messages)
       fake_provider.preprocess_messages(messages, model: model, protocol: "bare", unsupported_attachment: handler)

@@ -1,3 +1,6 @@
+# ported from spec/ruby_llm/providers/deepgram_spec.rb @ ruby_llm 2.2.3. Requests
+# go to a local server; the live examples are not ported.
+
 require "../protocols/deepgram_helper"
 
 private LISTEN = FakeLLM.json({metadata: {duration: 2.5},
@@ -20,8 +23,6 @@ private def think(base : String, messages : Array(CrystalLLM::Message) = [FakeLL
     model: think_model, thinking: thinking, caching: caching)
 end
 
-# Ports spec/ruby_llm/providers/deepgram_spec.rb @ ruby_llm 2.2.3. Requests
-# go to a local server; the live examples are not ported.
 describe CrystalLLM::Providers::Deepgram do
   describe "#api_base" do
     it "talks to the Deepgram API" do

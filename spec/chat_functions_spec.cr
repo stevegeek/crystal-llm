@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_functions_spec.rb @ ruby_llm 2.2.3. Chats
 # are built on the fake provider ("fake-1" stands for the default and for
 # `model_for(:openai, :temperature)`) except those of "#with_model", which
@@ -14,6 +11,10 @@ require "./support/chat_helpers"
 # with `instance_variable_get` are read through their getters, and
 # `@protocol`, which has none, through the `protocol:` the provider receives (the
 # scripted provider's own protocol, `:chat`, stands for `:chat_completions`).
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatFunctionsSpec
   class Tool1 < CrystalLLM::Tool
     def self.tool_name : String

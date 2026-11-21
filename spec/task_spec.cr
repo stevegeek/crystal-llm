@@ -1,7 +1,8 @@
-require "./spec_helper"
-
 # ported from spec/ruby_llm/task_spec.rb @ ruby_llm 2.2.3. Statuses are
 # Strings, given as Strings or Symbols.
+
+require "./spec_helper"
+
 describe CrystalLLM::Task do
   it "loads the task it saved" do
     task = CrystalLLM::Task.new(status: :input_required, status_message: "Waiting for approval",

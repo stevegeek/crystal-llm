@@ -457,7 +457,7 @@ module CrystalLLM
     end
 
     private def result_slot_count(results : Array(Result)) : Int32
-      known_request_count || ((results.map(&.index).max? || -1) + 1)
+      known_request_count || ((results.max_of?(&.index) || -1) + 1)
     end
 
     private def fill_missing_statuses(size : Int32) : Nil

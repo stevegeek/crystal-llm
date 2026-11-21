@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/chat_completions/transcription_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/openai_provider"
 
@@ -24,7 +26,6 @@ private def audio : CrystalLLM::Attachment
   CrystalLLM::Attachment.new(IO::Memory.new("audio bytes"), filename: "clip.wav")
 end
 
-# Ports spec/ruby_llm/protocols/chat_completions/transcription_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::ChatCompletions::Transcription do
   describe "#render_transcription_payload" do
     it "defaults diarize models to diarized_json and chooses no chunking strategy" do

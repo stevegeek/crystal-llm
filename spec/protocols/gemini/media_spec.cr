@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/gemini/media_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/gemini_provider"
 
@@ -39,7 +41,6 @@ private def response_content(text : String) : {String?, Array(CrystalLLM::Attach
   protocol.response_content(json(text).as_a)
 end
 
-# Ports spec/ruby_llm/protocols/gemini/media_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Gemini::Media do
   describe ".render_content" do
     it "raises a clear error for unsupported rich documents" do

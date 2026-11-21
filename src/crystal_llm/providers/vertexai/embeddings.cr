@@ -34,7 +34,7 @@ module CrystalLLM
                                      text : Protocol::EmbeddingInput) : Embedding
           predictions = Support::JSONValue.dig?(response.body, "predictions").try(&.as_a?)
           vectors = (predictions || [] of JSON::Any).map do |prediction|
-            json_list(dig(prediction, "embeddings", "values")).map { |value| value.as_f? || value.as_i64.to_f64 }
+            Embedding.raw_vector(dig(prediction, "embeddings", "values"))
           end
           input_tokens = embedding_input_tokens(predictions)
 

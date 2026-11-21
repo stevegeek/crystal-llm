@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/code_execution_helpers"
-
 # ported from spec/ruby_llm/chat_code_execution_file_store_spec.rb @ ruby_llm 2.2.3
 # Chats run on the scripted provider's models (`ChatSpec.script`). Where
 # ruby_llm stubs a store's methods, the store is a FileStore::Memory
@@ -11,6 +8,10 @@ require "./support/code_execution_helpers"
 # changed", which stubs FileStore::Directory#read to raise; a spec cannot
 # subclass FileStore::Directory (the subclass makes the type virtual for
 # every spec built with it), and a file the run wrote is readable.
+
+require "./spec_helper"
+require "./support/code_execution_helpers"
+
 module ChatCodeExecutionFileStoreSpec
   # What the sandbox saw in a run.
   class Seen

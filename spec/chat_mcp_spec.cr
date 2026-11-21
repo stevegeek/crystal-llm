@@ -1,12 +1,13 @@
-require "./spec_helper"
-require "./support/recorded_chat"
-
 # ported from spec/ruby_llm/chat_mcp_spec.rb @ ruby_llm 2.2.3
 # Every upstream example is live; here each runs against a local server
 # that answers with the responses upstream recorded for it (see
 # `RecordedChat`). Every upstream example is ported: upstream's MCP model
 # list keeps only the approval-capable providers (OpenRouter, OpenAI,
 # Azure) for the approval examples, so Gemini has none, as upstream.
+
+require "./spec_helper"
+require "./support/recorded_chat"
+
 module ChatMCPSpec
   MODELS = [
     {provider: "openrouter", model: "openai/gpt-5.2"},

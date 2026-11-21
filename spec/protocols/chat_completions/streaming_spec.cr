@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/chat_completions/streaming_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/openai_provider"
 
@@ -32,7 +34,6 @@ private def stream(*replies : FakeLLM::Reply, tools = OpenAISpec.tools) : {Cryst
   {message.not_nil!, chunks}
 end
 
-# Ports spec/ruby_llm/protocols/chat_completions/streaming_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::ChatCompletions::Streaming do
   it "splits thinking chunk deltas from content deltas" do
     thinking_chunk = build_chunk(%({"model": "mistral-small-latest", "choices": [{"delta": {"content": [

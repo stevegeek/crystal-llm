@@ -1,3 +1,8 @@
+# ported from spec/ruby_llm/providers/gemini_judgments_spec.rb @ ruby_llm 2.2.3.
+# The requests ruby_llm stubs are answered by a local server the Gemini
+# provider is pointed at. A question is its definition until `Judge` is
+# ported, so the judgments go through `Judgment.judge`.
+
 require "../protocols/interactions_helper"
 require "../support/judge_helpers"
 
@@ -25,10 +30,6 @@ private def error_body(code : String, message : String) : String
   {error: {code: code, message: message}}.to_json
 end
 
-# Ports spec/ruby_llm/providers/gemini_judgments_spec.rb @ ruby_llm 2.2.3.
-# The requests ruby_llm stubs are answered by a local server the Gemini
-# provider is pointed at. A question is its definition until `Judge` is
-# ported, so the judgments go through `Judgment.judge`.
 describe CrystalLLM::Providers::Gemini do
   it "routes judgments to Decisions, whatever the model" do
     configure("http://127.0.0.1:9/v1beta")

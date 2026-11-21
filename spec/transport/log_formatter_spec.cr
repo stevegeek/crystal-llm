@@ -1,7 +1,8 @@
+# ported from spec/ruby_llm/transport/log_formatter_spec.rb @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 require "../support/transport_helpers"
 
-# Ports spec/ruby_llm/transport/log_formatter_spec.rb @ ruby_llm 2.2.3.
 private alias LogFormatter = CrystalLLM::Transport::LogFormatter
 
 private def config_with_key(key : String) : CrystalLLM::Configuration

@@ -1,8 +1,9 @@
-require "../spec_helper"
-
-# Ports spec/ruby_llm/support/cancellation_spec.rb @ ruby_llm 2.2.3. Crystal
+# ported from spec/ruby_llm/support/cancellation_spec.rb @ ruby_llm 2.2.3. Crystal
 # fibers do not inherit fiber-local state, so the inheritance examples become
 # examples of carrying it across explicitly.
+
+require "../spec_helper"
+
 describe CrystalLLM::Support::Cancellation do
   cancellation = CrystalLLM::Support::Cancellation
 

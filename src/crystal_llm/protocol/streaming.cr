@@ -126,12 +126,10 @@ module CrystalLLM
         progress = Transport::StreamProgress.new
         state = StreamState.new
         on_data = build_on_data_handler(progress, state) do |event|
-          begin
-            handler.call(event)
-          rescue error
-            progress.callback_error = error
-            raise error
-          end
+          handler.call(event)
+        rescue error
+          progress.callback_error = error
+          raise error
         end
 
         post_stream(url, payload, on_data: on_data, progress: progress, on_reset: -> { state.reset },

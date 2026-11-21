@@ -1,3 +1,5 @@
+# Crystal-only: Chat::ToolCallIds.
+
 require "../spec_helper"
 
 private def call(id : String?, provider_call_id : String? = nil, name : String = "weather")

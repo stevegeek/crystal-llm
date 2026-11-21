@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocol/streaming_retry_spec.rb @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 require "../support/fake_provider"
 require "./streaming_support"
@@ -19,7 +21,6 @@ private def dropped(*pieces : String) : Script
   Script.new(pieces.to_a, drop: true)
 end
 
-# Ports spec/ruby_llm/protocol/streaming_retry_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocol::Streaming do
   before_each { FakeLLM.register }
 

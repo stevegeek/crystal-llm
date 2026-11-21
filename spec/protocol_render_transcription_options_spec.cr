@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocol_render_transcription_options_spec.rb @ ruby_llm 2.2.3.
+
 require "./spec_helper"
 require "./support/fake_provider"
 
@@ -20,7 +22,6 @@ private def provider : FakeLLM::Provider
   FakeLLM::Provider.new(FakeLLM.config)
 end
 
-# Ports spec/ruby_llm/protocol_render_transcription_options_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocol do
   describe "#render_transcription_options" do
     it "does not change the existing format when timestamps are omitted" do

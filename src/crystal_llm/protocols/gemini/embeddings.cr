@@ -50,9 +50,7 @@ module CrystalLLM
 
         def parse_embedding_response(response : Transport::Response, *, model : String?,
                                      text : EmbeddingInput) : Embedding
-          vectors = json_list(dig(response.body, "embeddings")).map do |embedding|
-            json_list(dig(embedding, "values")).map { |value| value.as_f? || value.as_i64.to_f64 }
-          end
+          vectors = json_list(dig(response.body, "embeddings")).map { |embedding| Embedding.raw_vector(dig(embedding, "values")) }
           input_tokens = Support::JSONValue.integer?(dig(response.body, "usageMetadata", "promptTokenCount"))
 
           if vectors.size == 1 && !text.is_a?(Array)

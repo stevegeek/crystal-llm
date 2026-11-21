@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocol/streaming_spec.rb @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 require "../support/fake_provider"
 require "./streaming_support"
@@ -15,7 +17,6 @@ private def logger_to(io : IO) : Log
   Log.new("spec", Log::IOBackend.new(io, dispatcher: Log::DispatchMode::Sync), Log::Severity::Debug)
 end
 
-# Ports spec/ruby_llm/protocol/streaming_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocol::Streaming do
   before_each { FakeLLM.register }
 

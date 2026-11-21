@@ -1,7 +1,5 @@
-require "../spec_helper"
-
-# ported from spec/ruby_llm/chat/tool_concurrency_shutdown_spec.rb @ ruby_llm
-# 2.2.3. ruby_llm stops the Async task that runs the workers, or raises
+# ported from spec/ruby_llm/chat/tool_concurrency_shutdown_spec.rb @ ruby_llm 2.2.3.
+# ruby_llm stops the Async task that runs the workers, or raises
 # Async::Stop from a result callback. A Crystal fiber cannot be stopped from
 # outside, so a callback that raises ends the run only once every worker has
 # finished, with its cleanup run, and the run raises what the callback raised.
@@ -9,6 +7,9 @@ require "../spec_helper"
 # task" and "preserves cancellation before any worker is started" (they stop
 # an Async task from outside, or make `Async::Queue.new` raise Async::Stop,
 # which have no Crystal counterpart).
+
+require "../spec_helper"
+
 module ToolConcurrencyShutdownSpec
   class Stop < Exception
   end

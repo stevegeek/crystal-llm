@@ -1,7 +1,3 @@
-require "../spec_helper"
-require "../support/chat_helpers"
-require "../support/file_store_contract"
-
 # ported from spec/ruby_llm/file_store/tools_spec.rb @ ruby_llm 2.2.3
 # The chat is on the fake provider; no request is sent. Where ruby_llm stubs
 # a constant, the spec lowers the tool's `class_property` of that name; where
@@ -11,6 +7,11 @@ require "../support/file_store_contract"
 # empty query and a regular expression that runs too long" searches a line
 # that runs PCRE2 into its match limit where ruby_llm stubs a timeout. The
 # fixture `ruby.mp3` is a few bytes named `song.mp3`: only its name matters.
+
+require "../spec_helper"
+require "../support/chat_helpers"
+require "../support/file_store_contract"
+
 module FileToolsSpec
   SHEET = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 

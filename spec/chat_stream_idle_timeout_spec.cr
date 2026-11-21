@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_stream_idle_timeout_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm streams from Anthropic against a raw local server; these examples
 # stream from the fake provider against a local server, with timeouts scaled
@@ -9,6 +6,10 @@ require "./support/chat_helpers"
 # Not ported: the "with a persistent connection" variant of the shared
 # examples (net_http_persistent is a Faraday adapter; the port has one
 # adapter, so the shared examples run once).
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatStreamIdleTimeoutSpec
   PRIMARY = "fake-1"
 

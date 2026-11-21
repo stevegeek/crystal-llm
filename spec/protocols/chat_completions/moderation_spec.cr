@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/chat_completions/moderation_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/openai_provider"
 
@@ -9,7 +11,6 @@ private def images(*urls : String) : Array(CrystalLLM::Attachment)
   CrystalLLM::Attachment.wrap(urls.to_a)
 end
 
-# Ports spec/ruby_llm/protocols/chat_completions/moderation_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::ChatCompletions::Moderation do
   it "preserves the raw response alongside normalized verdicts" do
     body = JSON.parse(%({"id": "moderation-request", "results": [{"flagged": false, "categories": {},

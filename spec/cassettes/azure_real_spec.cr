@@ -1,3 +1,5 @@
+# Crystal-only: parses recorded Azure AI Foundry responses.
+
 # Parses responses Azure AI Foundry really sent, kept under
 # spec/fixtures/cassettes/azure/ (taken from ruby_llm's recorded cassettes),
 # through Azure's Chat Completions dialect:

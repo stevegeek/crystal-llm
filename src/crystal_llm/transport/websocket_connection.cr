@@ -168,12 +168,10 @@ module CrystalLLM
         snapshot = Support::FiberStorage.snapshot
         spawn do
           Support::FiberStorage.inherit(snapshot) do
-            begin
-              write.call(self)
-            rescue failure
-              writer_error = failure
-              close
-            end
+            write.call(self)
+          rescue failure
+            writer_error = failure
+            close
           end
           finished.send(nil)
         end

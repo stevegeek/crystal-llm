@@ -1,3 +1,9 @@
+# ported from spec/ruby_llm/protocols/gemini/batches_spec.rb @ ruby_llm 2.2.3.
+#
+# Where ruby_llm sends private messages to an allocated protocol, the examples
+# read the same values through `create_batch`, `find_batch`, and
+# `batch_results` against a local server.
+
 require "../../spec_helper"
 require "../../support/gemini_provider"
 
@@ -68,11 +74,6 @@ private ANSWER = %({"metadata": {"custom_id": "1"}, "response": {
   "candidates": [{"content": {"parts": [{"text": "Jupiter"}]}}], "modelVersion": "gemini-2.5-flash",
   "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 3}}})
 
-# Ports spec/ruby_llm/protocols/gemini/batches_spec.rb @ ruby_llm 2.2.3.
-#
-# Where ruby_llm sends private messages to an allocated protocol, the examples
-# read the same values through `create_batch`, `find_batch`, and
-# `batch_results` against a local server.
 describe CrystalLLM::Protocols::Gemini::Batches do
   # Addition: the composition the provider registers.
   it "is composed into the provider's gemini protocol" do

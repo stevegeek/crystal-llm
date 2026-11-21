@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/model_spec.rb @ ruby_llm 2.2.3.
+
 require "./spec_helper"
 
 private BASE = %({
@@ -39,7 +41,6 @@ private class SpecAzure < CrystalLLM::Provider
   end
 end
 
-# Ports spec/ruby_llm/model_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Model do
   describe "#initialize" do
     it "assigns basic attributes" do

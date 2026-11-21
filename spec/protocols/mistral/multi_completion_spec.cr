@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/mistral/multi_completion_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/mistral_provider"
 
@@ -36,7 +38,6 @@ private def parse(messages : Array(JSON::Any)) : CrystalLLM::Message
   protocol.parse_completion_body(body(messages), raw: nil).not_nil!
 end
 
-# Ports spec/ruby_llm/protocols/mistral/multi_completion_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Mistral::MultiCompletion do
   it "parses completed hosted tools and images without scheduling a local tool" do
     turn = messages

@@ -1,6 +1,7 @@
+# ported from spec/ruby_llm/providers/cohere_spec.rb @ ruby_llm 2.2.3.
+
 require "../protocols/cohere_helper"
 
-# Ports spec/ruby_llm/providers/cohere_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::Cohere do
   describe "#api_base" do
     it "returns the default Cohere API URL" do

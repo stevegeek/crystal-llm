@@ -1,3 +1,7 @@
+# ported from spec/ruby_llm/protocols/chat_completions/chat_spec.rb @ ruby_llm 2.2.3.
+# The examples that render through DeepSeek, OpenRouter, Perplexity, and xAI
+# belong with those providers.
+
 require "../../spec_helper"
 require "../../support/openai_provider"
 
@@ -66,9 +70,6 @@ private def strict_for(schema : String) : JSON::Any
   render([OpenAISpec.user("Hi")], schema: JSON.parse(schema).as_h).dig("response_format", "json_schema", "strict")
 end
 
-# Ports spec/ruby_llm/protocols/chat_completions/chat_spec.rb @ ruby_llm 2.2.3.
-# The examples that render through DeepSeek, OpenRouter, Perplexity, and xAI
-# belong with those providers.
 describe CrystalLLM::Protocols::ChatCompletions::Chat do
   describe "#parse_completion_body" do
     it "captures cached token information when present" do

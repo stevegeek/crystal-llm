@@ -1,4 +1,4 @@
-# Ports the Azure examples of spec/ruby_llm/protocols/files_spec.rb and
+# ported from the Azure examples of spec/ruby_llm/protocols/files_spec.rb and
 # files_provider_options_spec.rb @ ruby_llm 2.2.3.
 require "../../spec_helper"
 require "../../support/azure_provider"

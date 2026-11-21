@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/providers/xai/images_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/xai_provider"
 
@@ -20,7 +22,6 @@ private def images(usage : String) : Array(CrystalLLM::Image)
   XAISpec.responses.images(OpenAISpec.response(JSON.parse(body)), model: "grok-imagine-image")
 end
 
-# Ports spec/ruby_llm/providers/xai/images_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::XAI::Images do
   describe "#render_image_payload" do
     it "sends an explicit size for xAI to judge" do

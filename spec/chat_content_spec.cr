@@ -1,8 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-require "./support/recorded_chat"
-require "file_utils"
-
 # ported from spec/ruby_llm/chat_content_spec.rb @ ruby_llm 2.2.3
 # The live examples that loop over the model lists run once against the
 # fake provider: the reply is scripted, and the examples check what the chat
@@ -15,6 +10,12 @@ require "file_utils"
 # attachment placeholders in arrays" uses a file path where upstream uses
 # an ActionDispatch upload, and "reads path attachments in binary mode",
 # which spies on File.binread, checks that the bytes come back untouched.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+require "./support/recorded_chat"
+require "file_utils"
+
 module ChatContentSpec
   FIXTURES   = File.expand_path("fixtures", __DIR__)
   IMAGE_PATH = File.join(FIXTURES, "ruby.png")

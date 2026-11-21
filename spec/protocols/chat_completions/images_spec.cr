@@ -1,3 +1,7 @@
+# ported from spec/ruby_llm/protocols/chat_completions/images_spec.rb @ ruby_llm 2.2.3.
+# `Protocol#paint` wraps `with:` into Attachments before the seams see it, so
+# the examples hand the seams what `Attachment.wrap` makes of each source.
+
 require "../../spec_helper"
 require "../../support/openai_provider"
 
@@ -29,9 +33,6 @@ end
 private TWO_IMAGES = %({"data": [{"b64_json": "first-image"}, {"b64_json": "second-image"}],
   "usage": {"input_tokens": 10, "output_tokens": 20}})
 
-# Ports spec/ruby_llm/protocols/chat_completions/images_spec.rb @ ruby_llm 2.2.3.
-# `Protocol#paint` wraps `with:` into Attachments before the seams see it, so
-# the examples hand the seams what `Attachment.wrap` makes of each source.
 describe CrystalLLM::Protocols::ChatCompletions::Images do
   describe "#render_image_payload" do
     it "asks for one image by default" do

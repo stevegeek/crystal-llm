@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/gemini/models_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/gemini_provider"
 
@@ -17,7 +19,6 @@ private FLASH = %({"models": [{
   "supportedGenerationMethods": ["generateContent"]
 }]})
 
-# Ports spec/ruby_llm/protocols/gemini/models_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Gemini::Models do
   describe "#parse_list_models_response" do
     it "keeps only metadata the provider reports" do

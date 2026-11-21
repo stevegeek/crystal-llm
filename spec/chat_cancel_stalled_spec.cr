@@ -1,7 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-require "socket"
-
 # ported from spec/ruby_llm/chat_cancel_stalled_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm stalls an Anthropic request; here the stalled server speaks the
 # fake provider's wire format, so the examples need no other provider. "with
@@ -9,6 +5,11 @@ require "socket"
 # cancellation is requested from outside the chat, where ruby_llm updates an
 # ActiveRecord chat. ruby_llm's "leaves the chat usable" stubs the provider
 # for the next question; here the server answers it.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+require "socket"
+
 module ChatCancelStalledSpec
   # A server that answers the first request with *reply*, then says nothing
   # more, and answers any later request with *later*, or stalls it too.

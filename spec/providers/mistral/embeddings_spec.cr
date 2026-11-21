@@ -1,7 +1,8 @@
+# ported from spec/ruby_llm/providers/mistral/embeddings_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/mistral_provider"
 
-# Ports spec/ruby_llm/providers/mistral/embeddings_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::Mistral::Embeddings do
   describe "#embedding_url" do
     it "posts to the embeddings endpoint" do

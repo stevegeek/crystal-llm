@@ -1,7 +1,7 @@
-require "./spec_helper"
-
-# Ports spec/ruby_llm/downloaded_file_spec.rb @ ruby_llm 2.2.3. The examples that download
+# ported from spec/ruby_llm/downloaded_file_spec.rb @ ruby_llm 2.2.3. The examples that download
 # through a provider return with the providers.
+
+require "./spec_helper"
 
 private BODY = Bytes[0x00, 0xFF, 0x0D, 0x0A]
 

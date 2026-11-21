@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/models/lookup_spec.rb @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 require "../support/fake_providers"
 
@@ -22,7 +24,6 @@ private def alias_for(provider : String) : {String, String}
   {name, providers[provider]}
 end
 
-# Ports spec/ruby_llm/models/lookup_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Models::Lookup do
   describe "without a provider" do
     it "prefers the first-party provider when an aggregator serves the same name" do

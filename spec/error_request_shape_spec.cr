@@ -1,3 +1,6 @@
+# ported from the `#request_shape` examples of spec/ruby_llm/error_spec.rb @ ruby_llm 2.2.3,
+# through a request the fake provider refuses.
+
 require "./spec_helper"
 require "./support/fake_provider"
 
@@ -37,8 +40,6 @@ private def lookup_tools : Hash(String, CrystalLLM::Tool)
   FakeLLM.tools(FakeLLM::Tool.new("lookup"))
 end
 
-# Ports the `#request_shape` examples of spec/ruby_llm/error_spec.rb @ ruby_llm 2.2.3,
-# through a request the fake provider refuses.
 describe CrystalLLM::Error do
   before_each { FakeLLM.register }
 

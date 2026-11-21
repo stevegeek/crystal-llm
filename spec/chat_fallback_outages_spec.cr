@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_fallback_outages_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm stubs OpenAI and Anthropic over HTTP; here every model is the fake
 # provider's, on one local server that answers each model from its own list:
@@ -12,6 +9,10 @@ require "./support/chat_helpers"
 # Retry waits are recorded instead of slept in every example (ruby_llm
 # records them in one and sleeps the short ones). Every upstream example is
 # ported.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatFallbackOutagesSpec
   # Marks a model whose requests the server holds without answering.
   SILENT = FakeLLM::Reply.new(status: 0)

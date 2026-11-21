@@ -1,3 +1,6 @@
+# ported from spec/ruby_llm/providers/openrouter/chat_spec.rb @ ruby_llm 2.2.3, and
+# the OpenRouter examples of spec/ruby_llm/protocols/chat_completions/chat_spec.rb.
+
 require "../../spec_helper"
 require "../../support/openrouter_provider"
 
@@ -34,8 +37,6 @@ private def reasoning_delta(text : String) : String
   %({"choices": [{"delta": {"reasoning_details": [{"type": "reasoning.text", "index": 0, "text": #{text.to_json}}]}}]})
 end
 
-# Ports spec/ruby_llm/providers/openrouter/chat_spec.rb @ ruby_llm 2.2.3, and
-# the OpenRouter examples of spec/ruby_llm/protocols/chat_completions/chat_spec.rb.
 describe CrystalLLM::Providers::OpenRouter::Chat do
   describe "#complete" do
     it "raises CrystalLLM::Error for an empty response body" do

@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_unsupported_attachments_spec.rb @ ruby_llm 2.2.3
 # Upstream chats on Anthropic, which cannot send an Office document. Here a
 # fake provider plays that part: it refuses .docx files, raising
@@ -15,6 +12,10 @@ require "./support/chat_helpers"
 # Not ported: "requires a replacement attachment rather than interpreting a
 # string as a path" (a block that returns a String does not compile: the
 # callback is an `Attachment -> Attachment?`).
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatUnsupportedAttachmentsSpec
   # The fake wire format, refusing Office documents and listing the text of
   # every file it sends.

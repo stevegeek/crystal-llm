@@ -1,3 +1,6 @@
+# ported from spec/ruby_llm/models_merge_spec.rb @ ruby_llm 2.2.3 with spec providers
+# in place of the real ones.
+
 require "./spec_helper"
 require "./support/fake_providers"
 
@@ -52,8 +55,6 @@ private def catalog(json : String) : Proc(JSON::Any)
   -> { JSON.parse(json) }
 end
 
-# Ports spec/ruby_llm/models_merge_spec.rb @ ruby_llm 2.2.3 with spec providers
-# in place of the real ones.
 describe CrystalLLM::Models do
   describe ".fetch_provider_models" do
     it "collects models from every configured provider" do

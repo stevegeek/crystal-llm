@@ -1,3 +1,5 @@
+# Crystal-only: Model::Modalities.
+
 require "../spec_helper"
 
 describe CrystalLLM::Model::Modalities do

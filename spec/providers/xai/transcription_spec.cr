@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/providers/xai/transcription_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/xai_provider"
 
@@ -11,7 +13,6 @@ private def render(model : String?, *, language : String? = nil, speaker_names :
     speaker_names: speaker_names, provider_options: provider_options).as(CrystalLLM::Transport::Multipart::Form)
 end
 
-# Ports spec/ruby_llm/providers/xai/transcription_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::XAI::Transcription do
   it "sends the real model id for the grok-stt routing name, before the file" do
     XAISpec.with_server(FakeLLM.json(%({"text": "Ruby"}))) do |provider, requests|

@@ -86,7 +86,7 @@ describe CrystalLLM::Providers::Bedrock::Anthropic do
         message = BedrockSpec.user("What is this?", attachments: ["#{base}/ruby.png"])
         payload = provider.render([message], tools: BedrockSpec.tools, temperature: nil, model: claude)
 
-        source = payload.dig("messages", 0, "content").as_a.find { |block| block["type"] == "image" }.not_nil!["source"]
+        source = payload.dig("messages", 0, "content").as_a.find! { |block| block["type"] == "image" }["source"]
         source.should eq(j({type: "base64", media_type: "image/png", data: Base64.strict_encode(image)}.to_json))
       end
     end

@@ -17,16 +17,22 @@ module CrystalLLM
     include Accounting::Usage::Result
     include Accounting::Usage::ModelInfo
 
-    # One dense vector.
+    # One dense vector, as floats.
     alias Vector = Array(Float64)
+
+    # One vector as the provider returned it: floats, integers (int8 or
+    # binary encodings), an encoded String (`encoding_format: "base64"`),
+    # or nil for a row the provider left empty.
+    alias RawVector = Array(Float64) | Array(Int64) | String | Nil
 
     # One sparse vector: token id to weight.
     alias SparseVector = Hash(Int64, Float64)
 
-    # The embedding vectors. A flat array of floats when a single text
-    # was embedded, an array of such arrays when an array of texts was
-    # embedded.
-    getter vectors : Vector | Array(Vector)
+    # The vectors as the provider returned them, shaped like `#vectors`:
+    # one RawVector when a single text was embedded, an array of them when
+    # an array of texts was embedded. This is what ruby_llm's `vectors`
+    # holds.
+    getter raw_vectors : RawVector | Array(RawVector)
 
     # The sparse vectors, for models that return one beside the dense
     # vector, as a Hash mapping token id to weight. Shaped like `#vectors`:
@@ -40,27 +46,85 @@ module CrystalLLM
     @input_tokens : Int64?
     @reported_cost : Float64?
 
-    # Returns the only vector of this result. Raises Error when it holds
-    # several, one for each text of an array, so read `#vectors` instead.
+    # The embedding vectors as floats. A flat array of floats when a single
+    # text was embedded, an array of such arrays when an array of texts was
+    # embedded. Integer vectors read as floats and a row the provider left
+    # empty as an empty vector; an encoded vector raises Error, so read
+    # `#raw_vectors` when you asked for an encoding.
+    def vectors : Vector | Array(Vector)
+      raw = raw_vectors
+      raw.is_a?(Array(RawVector)) ? raw.map { |row| Embedding.float_vector(row) } : Embedding.float_vector(raw)
+    end
+
+    # Returns the only vector of this result, as floats. Raises Error when
+    # it holds several, one for each text of an array, so read `#vectors`
+    # instead.
     #
     #     CrystalLLM.embed("Crystal").vector # => [0.018, -0.027, ...]
     def vector : Vector
-      vectors = self.vectors
-      return vectors if vectors.is_a?(Vector)
-      return vectors.first if vectors.size == 1
-      # ruby_llm: an empty result is its own (empty) vector.
-      return Vector.new if vectors.empty?
+      Embedding.float_vector(raw_vector)
+    end
 
-      raise Error.new("This embedding holds #{vectors.size} vectors; read them with #vectors")
+    # Returns the only vector of this result as the provider returned it
+    # (see `RawVector`), raising as `#vector` does.
+    #
+    #     CrystalLLM.embed("Crystal", provider_options: {encoding_format: "base64"}).raw_vector # => "..."
+    def raw_vector : RawVector
+      raw = raw_vectors
+      return raw unless raw.is_a?(Array(RawVector))
+      return raw.first if raw.size == 1
+      # ruby_llm: an empty result is its own (empty) vector.
+      return Vector.new if raw.empty?
+
+      raise Error.new("This embedding holds #{raw.size} vectors; read them with #vectors")
     end
 
     # :nodoc:
-    def initialize(*, @vectors : Vector | Array(Vector), @model : String?,
+    #
+    # *vectors* takes one `RawVector` or an array of them.
+    def initialize(*, vectors : RawVector | Array(RawVector), @model : String?,
                    sparse_vectors : SparseVector | Array(SparseVector) | Array(SparseVector?) | Nil = nil,
                    input_tokens : Int? = nil, reported_cost : Number? = nil)
+      @raw_vectors = Embedding.raw_vectors(vectors)
       @sparse_vectors = sparse_vectors.is_a?(Array) ? sparse_vectors.map(&.as(SparseVector?)) : sparse_vectors
       @input_tokens = input_tokens.try(&.to_i64)
       @reported_cost = reported_cost.try(&.to_f64)
+    end
+
+    # :nodoc:
+    #
+    # Reads one vector out of a response: a JSON array of integers becomes
+    # an `Array(Int64)`, one of numbers an `Array(Float64)` (other entries
+    # are skipped), a String stays as it is, and anything else is nil.
+    def self.raw_vector(value : JSON::Any?) : RawVector
+      case raw = value.try(&.raw)
+      when String then raw
+      when Array(JSON::Any)
+        if !raw.empty? && raw.all?(&.raw.is_a?(Int64))
+          raw.map(&.as_i64)
+        else
+          raw.compact_map { |number| Support::JSONValue.float?(number) }
+        end
+      end
+    end
+
+    # :nodoc:
+    def self.float_vector(row : RawVector) : Vector
+      case row
+      in Array(Float64) then row
+      in Array(Int64)   then row.map(&.to_f64)
+      in Nil            then Vector.new
+      in String
+        raise Error.new("This embedding holds an encoded vector; read it with #raw_vector or #raw_vectors")
+      end
+    end
+
+    # :nodoc:
+    protected def self.raw_vectors(vectors : RawVector | Array(RawVector)) : RawVector | Array(RawVector)
+      case vectors
+      when Array(Float64), Array(Int64), String, Nil then vectors
+      else                                                vectors.map(&.as(RawVector))
+      end
     end
 
     # Returns usage aggregated across every provider attempt.
@@ -134,8 +198,8 @@ module CrystalLLM
         event["response_model"] = result.model
         event["tokens"] = result.tokens
         event["cost"] = result.cost
-        event["embedding_dimensions"] = vector_dimensions(result.vectors)
-        event["embedding_count"] = embedding_count(result.vectors)
+        event["embedding_dimensions"] = vector_dimensions(result.raw_vectors)
+        event["embedding_count"] = embedding_count(result.raw_vectors)
         nil
       end
       Accounting::Operation(Embedding).new(
@@ -150,22 +214,24 @@ module CrystalLLM
     end
 
     # :nodoc:
-    protected def self.vector_dimensions(vectors : Vector | Array(Vector)) : Int32
-      vectors.is_a?(Vector) ? vectors.size : (vectors.first?.try(&.size) || 0)
+    protected def self.vector_dimensions(vectors : RawVector | Array(RawVector)) : Int32
+      vector = vectors.is_a?(Array(RawVector)) ? vectors.first? : vectors
+      vector.nil? ? 0 : vector.size
     end
 
     # :nodoc:
-    protected def self.embedding_count(vectors : Vector | Array(Vector)) : Int32
-      vectors.is_a?(Vector) ? 1 : vectors.size
+    protected def self.embedding_count(vectors : RawVector | Array(RawVector)) : Int32
+      vectors.is_a?(Array(RawVector)) ? vectors.size : 1
     end
 
     # :nodoc:
     def inspect_attributes
-      vectors = self.vectors
-      if vectors.is_a?(Vector)
-        {model: model, count: nil, dimensions: vectors.size}
+      vectors = raw_vectors
+      if vectors.is_a?(Array(RawVector))
+        first = vectors.first?
+        {model: model, count: vectors.size, dimensions: first.nil? ? nil : first.size}
       else
-        {model: model, count: vectors.size, dimensions: vectors.first?.try(&.size)}
+        {model: model, count: nil, dimensions: vectors.nil? ? nil : vectors.size}
       end
     end
   end

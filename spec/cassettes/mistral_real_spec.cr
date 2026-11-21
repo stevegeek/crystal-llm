@@ -1,3 +1,5 @@
+# Crystal-only: parses recorded Mistral API responses.
+
 # Parses responses the Mistral API really sent, kept under
 # spec/fixtures/cassettes/mistral/ (taken from ruby_llm's recorded
 # cassettes), through Mistral's Chat Completions dialect, its default:

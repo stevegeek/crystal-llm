@@ -1,12 +1,13 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_headers_spec.rb @ ruby_llm 2.2.3. ruby_llm
 # stubs `provider.complete` and `connection.post`; these examples script the
 # provider, and send the request to the fake provider's local server to see
 # the headers it carries.
 # Not ported: "requires headers" (`with_headers` without an argument does
 # not compile in Crystal).
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 describe CrystalLLM::Chat do
   describe "#with_headers" do
     it "stores headers" do

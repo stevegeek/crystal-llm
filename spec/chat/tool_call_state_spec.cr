@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/chat/tool_call_state_spec.rb @ ruby_llm 2.2.3
+
 require "../spec_helper"
 
 private def call(id : String, name : String = "lookup", namespace : String? = nil) : CrystalLLM::ToolCall

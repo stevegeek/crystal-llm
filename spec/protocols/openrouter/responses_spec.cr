@@ -1,3 +1,6 @@
+# ported from spec/ruby_llm/protocols/openrouter/responses_spec.rb @ ruby_llm 2.2.3.
+# The examples recorded against the live API are not ported.
+
 require "../../spec_helper"
 require "../../support/openrouter_provider"
 
@@ -21,8 +24,6 @@ private def ask(provider : CrystalLLM::Providers::OpenRouter, **options) : Cryst
     temperature: nil, model: OpenRouterSpec.model(MODEL))
 end
 
-# Ports spec/ruby_llm/protocols/openrouter/responses_spec.rb @ ruby_llm 2.2.3.
-# The examples recorded against the live API are not ported.
 describe CrystalLLM::Protocols::OpenRouter::Responses do
   it "preserves hosted shell output and actual token and billing data through Responses" do
     OpenRouterSpec.with_server(FakeLLM.json(COMPLETION)) do |provider, requests|

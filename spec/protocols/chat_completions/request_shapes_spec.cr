@@ -1,3 +1,8 @@
+# ported from spec/ruby_llm/protocols/chat_completions/request_shapes_spec.rb @ ruby_llm 2.2.3.
+# ruby_llm builds its first conversation through a Chat; here the same
+# messages are rendered by the protocol. The Cohere, Mistral, and Perplexity
+# examples belong with those providers.
+
 require "../../spec_helper"
 require "../../support/openai_provider"
 require "base64"
@@ -10,10 +15,6 @@ private def shape_for(payload : String) : CrystalLLM::RequestShape
   protocol.request_shape(JSON.parse(payload).as_h).not_nil!
 end
 
-# Ports spec/ruby_llm/protocols/chat_completions/request_shapes_spec.rb @ ruby_llm 2.2.3.
-# ruby_llm builds its first conversation through a Chat; here the same
-# messages are rendered by the protocol. The Cohere, Mistral, and Perplexity
-# examples belong with those providers.
 describe CrystalLLM::Protocols::ChatCompletions::RequestShapes do
   it "describes a conversation without its contents" do
     image = CrystalLLM::Attachment.new(Path["#{__DIR__}/../../fixtures/ruby.png"])

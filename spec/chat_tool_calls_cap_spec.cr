@@ -1,11 +1,12 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_tool_calls_cap_spec.rb @ ruby_llm 2.2.3
 # Not ported: "refuses 1.5" and "refuses true" (`calls:` takes a String,
 # Symbol, or Int, so these are compile errors in Crystal). The agent runs on
 # "scripted-1" where ruby_llm's runs on an Anthropic model, and is a
 # top-level private class, as ruby_llm names it with `stub_const`.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatToolCallsCapSpec
   class_property executions = [] of String
 

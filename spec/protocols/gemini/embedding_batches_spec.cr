@@ -1,3 +1,9 @@
+# ported from spec/ruby_llm/protocols/gemini/embedding_batches_spec.rb @ ruby_llm 2.2.3.
+#
+# Where ruby_llm sends private messages to the protocol and stubs the
+# connection, the examples read the same values through `create_batch` and
+# `batch_results` against a local server. The live example is not ported.
+
 require "../../spec_helper"
 require "../../support/gemini_provider"
 
@@ -62,11 +68,6 @@ private def positioned(positions : String) : Array(JSON::Any)
   end
 end
 
-# Ports spec/ruby_llm/protocols/gemini/embedding_batches_spec.rb @ ruby_llm 2.2.3.
-#
-# Where ruby_llm sends private messages to the protocol and stubs the
-# connection, the examples read the same values through `create_batch` and
-# `batch_results` against a local server. The live example is not ported.
 describe CrystalLLM::Protocols::Gemini::EmbeddingBatches do
   it "leaves a result with no metadata unmatched, whatever its position" do
     request = embedding_batch_requests(batch_request(%w[Ruby Rust])).first

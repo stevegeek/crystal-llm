@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/cohere/tools_spec.rb @ ruby_llm 2.2.3.
+
 require "../cohere_helper"
 
 private class CohereWeatherTool < CrystalLLM::Tool
@@ -22,7 +24,6 @@ private def tool_message(content : String, **options) : CrystalLLM::Message
   CrystalLLM::Message.new(**options, role: "tool", content: content, tool_call_id: "abc")
 end
 
-# Ports spec/ruby_llm/protocols/cohere/tools_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Cohere::Tools do
   describe ".function_for" do
     it "renders a function tool" do

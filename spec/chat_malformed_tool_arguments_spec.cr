@@ -1,9 +1,10 @@
+# ported from spec/ruby_llm/chat_malformed_tool_arguments_spec.rb @ ruby_llm 2.2.3.
+# ruby_llm stubs `provider.tool_approval_response`; here the fake
+# protocol answers it, and its refusal records what it was asked.
+
 require "./spec_helper"
 require "./support/chat_helpers"
 
-# ported from spec/ruby_llm/chat_malformed_tool_arguments_spec.rb @ ruby_llm
-# 2.2.3. ruby_llm stubs `provider.tool_approval_response`; here the fake
-# protocol answers it, and its refusal records what it was asked.
 module ChatMalformedToolArgumentsSpec
   class_getter events = [] of {String, String}
   class_getter requests = [] of Array({String, String})

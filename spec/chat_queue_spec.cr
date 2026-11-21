@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_queue_spec.rb @ ruby_llm 2.2.3. ruby_llm
 # stubs `provider.complete`; these examples script the provider instead,
 # and threads are fibers. Roles are Strings, and so are events and a
@@ -8,6 +5,10 @@ require "./support/chat_helpers"
 # after_message for a message that joined before a later one failed",
 # which makes `Chat#add_message` fail through a method stub
 # (`and_wrap_original`); Crystal has no method stubs.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatQueueSpec
   alias Transcript = Array({String, String})
 

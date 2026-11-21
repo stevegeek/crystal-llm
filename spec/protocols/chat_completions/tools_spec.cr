@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/chat_completions/tools_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/openai_provider"
 
@@ -11,7 +13,6 @@ private def call(arguments : String) : String
   %([{"id": "call_1", "function": {"name": "now", "arguments": #{arguments.to_json}}}])
 end
 
-# Ports spec/ruby_llm/protocols/chat_completions/tools_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::ChatCompletions::Tools do
   describe ".parse_tool_calls" do
     it "rejects two calls with the same ID in one response" do

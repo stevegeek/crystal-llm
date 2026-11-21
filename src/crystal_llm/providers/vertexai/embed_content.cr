@@ -42,10 +42,9 @@ module CrystalLLM
 
         def parse_embedding_response(response : Transport::Response, *, model : String?,
                                      text : EmbeddingInput) : Embedding
-          vectors = json_list(dig(response.body, "embedding", "values"))
-          raise Error.new("Vertex AI returned no embedding", response: response) if vectors.empty?
+          vector = Embedding.raw_vector(dig(response.body, "embedding", "values"))
+          raise Error.new("Vertex AI returned no embedding", response: response) if vector.nil? || vector.empty?
 
-          vector = vectors.map { |value| value.as_f? || value.as_i64.to_f64 }
           input_tokens = Support::JSONValue.integer?(dig(response.body, "usageMetadata", "promptTokenCount"))
           if text.is_a?(Array)
             Embedding.new(vectors: [vector], model: model, input_tokens: input_tokens)

@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocol/stream_accumulator_spec.rb @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 
 # A citation that counts how often it is read as a Hash.
@@ -34,7 +36,6 @@ end
 
 private UUID_PATTERN = /\A[0-9a-f-]{36}\z/
 
-# Ports spec/ruby_llm/protocol/stream_accumulator_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocol::StreamAccumulator do
   describe "#add" do
     it "keeps provider call IDs separate from invocation IDs while assembling a response" do

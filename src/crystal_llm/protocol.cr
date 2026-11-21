@@ -787,7 +787,7 @@ module CrystalLLM
       unsupported_operation("paint") do
         references = sources.nil? ? nil : Attachment.wrap(sources, config: @config)
         mask_attachment = mask.nil? ? nil : Attachment.wrap(mask, config: @config).first?
-        track_usage("image") do |tracker|
+        track_usage("image") do
           validate_paint_inputs!(with: references, mask: mask_attachment)
           payload = render_image_payload(prompt, model: model, size: size, count: count, with: references,
             mask: mask_attachment, provider_options: provider_options)
@@ -932,7 +932,7 @@ module CrystalLLM
     # Speech. Protocols whose provider streams audio override this, usually
     # with `stream_speech_response`.
     def stream_speech(payload : Body, *, model : String?, voice : String?, format : String?,
-                      &block : SpeechChunk ->) : Speech
+                      &_block : SpeechChunk ->) : Speech
       raise Error.new("#{@provider.name} doesn't support streaming speech with this protocol")
     end
 
@@ -983,7 +983,7 @@ module CrystalLLM
     # Streams a transcription, yielding TranscriptionChunk objects and
     # returning the final Transcription. Protocols whose provider streams
     # transcriptions override this.
-    def stream_transcription(payload : Body, *, model : String?, &block : TranscriptionChunk ->) : Transcription
+    def stream_transcription(payload : Body, *, model : String?, &_block : TranscriptionChunk ->) : Transcription
       raise_transcription_streaming_unsupported
     end
 
@@ -1320,7 +1320,8 @@ module CrystalLLM
     private def ensure_embedding_per_text(embedding : Embedding, text : EmbeddingInput,
                                           attachments : Array(Attachment),
                                           response : Transport::Response) : Embedding
-      count = embedding.vectors.size
+      vectors = embedding.raw_vectors
+      count = vectors.nil? ? 0 : vectors.size
       return embedding if !attachments.empty? || !text.is_a?(Array) || count == text.size
 
       raise Error.new("Expected #{text.size} embeddings, got #{count}", response: response)

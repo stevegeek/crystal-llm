@@ -1,3 +1,6 @@
+# ported from spec/ruby_llm/providers/vertexai/chat_completions/batches_spec.rb @ ruby_llm 2.2.3.
+# The jobs and the Cloud Storage objects are served by a local server.
+
 require "../../../spec_helper"
 require "../../../support/vertexai_provider"
 
@@ -32,8 +35,6 @@ private def results(*rows) : Array(CrystalLLM::Batch::Result)
   found
 end
 
-# Ports spec/ruby_llm/providers/vertexai/chat_completions/batches_spec.rb @ ruby_llm 2.2.3.
-# The jobs and the Cloud Storage objects are served by a local server.
 describe CrystalLLM::Providers::VertexAI::ChatCompletions::Batches do
   describe "#vertex_batch_request" do
     it "uses OpenAI JSONL rows for MaaS chat models" do

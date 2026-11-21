@@ -1,10 +1,11 @@
-require "../spec_helper"
-
 # ported from spec/ruby_llm/code_execution/node_installation_spec.rb @ ruby_llm 2.2.3
 # Nothing is stubbed upstream: the first example asks the `node` on the
 # PATH, and is pending where there is none; the second names a program
 # that does not exist.
 # Not ported: nothing.
+
+require "../spec_helper"
+
 describe CrystalLLM::CodeExecution::NodeInstallation do
   it "finds the node executable behind the PATH's node, and the installation around it" do
     available = begin

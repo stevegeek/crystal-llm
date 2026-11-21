@@ -1,3 +1,7 @@
+# ported from spec/ruby_llm/protocols/vertexai/embedding_prediction_spec.rb @ ruby_llm 2.2.3.
+# The jobs and the Cloud Storage objects are served by a local server. The
+# live examples (embedding_prediction_live_spec.rb) are not ported.
+
 require "../../spec_helper"
 require "../../support/vertexai_provider"
 
@@ -67,9 +71,6 @@ private def vectors(result : CrystalLLM::Batch::Result) : CrystalLLM::Embedding:
   result.result.as(CrystalLLM::Embedding?).try(&.vectors)
 end
 
-# Ports spec/ruby_llm/protocols/vertexai/embedding_prediction_spec.rb @ ruby_llm 2.2.3.
-# The jobs and the Cloud Storage objects are served by a local server. The
-# live examples (embedding_prediction_live_spec.rb) are not ported.
 describe CrystalLLM::Protocols::VertexAI::EmbeddingPrediction do
   it "uploads legacy text instances with excluded correlation keys and job-wide dimensions" do
     router = VertexSpec::Router.new.json("POST", /batchPredictionJobs\z/, job("JOB_STATE_PENDING"))

@@ -1,10 +1,11 @@
-require "../spec_helper"
-require "../support/transport_helpers"
-
-# Ports spec/ruby_llm/transport/connection_reuse_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/transport/connection_reuse_spec.rb @ ruby_llm 2.2.3.
 # What ruby_llm shares is the Faraday connection; here it is the
 # `Connection::Client`. The cases about Faraday adapters and frozen Faraday
 # objects have no counterpart.
+
+require "../spec_helper"
+require "../support/transport_helpers"
+
 private alias Connection = CrystalLLM::Transport::Connection
 
 private def client_for(config : CrystalLLM::Configuration, provider_class = SpecTransportProvider) : Connection::Client

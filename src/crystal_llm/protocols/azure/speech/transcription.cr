@@ -70,16 +70,14 @@ module CrystalLLM
 
             unsupported_operation("transcribe") do
               track_usage("transcription") do |_tracker|
-                begin
-                  file_part = build_audio_file_part(audio_file)
-                  payload = render_transcription_payload(file_part, model: model, language: language,
-                    speaker_names: speaker_names, prompt: prompt, provider_options: provider_options)
-                  parse_transcription_response(post_transcription(payload), model: model)
-                rescue error : CrystalLLM::Error
-                  raise error unless no_language_identified?(error.response)
+                file_part = build_audio_file_part(audio_file)
+                payload = render_transcription_payload(file_part, model: model, language: language,
+                  speaker_names: speaker_names, prompt: prompt, provider_options: provider_options)
+                parse_transcription_response(post_transcription(payload), model: model)
+              rescue error : CrystalLLM::Error
+                raise error unless no_language_identified?(error.response)
 
-                  CrystalLLM::Transcription.new(text: "", model: model)
-                end
+                CrystalLLM::Transcription.new(text: "", model: model)
               end
             end
           end
@@ -130,7 +128,7 @@ module CrystalLLM
           # Azure bills whole seconds and reports them in a header, as
           # `CognitiveServices.SpeechServices.BatchSpeechtoTextSync=4`.
           private def billed_seconds(response : Transport::Response) : Float64?
-            response.headers["csp-billing-usage"]?.to_s.scan(/=(\d+(?:\.\d+)?)/).map(&.[1].to_f64).max?
+            response.headers["csp-billing-usage"]?.to_s.scan(/=(\d+(?:\.\d+)?)/).max_of?(&.[1].to_f64)
           end
 
           private def words_in(phrases : Array(JSON::Any)) : Array(Payload)

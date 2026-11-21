@@ -1,7 +1,7 @@
-require "./spec_helper"
-
-# Ports spec/ruby_llm/content_filter_spec.rb @ ruby_llm 2.2.3. The examples that parse provider
+# ported from spec/ruby_llm/content_filter_spec.rb @ ruby_llm 2.2.3. The examples that parse provider
 # responses return with the protocols.
+
+require "./spec_helper"
 
 describe CrystalLLM::ContentFilter do
   it "holds a verdict judged by severity" do

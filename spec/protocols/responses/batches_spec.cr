@@ -23,7 +23,7 @@ private def with_batch_server(batch : String = %({"id": "batch_123", "status": "
     if resource == "/v1/files"
       context.response.content_type = "application/json"
       context.response.print(%({"id": "file_123", "filename": "crystal_llm_batch.jsonl", "purpose": "batch"}))
-    elsif (match = resource.match(/\A\/v1\/files\/(.+)\/content\z/))
+    elsif match = resource.match(/\A\/v1\/files\/(.+)\/content\z/)
       context.response.content_type = "application/jsonl"
       context.response.print(files[match[1]])
     else

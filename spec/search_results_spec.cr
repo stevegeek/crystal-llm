@@ -1,6 +1,6 @@
-require "./spec_helper"
+# ported from spec/ruby_llm/search_results_spec.rb @ ruby_llm 2.2.3.
 
-# Ports spec/ruby_llm/search_results_spec.rb @ ruby_llm 2.2.3.
+require "./spec_helper"
 
 describe CrystalLLM::SearchResults do
   it "accepts a single result as keywords" do

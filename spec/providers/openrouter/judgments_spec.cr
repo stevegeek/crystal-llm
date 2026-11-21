@@ -1,3 +1,6 @@
+# ported from spec/ruby_llm/providers/openrouter/judgments_spec.rb @ ruby_llm 2.2.3.
+# The examples recorded against the live Decisions API are not ported.
+
 require "../../spec_helper"
 require "../../support/openrouter_provider"
 require "../../support/fake_operations"
@@ -31,8 +34,6 @@ private def judge(provider : CrystalLLM::Providers::OpenRouter, input : String =
   provider.judge(input, questions: questions, model: OpenRouterSpec.model(MODEL))
 end
 
-# Ports spec/ruby_llm/providers/openrouter/judgments_spec.rb @ ruby_llm 2.2.3.
-# The examples recorded against the live Decisions API are not ported.
 describe CrystalLLM::Providers::OpenRouter::Judgments do
   it "routes judgments through System One and chats through Chat Completions" do
     judgment = FakeLLM.json(%({"model": #{MODEL.to_json}, "answers": {"urgent": {"type": "noul", "noul": 0.5}}}))

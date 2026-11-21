@@ -1,7 +1,8 @@
-require "./spec_helper"
-
 # ported from spec/ruby_llm/agent_provider_tools_spec.rb @ ruby_llm 2.2.3.
 # Every upstream example is ported.
+
+require "./spec_helper"
+
 module AgentProviderToolsSpec
   class SearchingAgent < CrystalLLM::Agent
     model "claude-haiku-4-5", provider: :anthropic

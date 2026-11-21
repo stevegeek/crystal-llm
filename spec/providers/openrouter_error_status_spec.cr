@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/providers/openrouter_error_status_spec.rb @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 require "../support/openrouter_provider"
 
@@ -10,7 +12,6 @@ private def ask(provider : CrystalLLM::Providers::OpenRouter) : CrystalLLM::Mess
     model: OpenRouterSpec.model("openai/gpt-5.6-luna"))
 end
 
-# Ports spec/ruby_llm/providers/openrouter_error_status_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::OpenRouter do
   describe "#error_status" do
     it "retries an error sent with HTTP 200" do

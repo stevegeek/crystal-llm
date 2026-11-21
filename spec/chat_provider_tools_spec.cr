@@ -1,14 +1,15 @@
+# ported from spec/ruby_llm/chat_provider_tools_spec.rb @ ruby_llm 2.2.3
+# The examples that upstream runs live answer from a local server with the
+# responses upstream recorded for them (see `RecordedChat`); the Vertex AI
+# ones get their access token from a local token endpoint instead of the
+# recorded one.
+
 require "./spec_helper"
 require "./support/chat_helpers"
 require "./protocols/anthropic_helper"
 require "./support/recorded_chat"
 require "./support/vertexai_provider"
 
-# ported from spec/ruby_llm/chat_provider_tools_spec.rb @ ruby_llm 2.2.3
-# The examples that upstream runs live answer from a local server with the
-# responses upstream recorded for them (see `RecordedChat`); the Vertex AI
-# ones get their access token from a local token endpoint instead of the
-# recorded one.
 module ChatProviderToolsSpec
   class Weather < CrystalLLM::Tool
     description "Looks up weather"

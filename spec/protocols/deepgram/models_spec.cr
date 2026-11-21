@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/deepgram/models_spec.rb @ ruby_llm 2.2.3.
+
 require "../deepgram_helper"
 
 # Shaped after the models list response at
@@ -17,7 +19,6 @@ private def parse(body : String = BODY) : Array(CrystalLLM::Model)
   DeepgramSpec.protocol.parse_list_models_response(AudioSpec.response(JSON.parse(body)), "deepgram")
 end
 
-# Ports spec/ruby_llm/protocols/deepgram/models_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Deepgram::Models do
   describe "#models_url" do
     it "lists the models Deepgram serves" do

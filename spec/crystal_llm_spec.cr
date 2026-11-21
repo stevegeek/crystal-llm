@@ -1,10 +1,11 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm_spec.rb @ ruby_llm 2.2.3, with the module-level
 # entry points of lib/ruby_llm.rb that the Chat stage enables (`chat`,
 # `context`, `count_tokens`, `providers`); `render_prompt` and `workflow`
 # are in spec/prompt_spec.cr and spec/workflow_spec.cr.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 describe CrystalLLM do
   it "exposes a VERSION" do
     CrystalLLM::VERSION.should match(/\A\d+\.\d+\.\d+/)

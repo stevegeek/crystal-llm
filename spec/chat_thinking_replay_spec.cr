@@ -1,8 +1,9 @@
+# ported from spec/ruby_llm/chat_thinking_replay_spec.rb @ ruby_llm 2.2.3
+# Every example is ported.
+
 require "./spec_helper"
 require "./support/chat_helpers"
 
-# ported from spec/ruby_llm/chat_thinking_replay_spec.rb @ ruby_llm 2.2.3
-# Every example is ported.
 module ChatThinkingReplaySpec
   ANTHROPIC  = "claude-haiku-4-5"
   GEMINI     = "gemini-2.5-flash"

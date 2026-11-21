@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocol/request_shapes_spec.rb @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 require "../support/fake_provider"
 require "base64"
@@ -78,7 +80,6 @@ private def everything_shown(shape : CrystalLLM::RequestShape) : String
   ([shape.to_s, shape.to_h.to_json] + pieces).join("\n")
 end
 
-# Ports spec/ruby_llm/protocol/request_shapes_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocol::RequestShapes do
   it "measures base64 data in decoded bytes" do
     payload = json_hash({

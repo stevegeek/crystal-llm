@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/providers/vertexai/capabilities_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/vertexai_provider"
 
@@ -5,7 +7,6 @@ private def modalities(input : Array(String), output : Array(String)) : Hash(Str
   CrystalLLM::Support::JSONValue.object(input: input, output: output)
 end
 
-# Ports spec/ruby_llm/providers/vertexai/capabilities_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::VertexAI::Capabilities do
   it "includes documented function calling modes for Gemini 2.5 Flash" do
     capabilities = CrystalLLM::Providers::VertexAI::Capabilities.augment(

@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocol_spec.rb @ ruby_llm 2.2.3.
+
 require "./spec_helper"
 require "./support/fake_provider"
 require "./support/judge_helpers"
@@ -512,7 +514,6 @@ private UNSUPPORTED_CALLS = {
   "extend_cache"  => ->(protocol : CrystalLLM::Protocol) { protocol.extend_cache("name", ttl: 60_i64); nil },
 }
 
-# Ports spec/ruby_llm/protocol_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocol do
   before_each { FakeLLM.register }
 

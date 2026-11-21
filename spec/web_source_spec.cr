@@ -1,7 +1,7 @@
-require "./spec_helper"
-
-# Ports spec/ruby_llm/web_source_spec.rb @ ruby_llm 2.2.3. The examples that read each
+# ported from spec/ruby_llm/web_source_spec.rb @ ruby_llm 2.2.3. The examples that read each
 # provider's payloads return with the protocols; a spec provider stands in.
+
+require "./spec_helper"
 
 # A provider that reads web sources off a message's server tool calls, the
 # way a provider's protocols do.

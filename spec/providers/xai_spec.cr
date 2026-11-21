@@ -1,3 +1,10 @@
+# ported from the xAI examples of spec/ruby_llm/provider_spec.rb,
+# spec/ruby_llm/tokenization_spec.rb, spec/ruby_llm/video_extension_spec.rb,
+# spec/ruby_llm/protocols/files_spec.rb, and the ones that render through xAI in
+# spec/ruby_llm/protocols/chat_completions/{chat,media}_spec.rb,
+# spec/ruby_llm/protocols/responses/{chat,media}_spec.rb, and
+# spec/ruby_llm/providers/openai/responses_spec.rb @ ruby_llm 2.2.3, offline.
+
 require "../spec_helper"
 require "../support/xai_provider"
 
@@ -5,12 +12,6 @@ private def image(resolution : Symbol? = nil) : CrystalLLM::Attachment
   CrystalLLM::Attachment.new(Path[XAISpec.fixture("ruby.png")], resolution: resolution)
 end
 
-# The xAI examples of spec/ruby_llm/provider_spec.rb,
-# spec/ruby_llm/tokenization_spec.rb, spec/ruby_llm/video_extension_spec.rb,
-# spec/ruby_llm/files_spec.rb, and the ones that render through xAI in
-# spec/ruby_llm/protocols/chat_completions/{chat,media}_spec.rb,
-# spec/ruby_llm/protocols/responses/{chat,media}_spec.rb, and
-# spec/ruby_llm/providers/openai/responses_spec.rb @ ruby_llm 2.2.3, offline.
 describe CrystalLLM::Providers::XAI do
   it "registers Responses first, then Chat Completions with batches, and files" do
     protocols = CrystalLLM::Providers::XAI.protocols

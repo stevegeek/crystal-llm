@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/provider_contract_spec.rb @ ruby_llm 2.2.3.
+
 require "./spec_helper"
 require "./support/fake_provider"
 
@@ -39,7 +41,6 @@ private macro it_behaves_like_a_provider(provider_class)
   end
 end
 
-# Ports spec/ruby_llm/provider_contract_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Provider do
   it_behaves_like_a_provider FakeLLM::Provider
   it_behaves_like_a_provider CrystalLLM::Providers::OpenAI

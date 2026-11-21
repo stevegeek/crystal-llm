@@ -1,3 +1,6 @@
+# ported from spec/ruby_llm/protocols/vertexai/research_spec.rb @ ruby_llm 2.2.3. The
+# Interactions API is a local server; the live examples are not ported.
+
 require "../../spec_helper"
 require "../../support/vertexai_provider"
 
@@ -57,8 +60,6 @@ private def find(context : CrystalLLM::Context) : CrystalLLM::ResearchJob
   CrystalLLM::ResearchJob.find("research-job", provider: :vertexai, context: context)
 end
 
-# Ports spec/ruby_llm/protocols/vertexai/research_spec.rb @ ruby_llm 2.2.3. The
-# Interactions API is a local server; the live examples are not ported.
 describe CrystalLLM::Protocols::VertexAI::Research do
   it "submits once with explicit agent identity and MCP, then polls a typed report and exact usage" do
     router = VertexSpec::Router.new.json("POST", /interactions\z/, pending_body)

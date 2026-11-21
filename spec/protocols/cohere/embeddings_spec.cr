@@ -1,3 +1,7 @@
+# ported from spec/ruby_llm/protocols/cohere/embeddings_spec.rb @ ruby_llm 2.2.3.
+# Fixtures follow the request and response examples published at
+# https://docs.cohere.com/reference/embed.
+
 require "base64"
 require "../cohere_helper"
 
@@ -15,9 +19,6 @@ private BODY = <<-JSON
    "texts": ["hello", "goodbye"], "meta": {"billed_units": {"input_tokens": 2}}}
   JSON
 
-# Ports spec/ruby_llm/protocols/cohere/embeddings_spec.rb @ ruby_llm 2.2.3.
-# Fixtures follow the request and response examples published at
-# https://docs.cohere.com/reference/embed.
 describe CrystalLLM::Protocols::Cohere::Embeddings do
   describe "#embedding_url" do
     it "posts to the v2 embed endpoint" do

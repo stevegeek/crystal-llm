@@ -1,8 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-require "./support/openai_provider"
-require "./support/recorded_chat"
-
 # ported from spec/ruby_llm/chat_streaming_spec.rb @ ruby_llm 2.2.3. The live
 # examples that loop over CHAT_MODELS run once against the fake provider, and
 # the error examples also against OpenAI on a local server. "Gemini token
@@ -10,6 +5,12 @@ require "./support/recorded_chat"
 # (spec/fixtures/cassettes/chat) from a local server.
 # Not ported: the "Faraday version 1" / "Faraday version 2" split of the error
 # examples (there is no Faraday; both collapse into one example).
+
+require "./spec_helper"
+require "./support/chat_helpers"
+require "./support/openai_provider"
+require "./support/recorded_chat"
+
 module ChatStreamingSpec
   # What a failed stream answers with: the error as a bare body with a failed
   # status (a chunk), or as an `error` event of a stream that started fine.

@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_fallback_retry_info_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm falls back from Vertex AI to Gemini, whose protocol reads the
 # RetryInfo of a rate limit (`Protocols::Gemini::RetryInfo#retry_delay`).
@@ -9,6 +6,10 @@ require "./support/chat_helpers"
 # Gemini's does, and the fallback is "fake-2", both on one local server that
 # answers each model from its own list. Retry waits are recorded instead of
 # slept, as upstream. Every upstream example is ported.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatFallbackRetryInfoSpec
   class_getter waits = [] of Float64
 

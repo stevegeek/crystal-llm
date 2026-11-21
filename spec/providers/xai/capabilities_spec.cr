@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/providers/xai/capabilities_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/xai_provider"
 
@@ -5,7 +7,6 @@ private def modalities(text : String) : Hash(String, JSON::Any)
   JSON.parse(text).as_h
 end
 
-# Ports spec/ruby_llm/providers/xai/capabilities_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::XAI::Capabilities do
   it "includes documented tool controls for Grok 4.3" do
     capabilities = CrystalLLM::Providers::XAI::Capabilities.augment(

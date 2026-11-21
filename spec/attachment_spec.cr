@@ -1,9 +1,9 @@
-require "./spec_helper"
-require "http/server"
-
-# Ports spec/ruby_llm/attachment_spec.rb @ ruby_llm 2.2.3. Downloads run against a
+# ported from spec/ruby_llm/attachment_spec.rb @ ruby_llm 2.2.3. Downloads run against a
 # server on 127.0.0.1 where the Ruby specs stub requests; the redirect rules are
 # specified with Transport::Connection.
+
+require "./spec_helper"
+require "http/server"
 
 private TEXT_PATH  = File.expand_path("fixtures/ruby.txt", __DIR__)
 private IMAGE_PATH = File.expand_path("fixtures/ruby.png", __DIR__)

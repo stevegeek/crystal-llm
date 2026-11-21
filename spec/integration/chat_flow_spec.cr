@@ -1,3 +1,5 @@
+# Crystal-only: offline end-to-end chat flows through the OpenAI provider.
+
 require "../spec_helper"
 require "../support/openai_provider"
 

@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/agent_mcp_outage_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm stubs `provider.complete`; here the chat runs on the scripted
 # provider, whose record of calls shows it was never asked. The server that
@@ -14,10 +11,14 @@ require "./support/chat_helpers"
 # - "shows and settles the questions of a chat whose MCP servers are down"
 # - "approves the call of a chat whose MCP servers are down"
 # - "reads what the chat page shows while its MCP servers are down"
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module AgentMCPOutageSpec
   class DownTransport < CrystalLLM::MCP::Transport
     def request(message : Message, *, version : String? = nil, timeout : Float64? = nil,
-                headers : Hash(String, String) = {} of String => String, &on_notification : Message ->) : Message
+                headers : Hash(String, String) = {} of String => String, &_on_notification : Message ->) : Message
       raise CrystalLLM::MCP::Error.new("down", response: CrystalLLM::Transport::Response.new(status: 503))
     end
 

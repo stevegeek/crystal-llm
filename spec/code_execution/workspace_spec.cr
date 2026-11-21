@@ -1,7 +1,3 @@
-require "../spec_helper"
-require "../support/code_execution_helpers"
-require "file_utils"
-
 # ported from spec/ruby_llm/code_execution/workspace_spec.rb @ ruby_llm 2.2.3
 # ruby_llm's stubs become real seams: a provider file is an Attachment of
 # an UploadedFile, the store runs ruby_llm reads through `STORE_RUNS` are
@@ -12,6 +8,11 @@ require "file_utils"
 # wrote are `IO::FileDescriptor`s, not `File`s, and a link that already
 # exists raises File::AlreadyExistsError where Ruby raises Errno::EEXIST.
 # Not ported: nothing.
+
+require "../spec_helper"
+require "../support/code_execution_helpers"
+require "file_utils"
+
 module WorkspaceSpec
   alias Workspace = CrystalLLM::CodeExecution::Workspace
 

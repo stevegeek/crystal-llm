@@ -1,6 +1,6 @@
-require "./spec_helper"
+# ported from spec/ruby_llm/server_tool_call_spec.rb @ ruby_llm 2.2.3.
 
-# Ports spec/ruby_llm/server_tool_call_spec.rb @ ruby_llm 2.2.3.
+require "./spec_helper"
 
 describe CrystalLLM::ServerToolCall do
   it "keeps search suggestions out of the hash it is stored as" do

@@ -1,3 +1,5 @@
+# Crystal-only: the `request.crystal_llm` event of Transport::Connection.
+
 require "../spec_helper"
 require "../support/transport_helpers"
 

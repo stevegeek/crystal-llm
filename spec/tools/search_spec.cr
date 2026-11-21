@@ -1,3 +1,5 @@
+# Crystal-only: the `tool_search` tool (Tools::Search) on its own.
+
 require "../spec_helper"
 
 module SearchSpec

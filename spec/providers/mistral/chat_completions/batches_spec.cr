@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/providers/mistral/chat_completions/batches_spec.rb @ ruby_llm 2.2.3.
+
 require "../../../spec_helper"
 require "../../../support/mistral_provider"
 
@@ -19,8 +21,6 @@ private def embedding_line(custom_id : String, rows) : NamedTuple
   {custom_id: custom_id, response: {status_code: 200, body: {model: EMBEDDING_MODEL, data: rows}}}
 end
 
-# Ports spec/ruby_llm/providers/mistral/chat_completions/batches_spec.rb
-# @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::Mistral::ChatCompletions::Batches do
   it "is composed into the provider's chat protocol" do
     CrystalLLM::Providers::Mistral.protocols["chat_completions"].batches?.should be_true

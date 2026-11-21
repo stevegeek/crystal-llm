@@ -1,9 +1,10 @@
+# ported from spec/ruby_llm/providers/mistral/capabilities_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/mistral_provider"
 
 private NO_MODALITIES = {} of String => JSON::Any
 
-# Ports spec/ruby_llm/providers/mistral/capabilities_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::Mistral::Capabilities do
   describe ".augment" do
     it "includes documented structured output for Small 4 and its current alias" do

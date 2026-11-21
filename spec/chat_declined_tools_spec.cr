@@ -1,11 +1,12 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_declined_tools_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm stubs `provider.complete` and `ToolCallState#claim`; these
 # examples script the provider and give the chat a ToolCallState subclass
 # (before the decision is recorded, since the state holds decisions). The
 # upstream `Timeout.timeout(5)` guards are left out.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatDeclinedToolsSpec
   class IssueRefund < CrystalLLM::Tool
     description "Refunds an order"

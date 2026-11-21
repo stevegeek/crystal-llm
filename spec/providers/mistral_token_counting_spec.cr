@@ -1,7 +1,8 @@
+# ported from spec/ruby_llm/providers/mistral_token_counting_spec.rb @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 require "../support/mistral_provider"
 
-# Ports spec/ruby_llm/providers/mistral_token_counting_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::Mistral do
   describe "token counting" do
     it "posts the Responses input to the input-token endpoint" do

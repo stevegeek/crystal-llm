@@ -1,10 +1,11 @@
+# ported from spec/ruby_llm/protocols/cohere/media_spec.rb @ ruby_llm 2.2.3.
+
 require "../cohere_helper"
 
 private def media
   CrystalLLM::Protocols::Cohere::Media
 end
 
-# Ports spec/ruby_llm/protocols/cohere/media_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Cohere::Media do
   describe ".render_content" do
     it "renders text as a text block" do

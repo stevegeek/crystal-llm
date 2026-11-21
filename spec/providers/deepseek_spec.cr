@@ -1,3 +1,5 @@
+# Crystal-only: DeepSeek provider registration and wiring.
+
 # The registration and wiring of the DeepSeek provider. ruby_llm covers
 # these through its shared provider examples and recorded conversations; the
 # dialect itself is in spec/providers/deepseek/.

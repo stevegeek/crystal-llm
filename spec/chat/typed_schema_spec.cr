@@ -1,8 +1,9 @@
+# Crystal-only: typed structured output (`Chat#with_schema(T)`,
+# `Chat#ask_as`), which ruby_llm has no counterpart for.
+
 require "../spec_helper"
 require "../support/chat_helpers"
 
-# Crystal-only: typed structured output (`Chat#with_schema(T)`,
-# `Chat#ask_as`), which ruby_llm has no counterpart for.
 module TypedSchemaSpec
   struct Weather
     include JSON::Serializable

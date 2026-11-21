@@ -1,3 +1,5 @@
+# Crystal-only: parses recorded OpenAI API responses.
+
 # Parses responses the OpenAI API really sent, kept under
 # spec/fixtures/cassettes/openai/ (taken from ruby_llm's recorded cassettes):
 #

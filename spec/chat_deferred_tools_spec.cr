@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_deferred_tools_spec.rb @ ruby_llm 2.2.3
 # Upstream chats on Anthropic, whose Messages API searches tools itself. Here
 # `#deferred_tools` and "requests" chat on OpenAI's Responses API, which does
@@ -9,6 +6,10 @@ require "./support/chat_helpers"
 # and the deferred tool runs through the scripted provider.
 # Not ported: nothing; "does not gate deferral on the model catalog" cannot
 # stub `Model#supports?`, so it chats on a model the catalog does not know.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatDeferredToolsSpec
   class RegularTool < CrystalLLM::Tool
     description "plain tool"

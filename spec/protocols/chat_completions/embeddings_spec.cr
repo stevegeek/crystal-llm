@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/chat_completions/embeddings_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/openai_provider"
 
@@ -13,7 +15,6 @@ private def parse(rows : String, *, text : CrystalLLM::Protocol::EmbeddingInput)
   parse_body(%({"data": #{rows}, "usage": {"prompt_tokens": 8}}), text)
 end
 
-# Ports spec/ruby_llm/protocols/chat_completions/embeddings_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::ChatCompletions::Embeddings do
   describe "#parse_embedding_response" do
     it "raises the error a successful status carried" do
@@ -33,6 +34,14 @@ describe CrystalLLM::Protocols::ChatCompletions::Embeddings do
       embedding.sparse_vectors.should be_nil
       embedding.model.should eq("bge-m3")
       embedding.tokens.input.should eq(8)
+    end
+
+    it "keeps the encoded vectors of encoding_format: base64 as Strings" do
+      embedding = parse(%([{"index": 0, "embedding": "AACAPw=="}, {"index": 1, "embedding": "AAAAQA=="}]),
+        text: %w[Crystal Python])
+
+      embedding.raw_vectors.should eq(["AACAPw==", "AAAAQA=="])
+      expect_raises(CrystalLLM::Error, /encoded vector/) { embedding.vectors }
     end
 
     it "reads the sparse vector BGE-M3 returns as lexical_weights" do

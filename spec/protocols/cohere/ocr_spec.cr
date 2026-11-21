@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/cohere/ocr_spec.rb @ ruby_llm 2.2.3.
+
 require "../cohere_helper"
 
 private MODEL = "parse-v5.0"
@@ -10,7 +12,6 @@ private def parse(body : String) : CrystalLLM::OCR
   protocol.parse_ocr_response(CohereSpec.response(JSON.parse(body)), model: MODEL)
 end
 
-# Ports spec/ruby_llm/protocols/cohere/ocr_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Cohere::OCR do
   it "posts to the v2 parse endpoint" do
     protocol.ocr_url.should eq("v2/parse")

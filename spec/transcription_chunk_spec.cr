@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/transcription_chunk_spec.rb @ ruby_llm 2.2.3
+
 require "./spec_helper"
 
 # ruby_llm specifies the mapping of provider events onto chunk types with

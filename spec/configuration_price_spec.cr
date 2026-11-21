@@ -1,5 +1,3 @@
-require "./spec_helper"
-
 # ported from spec/ruby_llm/configuration_price_spec.rb @ ruby_llm 2.2.3
 # Not ported: none. The two "raises on/without a price" examples overlap
 # spec/configuration_spec.cr ("rejects unknown and missing prices"), which
@@ -12,6 +10,8 @@ require "./spec_helper"
 # configuration; "reads the registry pricing as it is while no price is set"
 # checks the pricing is the registry's own object (no spy on
 # Provider.resolve).
+
+require "./spec_helper"
 
 class CrystalLLM::Models
   # Spec-only: whether the global registry was loaded.

@@ -1,3 +1,6 @@
+# ported from spec/ruby_llm/protocols/elevenlabs/streaming_transcription_spec.rb @ ruby_llm 2.2.3,
+# against a local WebSocket server.
+
 require "base64"
 require "../elevenlabs_helper"
 
@@ -68,8 +71,6 @@ private class Acknowledgements
   end
 end
 
-# Ports spec/ruby_llm/protocols/elevenlabs/streaming_transcription_spec.rb @
-# ruby_llm 2.2.3, against a local WebSocket server.
 describe CrystalLLM::Protocols::ElevenLabs::StreamingTranscription do
   it "appends committed groups and retains their word timestamps" do
     audio = mulaw(25.0)

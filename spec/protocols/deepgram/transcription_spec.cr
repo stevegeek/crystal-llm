@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/deepgram/transcription_spec.rb @ ruby_llm 2.2.3.
+
 require "../deepgram_helper"
 
 private def protocol
@@ -27,7 +29,6 @@ private def parse(body : String = BODY, language : String? = nil) : CrystalLLM::
   protocol.parse_transcription_response(AudioSpec.response(JSON.parse(body)), model: "nova-3", language: language)
 end
 
-# Ports spec/ruby_llm/protocols/deepgram/transcription_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Deepgram::Transcription do
   describe "#transcription_url" do
     it "posts to the listen endpoint with the model in the query" do

@@ -765,15 +765,13 @@ module CrystalLLM
       unsaved = [] of String
       reason = nil
       files.each do |file|
-        begin
-          stored = store.write(file.filename.to_s, file.source.as(IO))
-        rescue error : FileStoreFullError | ArgumentError
-          unsaved << file.filename.to_s
-          reason ||= error.message
-        else
-          saved << stored
-          @written.call(stored)
-        end
+        stored = store.write(file.filename.to_s, file.source.as(IO))
+      rescue error : FileStoreFullError | ArgumentError
+        unsaved << file.filename.to_s
+        reason ||= error.message
+      else
+        saved << stored
+        @written.call(stored)
       end
       notes = {} of String => JSON::Any
       notes["unsaved_files"] = JSON::Any.new(unsaved.map { |path| JSON::Any.new(path) }) if unsaved.any?
@@ -839,17 +837,15 @@ module CrystalLLM
       config = config.call if config.is_a?(Proc)
       status = "failed"
       CrystalLLM.instrument("code_execution.crystal_llm", payload, config: config) do |event|
-        begin
-          value = block.call(event)
-          status = "succeeded"
-          value
-        rescue cancelled : CancelledError
-          status = "cancelled"
-          raise cancelled
-        ensure
-          event["duration"] = (Time.instant - started).total_seconds
-          record_usage(runner, event, config, status)
-        end
+        value = block.call(event)
+        status = "succeeded"
+        value
+      rescue cancelled : CancelledError
+        status = "cancelled"
+        raise cancelled
+      ensure
+        event["duration"] = (Time.instant - started).total_seconds
+        record_usage(runner, event, config, status)
       end
     end
 

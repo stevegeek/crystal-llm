@@ -1,3 +1,15 @@
+# ported from spec/ruby_llm/providers/vertexai/credentials_spec.rb @ ruby_llm 2.2.3,
+# and the Application Default Credentials example of vertexai_spec.rb. The
+# token endpoint is a local server; the key is a throwaway one made for the run.
+#
+# Not ported: the examples about the Faraday default connection a token
+# request goes through (its timeout, its proxy, and the proxy of the
+# environment; here a token request goes through `Transport::Connection.basic`),
+# about credentials that bring a connection of their own (googleauth's
+# external accounts, which are not supported), and about a forked child
+# (`Process.pid` cannot be stubbed; `Support::ProcessCache` forgets its entries
+# in a child, see its spec).
+
 require "../../spec_helper"
 require "../../support/vertexai_provider"
 
@@ -47,17 +59,6 @@ private def form(request : TransportSpec::Request) : URI::Params
   URI::Params.parse(request.body)
 end
 
-# Ports spec/ruby_llm/providers/vertexai/credentials_spec.rb @ ruby_llm 2.2.3,
-# and the Application Default Credentials example of vertexai_spec.rb. The
-# token endpoint is a local server; the key is a throwaway one made for the run.
-#
-# Not ported: the examples about the Faraday default connection a token
-# request goes through (its timeout, its proxy, and the proxy of the
-# environment; here a token request goes through `Transport::Connection.basic`),
-# about credentials that bring a connection of their own (googleauth's
-# external accounts, which are not supported), and about a forked child
-# (`Process.pid` cannot be stubbed; `Support::ProcessCache` forgets its entries
-# in a child, see its spec).
 describe CrystalLLM::Providers::VertexAI::Credentials do
   it "fetches one access token for every provider that shares a service account key" do
     VertexSpec.with_base(unused_handler) do |base|
@@ -200,7 +201,7 @@ describe CrystalLLM::Providers::VertexAI::Credentials do
 
     it "asks the metadata server for the scopes Vertex AI needs" do
       seen = [] of String
-      handler = ->(context : HTTP::Server::Context, count : Int32) do
+      handler = ->(context : HTTP::Server::Context, _count : Int32) do
         request = context.request
         seen << request.resource
         context.response.headers["Metadata-Flavor"] = "Google"

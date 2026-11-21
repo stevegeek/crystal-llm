@@ -1,6 +1,7 @@
+# ported from spec/ruby_llm/tokens_spec.rb @ ruby_llm 2.2.3.
+
 require "./spec_helper"
 
-# Ports spec/ruby_llm/tokens_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Tokens do
   it "keeps fractions in server tool counts, and sums them" do
     tokens = CrystalLLM::Tokens.new(server_tool_use: {"code_execution_seconds" => 1.5})

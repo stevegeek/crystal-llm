@@ -1,5 +1,3 @@
-require "./spec_helper"
-
 # ported from spec/ruby_llm/prompt_spec.rb @ ruby_llm 2.2.3.
 #
 # ruby_llm writes each example's templates to a temporary directory; prompts
@@ -12,6 +10,9 @@ require "./spec_helper"
 # names are checked while compiling, where no regular expression can run
 # away), and "does not leak locals into a partial" (an undeclared local does
 # not compile).
+
+require "./spec_helper"
+
 CrystalLLM::Prompt.add_root "spec/fixtures/prompts/app"
 CrystalLLM::Prompt::Roots << "spec/fixtures/prompts/engine"
 CrystalLLM::Prompt::Roots.push "spec/fixtures/prompts/absent"

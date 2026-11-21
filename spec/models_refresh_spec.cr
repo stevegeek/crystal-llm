@@ -1,3 +1,6 @@
+# ported from the refresh examples of spec/ruby_llm/models/registry_spec.rb and
+# spec/ruby_llm/models_merge_spec.rb @ ruby_llm 2.2.3.
+
 require "./spec_helper"
 require "./support/fake_providers"
 require "file_utils"
@@ -88,8 +91,6 @@ private class NamelessStore < CrystalLLM::Models::Registry::Store
   end
 end
 
-# Ports the refresh examples of spec/ruby_llm/models/registry_spec.rb and
-# spec/ruby_llm/models_merge_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Models do
   describe "#refresh" do
     it "updates models and returns a chainable Models instance" do

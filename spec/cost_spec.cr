@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/cost_spec.rb @ ruby_llm 2.2.3.
+
 require "./spec_helper"
 
 private EPSILON = 0.0000000001
@@ -35,7 +37,6 @@ end
 
 private alias Component = CrystalLLM::Cost::Component
 
-# Ports spec/ruby_llm/cost_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Cost do
   describe "#total" do
     it "calculates input, output, cache read, and cache write costs from normalized token buckets" do
@@ -391,7 +392,7 @@ describe CrystalLLM::Cost do
 
   describe "model resolution" do
     it "prices against a model looked up by id" do
-      id = CrystalLLM.models.find { |model| (model.pricing.text_tokens.input || 0.0) > 0 }.not_nil!.id
+      id = CrystalLLM.models.find! { |model| (model.pricing.text_tokens.input || 0.0) > 0 }.id
       cost(tokens(input: 1_000_000), id).input.not_nil!.should be > 0
     end
 

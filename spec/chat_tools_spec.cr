@@ -1,8 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-require "./support/recorded_chat"
-require "./support/vertexai_provider"
-
 # ported from spec/ruby_llm/chat_tools_spec.rb @ ruby_llm 2.2.3. Each live
 # example that iterates over providers is one example against the fake
 # provider's server, which answers with the tool calls a model would make;
@@ -14,6 +9,12 @@ require "./support/vertexai_provider"
 # `after_tool_result` receives its result. "includes thought signatures for
 # tool calls" runs against a local server that answers with the responses
 # upstream recorded for it (spec/fixtures/cassettes/chat).
+
+require "./spec_helper"
+require "./support/chat_helpers"
+require "./support/recorded_chat"
+require "./support/vertexai_provider"
+
 module ChatToolsSpec
   class_property dice_rolls = 0
 

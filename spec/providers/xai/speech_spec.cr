@@ -1,8 +1,9 @@
+# ported from spec/ruby_llm/providers/xai/speech_spec.rb @ ruby_llm 2.2.3. The
+# live example is replayed against a local server.
+
 require "../../spec_helper"
 require "../../support/xai_provider"
 
-# Ports spec/ruby_llm/providers/xai/speech_spec.rb @ ruby_llm 2.2.3. The
-# live example is replayed against a local server.
 describe CrystalLLM::Providers::XAI::Speech do
   it "rejects timestamp JSON responses before starting an audio stream" do
     expect_raises(ArgumentError, /does not accept with_timestamps/) do

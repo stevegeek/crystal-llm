@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_fallbacks_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm stubs model resolution and each provider's `complete`; here the
 # models "primary-model", "fallback-model", and "second-fallback-model" are
@@ -10,6 +7,10 @@ require "./support/chat_helpers"
 # fallback that cannot be used is a model the registry lacks, or one of a
 # provider without its key (OpenAI). ruby_llm's `Faraday::TimeoutError` is
 # an `IO::TimeoutError`. Every upstream example is ported.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatFallbacksSpec
   # A run that reports one kind of error as an interruption.
   class ClaimLost < Exception

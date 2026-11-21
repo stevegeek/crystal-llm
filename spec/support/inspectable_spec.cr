@@ -1,3 +1,5 @@
+# ported from the Message-free part of spec/ruby_llm/support/inspectable_spec.rb @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 
 private class SpecRecord
@@ -11,7 +13,6 @@ private class SpecRecord
   end
 end
 
-# Ports the Message-free part of spec/ruby_llm/support/inspectable_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Support::Inspectable do
   it "keeps #inspect to one short line without what is not declared" do
     record = SpecRecord.new("assistant", "word " * 50, {"body" => "x" * 10_000}, ["a"])

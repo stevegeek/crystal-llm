@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/gemini/speech_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/gemini_provider"
 
@@ -18,7 +20,6 @@ private def response(body : String) : CrystalLLM::Transport::Response
   GeminiSpec.response(JSON.parse(body))
 end
 
-# Ports spec/ruby_llm/protocols/gemini/speech_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Gemini::Speech do
   describe "#render_speech_payload" do
     it "renders a Gemini single-speaker speech payload" do

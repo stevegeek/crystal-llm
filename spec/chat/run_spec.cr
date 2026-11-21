@@ -1,8 +1,9 @@
+# ported from spec/ruby_llm/chat/run_spec.rb @ ruby_llm 2.2.3. ruby_llm
+# stubs `Accounting::Usage.record`; here a ledger receives what it records.
+
 require "../spec_helper"
 require "../support/chat_helpers"
 
-# ported from spec/ruby_llm/chat/run_spec.rb @ ruby_llm 2.2.3. ruby_llm
-# stubs `Accounting::Usage.record`; here a ledger receives what it records.
 module ChatRunSpec
   class RecordingLedger < CrystalLLM::Accounting::Usage::Ledger
     getter entries = [] of CrystalLLM::Accounting::Usage::Entry

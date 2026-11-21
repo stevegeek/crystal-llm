@@ -1,6 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_owner_spec.rb @ ruby_llm 2.2.3. ruby_llm
 # stubs `provider.complete` and `provider.compact`; here a provider whose
 # `complete` and `compact` answer through a Proc does, and owners are
@@ -8,6 +5,10 @@ require "./support/chat_helpers"
 # Symbols. The deprecation is read from the log, where ruby_llm stubs
 # the deprecator. "attributes the converters a render runs to the owner"
 # renders on a provider that cannot take a Word file, as Anthropic cannot.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatOwnerSpec
   class Person
     include CrystalLLM::Accounting::Usage::Owner

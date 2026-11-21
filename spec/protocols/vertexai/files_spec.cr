@@ -1,3 +1,8 @@
+# ported from spec/ruby_llm/protocols/vertexai/files_spec.rb @ ruby_llm 2.2.3. Cloud
+# Storage is served by a local server speaking its JSON API, where ruby_llm
+# stubs the google-cloud-storage client. files_storage_clients_spec.rb, about
+# that gem's client cache, has no counterpart.
+
 require "../../spec_helper"
 require "../../support/vertexai_provider"
 
@@ -19,10 +24,6 @@ private def io(text : String) : IO::Memory
   IO::Memory.new(text)
 end
 
-# Ports spec/ruby_llm/protocols/vertexai/files_spec.rb @ ruby_llm 2.2.3. Cloud
-# Storage is served by a local server speaking its JSON API, where ruby_llm
-# stubs the google-cloud-storage client. files_storage_clients_spec.rb, about
-# that gem's client cache, has no counterpart.
 describe CrystalLLM::Protocols::VertexAI::Files do
   describe "#upload" do
     it "writes the file under the configured prefix" do

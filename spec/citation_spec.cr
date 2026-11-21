@@ -1,6 +1,6 @@
-require "./spec_helper"
+# ported from spec/ruby_llm/citation_spec.rb @ ruby_llm 2.2.3.
 
-# Ports spec/ruby_llm/citation_spec.rb @ ruby_llm 2.2.3.
+require "./spec_helper"
 
 private def full_citation : CrystalLLM::Citation
   CrystalLLM::Citation.new(

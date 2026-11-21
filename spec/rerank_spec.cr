@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/rerank_spec.rb @ ruby_llm 2.2.3
+
 require "./spec_helper"
 require "./support/fake_operations"
 

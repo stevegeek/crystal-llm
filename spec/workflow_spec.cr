@@ -1,5 +1,3 @@
-require "./spec_helper"
-
 # ported from spec/ruby_llm/workflow_spec.rb @ ruby_llm 2.2.3.
 #
 # Crystal fibers do not inherit fiber storage, so the examples of child
@@ -7,6 +5,9 @@ require "./spec_helper"
 # chat's concurrent tools do; a fiber started without it sees no workflow
 # (Ruby's `Fiber.new(storage: nil)`). Missing blocks do not compile, so
 # "rejects empty names and missing blocks" keeps only the empty names.
+
+require "./spec_helper"
+
 module WorkflowSpec
   def self.instrument(name : String, context : CrystalLLM::Context, **attributes) : Nil
     CrystalLLM::Support::Instrumentation.instrument(name, **attributes, config: context.config)
@@ -32,12 +33,10 @@ module WorkflowSpec
     snapshot = CrystalLLM::Support::FiberStorage.snapshot
     done = Channel(Exception?).new
     spawn do
-      begin
-        CrystalLLM::Support::FiberStorage.inherit(snapshot) { block.call }
-        done.send(nil)
-      rescue error
-        done.send(error)
-      end
+      CrystalLLM::Support::FiberStorage.inherit(snapshot) { block.call }
+      done.send(nil)
+    rescue error
+      done.send(error)
     end
     done.receive.try { |error| raise error }
   end

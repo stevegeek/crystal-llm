@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocol/binary_streaming_spec.rb @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 require "../support/fake_provider"
 require "./streaming_support"
@@ -16,7 +18,6 @@ private def speak(provider : FakeLLM::Provider) : CrystalLLM::Speech
   speak(provider) { |_chunk| raise "No audio should be delivered" }
 end
 
-# Ports spec/ruby_llm/protocol/binary_streaming_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocol::BinaryStreaming do
   before_each { FakeLLM.register }
 

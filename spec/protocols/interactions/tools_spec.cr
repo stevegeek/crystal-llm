@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/interactions/tools_spec.rb @ ruby_llm 2.2.3.
+
 require "../interactions_helper"
 
 private def j(text : String) : JSON::Any
@@ -12,7 +14,6 @@ private def call(arguments : String?) : CrystalLLM::ToolCall
   CrystalLLM::Protocols::Interactions::Tools.parse_interaction_calls([JSON::Any.new(step)])["c1"]
 end
 
-# Ports spec/ruby_llm/protocols/interactions/tools_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::Interactions::Tools do
   describe ".parse_interaction_calls" do
     it "parses a JSON object string" do

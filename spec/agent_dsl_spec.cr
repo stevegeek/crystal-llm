@@ -1,5 +1,3 @@
-require "./spec_helper"
-
 # ported from spec/ruby_llm/agent_dsl_spec.rb @ ruby_llm 2.2.3. Each
 # upstream `Class.new(RubyLLM::Agent)` is a named class; declarations an
 # example makes at run time are made on a class of its own. Chats are built
@@ -30,6 +28,9 @@ require "./spec_helper"
 # built with the resolved context" (both stub methods on objects at run
 # time), and "falls back to a generic directory for anonymous agents"
 # (every Crystal class has a name).
+
+require "./spec_helper"
+
 module AgentDSLSpec
   class EchoTool < CrystalLLM::Tool
     description "Echoes"

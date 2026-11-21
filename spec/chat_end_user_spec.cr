@@ -1,7 +1,8 @@
-require "./spec_helper"
-
 # ported from spec/ruby_llm/chat_end_user_spec.rb @ ruby_llm 2.2.3. Each
 # example renders on the provider upstream names, with a placeholder key.
+
+require "./spec_helper"
+
 module ChatEndUserSpec
   MODEL = "gpt-5.4-nano"
 

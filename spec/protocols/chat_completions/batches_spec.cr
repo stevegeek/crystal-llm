@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocols/chat_completions/batches_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/openai_provider"
 
@@ -18,7 +20,6 @@ private def uploaded_line(upload : TransportSpec::Request) : JSON::Any
   JSON.parse(upload.body.lines.find!(&.starts_with?("{")))
 end
 
-# Ports spec/ruby_llm/protocols/chat_completions/batches_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocols::ChatCompletions::Batches do
   it "is composed into the provider's chat_completions protocol" do
     CrystalLLM::Providers::OpenAI.protocols["chat_completions"].batches?.should be_true

@@ -1,3 +1,5 @@
+# Crystal-only: the Thinking value and Thinking::Config.
+
 require "./spec_helper"
 
 describe CrystalLLM::Thinking do

@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocol/streaming_failures_spec.rb @ ruby_llm 2.2.3.
+
 require "../spec_helper"
 require "../support/fake_provider"
 require "./streaming_support"
@@ -9,7 +11,6 @@ private def one_chunk : FakeLLM::Reply
   FakeLLM.stream({model: "fake-1", content: "hi"}, done: false)
 end
 
-# Ports spec/ruby_llm/protocol/streaming_failures_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocol::Streaming do
   before_each { FakeLLM.register }
 

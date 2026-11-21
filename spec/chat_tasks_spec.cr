@@ -1,10 +1,11 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_tasks_spec.rb @ ruby_llm 2.2.3. ruby_llm
 # stubs `provider.complete`; these examples script the provider instead.
 # The tool reads the approvals and records its resumes through class
 # properties, and `resume` receives the arguments as a Hash.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatTasksSpec
   class_property approvals = {} of Int64 => Bool
   class_property resumes = [] of {Hash(String, JSON::Any), Hash(String, JSON::Any)}

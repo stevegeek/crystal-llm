@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/protocol_file_preprocessing_spec.rb @ ruby_llm 2.2.3.
+
 require "./spec_helper"
 require "./support/fake_provider"
 
@@ -173,7 +175,6 @@ private def not_found(message : String = "Not found", body : String = "") : Crys
   CrystalLLM::Error.new(message, response: http_response(404, body))
 end
 
-# Ports spec/ruby_llm/protocol_file_preprocessing_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Protocol do
   before_each do
     CrystalLLM::Provider.register(:fake, ProtocolSpecUploadProvider)

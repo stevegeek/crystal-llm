@@ -1,3 +1,5 @@
+# Crystal-only: CrystalLLM::Schema, the in-tree port of the schematist DSL.
+
 require "./spec_helper"
 
 module SchemaSpec

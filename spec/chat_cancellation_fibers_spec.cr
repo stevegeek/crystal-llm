@@ -1,12 +1,13 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
-# ported from spec/ruby_llm/chat_cancellation_fibers_spec.rb @ ruby_llm
-# 2.2.3. ruby_llm's tools start a child Fiber or an Async task, which inherit
+# ported from spec/ruby_llm/chat_cancellation_fibers_spec.rb @ ruby_llm 2.2.3.
+# ruby_llm's tools start a child Fiber or an Async task, which inherit
 # the fiber storage, and another thread cancels the chat. Here the tools spawn
 # a child fiber that carries the storage across with
 # `Support::FiberStorage.snapshot` / `.inherit`, as PORTING.md asks of code
 # that spawns fibers, and another fiber cancels the chat.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatCancellationFibersSpec
   class_property ready = Channel(Nil).new(1)
   class_property release = Channel(Nil).new(1)

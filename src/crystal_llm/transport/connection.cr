@@ -353,14 +353,12 @@ module CrystalLLM
         }
 
         CrystalLLM.instrument("request.crystal_llm", payload, config: @config) do |event|
-          begin
-            response = ReleaseRequest.release(LogFormatter.with_config(@config) { block.call })
-            event["status"] = response.status
-            response
-          rescue error : Error
-            ReleaseRequest.release(error.response)
-            raise error
-          end
+          response = ReleaseRequest.release(LogFormatter.with_config(@config) { block.call })
+          event["status"] = response.status
+          response
+        rescue error : Error
+          ReleaseRequest.release(error.response)
+          raise error
         end
       end
 

@@ -1,7 +1,3 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-require "./support/recorded_chat"
-
 # ported from spec/ruby_llm/chat_thinking_spec.rb @ ruby_llm 2.2.3
 # The OpenAI, Moonshot, Anthropic, Gemini, Bedrock, and OpenRouter examples
 # render through those providers; the live "with extended thinking" examples
@@ -9,6 +5,11 @@ require "./support/recorded_chat"
 # and keeps from its answers. The other live examples run against a local
 # server that answers with the responses upstream recorded for them
 # (spec/fixtures/cassettes/chat). Every example is ported.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+require "./support/recorded_chat"
+
 module ChatThinkingSpec
   def self.openai_chat(model : String = "gpt-5.2", *, assume_model_exists : Bool = false) : CrystalLLM::Chat
     CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
@@ -415,7 +416,7 @@ describe CrystalLLM::Chat do
         response = chat.ask("What is the weather in Berlin? Use the reasoning_weather tool.")
 
         response.content.presence.should_not be_nil
-        tool_call_message = chat.messages.find(&.tool_call?).not_nil!
+        tool_call_message = chat.messages.find!(&.tool_call?)
         raw_reasoning = tool_call_message.raw_reasoning.not_nil!
         raw_reasoning.as_a.should_not be_empty
         raw_reasoning[0].as_h.keys.should contain("format")
@@ -434,7 +435,7 @@ describe CrystalLLM::Chat do
         response = chat.ask("What is the weather in Berlin? Use the reasoning_weather tool.") { |_chunk| }
 
         response.content.presence.should_not be_nil
-        tool_call_message = chat.messages.find(&.tool_call?).not_nil!
+        tool_call_message = chat.messages.find!(&.tool_call?)
         raw_reasoning = tool_call_message.raw_reasoning.not_nil!
         raw_reasoning.as_a.should_not be_empty
         raw_reasoning.as_a.any? { |detail| detail["signature"]?.try(&.raw) }.should be_true

@@ -1,3 +1,5 @@
+# Crystal-only: HTTP, HTTPS, and SOCKS5 proxies (Transport::Proxy).
+
 require "../spec_helper"
 require "../support/transport_helpers"
 

@@ -1,3 +1,5 @@
+# ported from spec/ruby_llm/providers/mistral/speech_spec.rb @ ruby_llm 2.2.3.
+
 require "../../spec_helper"
 require "../../support/mistral_provider"
 
@@ -6,7 +8,6 @@ private DELTA = {type: "speech.audio.delta", audio_data: Base64.strict_encode(AU
 private DONE  = {type: "speech.audio.done", usage: {prompt_tokens: 4, completion_tokens: 16}}
 private MODEL = MistralSpec.model("voxtral-mini-tts-latest")
 
-# Ports spec/ruby_llm/providers/mistral/speech_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Providers::Mistral::Speech do
   describe "#stream_speech" do
     it "decodes audio events and retains completion usage" do

@@ -1,3 +1,5 @@
+# Crystal-only: Model::Pricing.
+
 require "../spec_helper"
 
 describe CrystalLLM::Model::Pricing do

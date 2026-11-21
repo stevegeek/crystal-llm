@@ -1,29 +1,30 @@
-require "./spec_helper"
-require "./support/chat_helpers"
-
 # ported from spec/ruby_llm/chat_exclusive_tools_spec.rb @ ruby_llm 2.2.3.
 # Crystal runs tool calls on fibers only, so the examples run once, with
 # `concurrency: :fibers`, where ruby_llm runs them with threads and with
 # fibers. The tool that pauses on a task reads whether it finished from a
 # class property.
+
+require "./spec_helper"
+require "./support/chat_helpers"
+
 module ChatExclusiveToolsSpec
   class_getter log = [] of {String, String}
   class_property? finished = false
 
   macro logged_tool(class_name, name, alone = false, approval = false)
-    class {{class_name.id}} < CrystalLLM::Tool
+    class {{ class_name.id }} < CrystalLLM::Tool
       {% if alone %}exclusive{% end %}
       {% if approval %}requires_approval{% end %}
 
       def self.tool_name : String
-        {{name}}
+        {{ name }}
       end
 
       def execute
-        ChatExclusiveToolsSpec.log << {"start", {{name}}}
+        ChatExclusiveToolsSpec.log << {"start", {{ name }}}
         sleep 20.milliseconds
-        ChatExclusiveToolsSpec.log << {"finish", {{name}}}
-        {{name}}
+        ChatExclusiveToolsSpec.log << {"finish", {{ name }}}
+        {{ name }}
       end
     end
   end
