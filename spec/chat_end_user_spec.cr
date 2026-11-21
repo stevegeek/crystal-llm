@@ -1,15 +1,7 @@
 require "./spec_helper"
-require "./support/chat_helpers"
-require "./support/openai_provider"
 
-# ported from spec/ruby_llm/chat_end_user_spec.rb @ ruby_llm 2.2.3. The
-# OpenAI examples render through the OpenAI provider; the fake provider maps
-# the identifier to `user`, and an OpenAI-compatible service that is not
-# OpenAI stands for a provider without an equivalent field.
-# Not ported: "maps to metadata.user_id on Anthropic", "maps to user_id on
-# DeepSeek", and "maps to user on OpenRouter" (those providers are not used
-# by these specs); "drops the identifier for providers without an equivalent
-# field" runs on the OpenAI-compatible service instead of Gemini.
+# ported from spec/ruby_llm/chat_end_user_spec.rb @ ruby_llm 2.2.3. Each
+# example renders on the provider upstream names, with a placeholder key.
 module ChatEndUserSpec
   MODEL = "gpt-5.4-nano"
 
@@ -17,6 +9,27 @@ module ChatEndUserSpec
     CrystalLLM.config.openai_api_key = "test-key"
     CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
     CrystalLLM.chat(model: MODEL, provider: :openai, protocol: protocol)
+  end
+
+  # A chat on *provider* with a placeholder key, for examples that only
+  # render.
+  def self.chat_on(provider : Symbol, model : String) : CrystalLLM::Chat
+    config = CrystalLLM.config
+    case provider
+    when :anthropic
+      CrystalLLM::Provider.register(:anthropic, CrystalLLM::Providers::Anthropic)
+      config.anthropic_api_key = "test-key"
+    when :deepseek
+      CrystalLLM::Provider.register(:deepseek, CrystalLLM::Providers::DeepSeek)
+      config.deepseek_api_key = "test-key"
+    when :openrouter
+      CrystalLLM::Provider.register(:openrouter, CrystalLLM::Providers::OpenRouter)
+      config.openrouter_api_key = "test-key"
+    when :gemini
+      CrystalLLM::Provider.register(:gemini, CrystalLLM::Providers::Gemini)
+      config.gemini_api_key = "test-key"
+    end
+    CrystalLLM.chat(model: model, provider: provider)
   end
 
   def self.render_with_identifier(chat : CrystalLLM::Chat, identifier : String = "user-123") : Hash(String, JSON::Any)
@@ -65,18 +78,26 @@ describe CrystalLLM::Chat do
       payload["safety_identifier"].should eq("user-123")
     end
 
-    it "maps to user on the fake provider" do
-      payload = ChatEndUserSpec.render_with_identifier(ChatSpec.chat)
+    it "maps to metadata.user_id on Anthropic" do
+      payload = ChatEndUserSpec.render_with_identifier(ChatEndUserSpec.chat_on(:anthropic, "claude-haiku-4-5"))
+
+      payload["metadata"]["user_id"].should eq("user-123")
+    end
+
+    it "maps to user_id on DeepSeek" do
+      payload = ChatEndUserSpec.render_with_identifier(ChatEndUserSpec.chat_on(:deepseek, "deepseek-v4-flash"))
+
+      payload["user_id"].should eq("user-123")
+    end
+
+    it "maps to user on OpenRouter" do
+      payload = ChatEndUserSpec.render_with_identifier(ChatEndUserSpec.chat_on(:openrouter, "claude-haiku-4-5"))
 
       payload["user"].should eq("user-123")
     end
 
     it "drops the identifier for providers without an equivalent field" do
-      CrystalLLM.config.compatible_api_key = "test-key"
-      CrystalLLM::Provider.register(:compatible, OpenAISpec::Compatible)
-      chat = CrystalLLM.chat(model: "compatible-1", provider: :compatible, assume_model_exists: true)
-
-      payload = ChatEndUserSpec.render_with_identifier(chat)
+      payload = ChatEndUserSpec.render_with_identifier(ChatEndUserSpec.chat_on(:gemini, "gemini-2.5-flash"))
 
       payload.to_json.should_not contain("user-123")
     end

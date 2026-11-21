@@ -5,8 +5,8 @@ require "./support/chat_helpers"
 # runs tool calls on fibers only, so `concurrency: :threads` is
 # `concurrency: :fibers`.
 # Not ported: "refuses 1.5", "refuses \"4\"", "refuses :many" and "refuses true"
-# (`workers:` takes an Int, so these are compile errors in Crystal); "sets the
-# limit from an agent" (waits on Agent).
+# (`workers:` takes an Int, so these are compile errors in Crystal). The agent
+# declares "scripted-1" where ruby_llm's runs on the default model.
 module ChatToolWorkersSpec
   class_property now = 0
   class_property peak = 0
@@ -41,6 +41,11 @@ module ChatToolWorkersSpec
 
   def self.answer : CrystalLLM::Message
     CrystalLLM::Message.new(role: :assistant, content: "done", input_tokens: 1, output_tokens: 1)
+  end
+
+  class WorkersAgent < CrystalLLM::Agent
+    model "scripted-1"
+    tool_options concurrency: :fibers, workers: 3
   end
 end
 
@@ -98,6 +103,14 @@ describe CrystalLLM::Chat do
           ChatToolWorkersSpec.chat.with_tool_options(workers: value)
         end
       end
+    end
+
+    it "sets the limit from an agent" do
+      ChatSpec.script
+      options = ChatToolWorkersSpec::WorkersAgent.new.chat.tool_options
+
+      options[:concurrency].should eq("fibers")
+      options[:workers].should eq(3)
     end
   end
 end

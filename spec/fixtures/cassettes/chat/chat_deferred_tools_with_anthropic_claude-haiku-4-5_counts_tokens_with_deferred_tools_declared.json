@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.anthropic.com/v1/messages/count_tokens",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"input_tokens\":698}"
+  }
+]

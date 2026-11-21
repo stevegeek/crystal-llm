@@ -2,6 +2,7 @@
 require "./open_telemetry/api"
 require "./open_telemetry/attributes"
 require "./open_telemetry/content"
+require "./open_telemetry/providers"
 
 module CrystalLLM
   # Optional OpenTelemetry tracing through CrystalLLM's instrumentation
@@ -14,7 +15,9 @@ module CrystalLLM
   # Divergence from ruby_llm: ruby_llm loads the opentelemetry-api gem on
   # `enable` and traces through its global tracer provider. CrystalLLM
   # depends on no tracing library; `tracer_provider` is an adapter the
-  # application writes over its own (see `OpenTelemetry::TracerProvider`).
+  # application writes over its own (see `OpenTelemetry::TracerProvider`),
+  # or one of the ready ones: `NoopTracerProvider` and
+  # `InMemoryTracerProvider`, which records finished spans.
   # Without one, `enable` subscribes and records nothing, as the API does in
   # Ruby with no SDK. The tracer's scope is named "crystal_llm".
   class OpenTelemetry < Instrumenter

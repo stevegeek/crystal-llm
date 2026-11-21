@@ -5,12 +5,11 @@ require "./support/chat_helpers"
 # ruby_llm stubs the model's context window and `provider.complete`; here
 # the chat runs on a scripted model whose registry entry has the window
 # (or none), and the scripted provider records what it is sent.
+# The agents declare that model, where ruby_llm's run on the default one,
+# and their `window` input is typed (`Int32?`), since a nil JSON::Any input
+# would be truthy.
 # Not ported:
-# - "is taken by the Agent macro", every example of "the Agent macro with a
-#   block", and "applies to an agent", "gives way to an agent's own
-#   budget", "turns off for an agent given nil", "turns off for an existing
-#   chat an agent given nil takes", and the agent half of "gives chats and
-#   agents no budget": need Agent.
+# - "takes options or a block, not both": a compile error in Crystal.
 # - "rejects fields it cannot change": `Message#with` takes typed keywords,
 #   so an unknown field does not compile.
 module ChatContextBudgetSpec
@@ -99,6 +98,53 @@ module ChatContextBudgetSpec
 
   def self.context_warnings(log : String) : Array(String)
     log.lines.select(&.includes?("context budget"))
+  end
+
+  class PlainAgent < CrystalLLM::Agent
+    model "budget-1"
+  end
+
+  class WindowAgent < CrystalLLM::Agent
+    model "budget-1"
+    context_budget window: 10_000, per_request: 0.7
+  end
+
+  class BlockAgent < CrystalLLM::Agent
+    model "budget-1"
+    inputs window : Int32?
+    context_budget { {window: window, per_request: 0.7} if window }
+  end
+
+  class BlockChildAgent < BlockAgent
+  end
+
+  class SeeingAgent < CrystalLLM::Agent
+    model "budget-1"
+    class_property seen : String?
+    context_budget do
+      SeeingAgent.seen = chat.model.id
+      {per_request: 0.7}
+    end
+  end
+
+  class CheckedAgent < CrystalLLM::Agent
+    model "budget-1"
+    context_budget { {per_request: 2} }
+  end
+
+  class OwnBudgetAgent < CrystalLLM::Agent
+    model "budget-1"
+    context_budget per_request: 0.5
+  end
+
+  class NilBudgetAgent < CrystalLLM::Agent
+    model "budget-1"
+    context_budget nil
+  end
+
+  class NilBlockBudgetAgent < CrystalLLM::Agent
+    model "budget-1"
+    context_budget { nil }
   end
 end
 
@@ -373,6 +419,64 @@ describe CrystalLLM::Chat do
 
       expect_raises(ArgumentError, /per_result/) { chat.with_context_budget(window: 10_000) }
     end
+
+    it "is taken by the Agent macro" do
+      ChatContextBudgetSpec.chat(nil)
+
+      ChatContextBudgetSpec::WindowAgent.chat.context_budget
+        .should eq(ChatContextBudgetSpec.budget(window: 10_000, per_request: 0.7))
+    end
+  end
+
+  describe "the Agent macro with a block" do
+    it "evaluates it for each chat, with the inputs in scope" do
+      ChatContextBudgetSpec.chat
+
+      ChatContextBudgetSpec::BlockAgent.chat(window: 10_000).context_budget
+        .should eq(ChatContextBudgetSpec.budget(window: 10_000, per_request: 0.7))
+      ChatContextBudgetSpec::BlockAgent.new(window: 20_000).chat.context_budget
+        .should eq(ChatContextBudgetSpec.budget(window: 20_000, per_request: 0.7))
+    end
+
+    it "sets no budget when the block returns nil" do
+      ChatContextBudgetSpec.chat
+
+      ChatContextBudgetSpec::BlockAgent.chat(window: nil).context_budget.should be_nil
+    end
+
+    it "clears the budget of an existing chat when the block returns nil" do
+      existing = ChatContextBudgetSpec.chat.with_context_budget(per_request: 0.5)
+
+      ChatContextBudgetSpec::BlockAgent.new(chat: existing, window: nil).chat.context_budget.should be_nil
+    end
+
+    it "leaves the budget of an existing chat alone when the agent declares none" do
+      existing = ChatContextBudgetSpec.chat.with_context_budget(per_request: 0.5)
+
+      ChatContextBudgetSpec::PlainAgent.new(chat: existing).chat.context_budget
+        .should eq(ChatContextBudgetSpec.budget(per_request: 0.5))
+    end
+
+    it "sees the chat, so it can read the model the agent ended up on" do
+      ChatContextBudgetSpec.chat
+      agent = ChatContextBudgetSpec::SeeingAgent
+
+      agent.chat.context_budget.should eq(ChatContextBudgetSpec.budget(per_request: 0.7))
+      agent.seen.should eq(agent.chat.model.id)
+    end
+
+    it "is inherited by subclasses" do
+      ChatContextBudgetSpec.chat
+
+      ChatContextBudgetSpec::BlockChildAgent.chat(window: 10_000).context_budget
+        .should eq(ChatContextBudgetSpec.budget(window: 10_000, per_request: 0.7))
+    end
+
+    it "checks what the block returns" do
+      ChatContextBudgetSpec.chat
+
+      expect_raises(ArgumentError, /per_request/) { ChatContextBudgetSpec::CheckedAgent.chat }
+    end
   end
 
   describe "a budget without a known window" do
@@ -445,11 +549,26 @@ describe CrystalLLM::Chat do
       chat.messages.find!(&.tool_result?).content.not_nil!.size.should be < 100_000
     end
 
+    it "applies to an agent" do
+      CrystalLLM.config.context_budget = {per_result: 0.25, per_request: 0.7}
+      ChatContextBudgetSpec.chat
+
+      ChatContextBudgetSpec::PlainAgent.chat.context_budget.should eq(configured)
+    end
+
     it "gives way to a chat's own budget" do
       CrystalLLM.config.context_budget = {per_result: 0.25, per_request: 0.7}
       chat = ChatContextBudgetSpec.chat
 
       chat.with_context_budget(per_request: 0.5).context_budget
+        .should eq(ChatContextBudgetSpec.budget(per_request: 0.5))
+    end
+
+    it "gives way to an agent's own budget" do
+      CrystalLLM.config.context_budget = {per_result: 0.25, per_request: 0.7}
+      ChatContextBudgetSpec.chat
+
+      ChatContextBudgetSpec::OwnBudgetAgent.chat.context_budget
         .should eq(ChatContextBudgetSpec.budget(per_request: 0.5))
     end
 
@@ -463,6 +582,21 @@ describe CrystalLLM::Chat do
 
       chat.context_budget.should be_nil
       chat.messages.find!(&.tool_result?).content.not_nil!.size.should eq(100_000)
+    end
+
+    it "turns off for an agent given nil" do
+      CrystalLLM.config.context_budget = {per_result: 0.25, per_request: 0.7}
+      ChatContextBudgetSpec.chat
+
+      ChatContextBudgetSpec::NilBudgetAgent.chat.context_budget.should be_nil
+      ChatContextBudgetSpec::NilBlockBudgetAgent.chat.context_budget.should be_nil
+    end
+
+    it "turns off for an existing chat an agent given nil takes" do
+      CrystalLLM.config.context_budget = {per_result: 0.25, per_request: 0.7}
+      chat = ChatContextBudgetSpec.chat
+
+      ChatContextBudgetSpec::NilBudgetAgent.new(chat: chat).chat.context_budget.should be_nil
     end
 
     it "keeps to a context's own setting" do
@@ -507,6 +641,7 @@ describe CrystalLLM::Chat do
     context "when left unset" do
       it "gives chats and agents no budget" do
         ChatContextBudgetSpec.chat.context_budget.should be_nil
+        ChatContextBudgetSpec::PlainAgent.chat.context_budget.should be_nil
       end
     end
   end

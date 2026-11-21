@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.anthropic.com/v1/messages",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"claude-haiku-4-5-20251001\",\"id\":\"msg_011Ch9vsKzf9R2vPirhyV9vL\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"citations\":[{\"type\":\"page_location\",\"cited_text\":\"Sample PDF\\r\\nThis is a simple PDF file. \",\"document_index\":0,\"document_title\":\"sample.pdf\",\"start_page_number\":1,\"end_page_number\":2}],\"type\":\"text\",\"text\":\"The document is a simple PDF file\"},{\"type\":\"text\",\"text\":\", and \"},{\"citations\":[{\"type\":\"page_location\",\"cited_text\":\"Sample PDF\\r\\nThis is a simple PDF file. Fun fun fun.\\r\\n\",\"document_index\":0,\"document_title\":\"sample.pdf\",\"start_page_number\":1,\"end_page_number\":2}],\"type\":\"text\",\"text\":\"it contains the title \\\"Sample PDF\\\" followed by the text \\\"This is a simple PDF file. Fun fun fun.\\\"\"},{\"type\":\"text\",\"text\":\"\\n\\nThe remainder of the document consists of \"},{\"citations\":[{\"type\":\"page_location\",\"cited_text\":\"Lorem ipsum dolor sit amet, consectetuer adipiscing elit. \",\"document_index\":0,\"document_title\":\"sample.pdf\",\"start_page_number\":1,\"end_page_number\":2}],\"type\":\"text\",\"text\":\"Lorem ipsum placeholder text\"},{\"type\":\"text\",\"text\":\", which continues throughout the page with various Latin-derived filler content commonly used in design and publishing mockups.\"}],\"container\":null,\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":4250,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":124,\"service_tier\":\"standard\",\"inference_geo\":\"not_available\",\"speed\":\"standard\"},\"diagnostics\":null}"
+  }
+]

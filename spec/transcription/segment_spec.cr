@@ -30,6 +30,7 @@ describe CrystalLLM::Transcription::Segment do
     segment.has_key?("id").should be_true
     segment.key?(:text).should be_true
     segment.to_h["start"].should eq(1.5)
+    segment.to_hash.should eq(segment.to_h)
     segment.key?("missing").should be_false
   end
 

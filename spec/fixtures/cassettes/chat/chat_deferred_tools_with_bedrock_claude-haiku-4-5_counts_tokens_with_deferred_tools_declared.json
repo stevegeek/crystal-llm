@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://bedrock-runtime.<AWS_REGION>.amazonaws.com/model/anthropic.claude-haiku-4-5-20251001-v1:0/count-tokens",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"inputTokens\":715}"
+  }
+]

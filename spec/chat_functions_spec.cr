@@ -3,8 +3,9 @@ require "./support/chat_helpers"
 
 # ported from spec/ruby_llm/chat_functions_spec.rb @ ruby_llm 2.2.3. Chats
 # are built on the fake provider ("fake-1" stands for the default and for
-# `model_for(:openai, :temperature)`, "fake-2" for `model_for(:anthropic)`);
-# the request payload examples render on OpenAI. Crystal's tool concurrency
+# `model_for(:openai, :temperature)`) except those of "#with_model", which
+# use OpenAI and Anthropic as upstream does; the request payload examples
+# render on OpenAI. Crystal's tool concurrency
 # is fibers, so `concurrency: true` reads "fibers" where ruby_llm reads
 # `:threads`, and the `:threads` half of "accepts explicit tool concurrency
 # modes" is not ported. `chat.each` without a block returns no Enumerator in
@@ -12,9 +13,7 @@ require "./support/chat_helpers"
 # warnings of `map` and `each` instead. Instance variables ruby_llm reads
 # with `instance_variable_get` are read through their getters, and
 # `@protocol`, which has none, through the `protocol:` the provider receives (the
-# scripted provider's own protocol, `:chat`, stands for `:chat_completions`). Not ported:
-# "sends the temperature you set even when the registry marks the model as
-# rejecting it" (needs Anthropic).
+# scripted provider's own protocol, `:chat`, stands for `:chat_completions`).
 module ChatFunctionsSpec
   class Tool1 < CrystalLLM::Tool
     def self.tool_name : String
@@ -48,6 +47,16 @@ module ChatFunctionsSpec
     CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
     CrystalLLM.config.openai_api_key = "test-key"
     CrystalLLM.chat(model: model, provider: :openai, protocol: protocol)
+  end
+
+  # A chat on the registry's OpenAI or Anthropic *model*, with both
+  # providers configured.
+  def self.real_chat(model : String) : CrystalLLM::Chat
+    CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
+    CrystalLLM::Provider.register(:anthropic, CrystalLLM::Providers::Anthropic)
+    CrystalLLM.config.openai_api_key = "test-key"
+    CrystalLLM.config.anthropic_api_key = "test-key"
+    CrystalLLM::Chat.new(model: model)
   end
 
   def self.tool_prefs(choice : String?, calls : String?) : Hash(String, JSON::Any)
@@ -225,15 +234,15 @@ describe CrystalLLM::Chat do
 
   describe "#with_model" do
     it "changes the model and returns self" do
-      chat = ChatSpec.chat("fake-1")
-      result = chat.with_model("fake-2")
+      chat = ChatFunctionsSpec.real_chat("gpt-5.4-nano")
+      result = chat.with_model("claude-haiku-4-5")
 
-      chat.model.id.should eq("fake-2")
+      chat.model.id.should eq("claude-haiku-4-5")
       result.should eq(chat)
     end
 
     it "resets to the configured default model with nil" do
-      chat = ChatSpec.chat("fake-2")
+      chat = ChatFunctionsSpec.real_chat("claude-haiku-4-5")
 
       chat.with_model(nil)
 
@@ -335,6 +344,19 @@ describe CrystalLLM::Chat do
 
       payload["temperature"].should eq(0.2)
       payload["include"].should eq(["reasoning.encrypted_content"])
+    end
+
+    it "sends the temperature you set even when the registry marks the model as rejecting it" do
+      CrystalLLM::Provider.register(:anthropic, CrystalLLM::Providers::Anthropic)
+      CrystalLLM.config.anthropic_api_key = "test-key"
+      model = CrystalLLM::Models.find("claude-sonnet-5", provider: :anthropic)
+      model.metadata["temperature"].should eq(false)
+
+      payload = CrystalLLM::Chat.new(model: "claude-sonnet-5", provider: :anthropic)
+        .with_temperature(0.5)
+        .render
+
+      payload["temperature"].should eq(0.5)
     end
 
     it "sends the temperature you set to search models" do

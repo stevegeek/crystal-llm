@@ -5,9 +5,7 @@ require "./support/chat_helpers"
 # ruby_llm stubs `provider.complete` and `ToolCallState#claim`; these
 # examples script the provider and give the chat a ToolCallState subclass
 # (before the decision is recorded, since the state holds decisions). The
-# upstream `Timeout.timeout(5)` guards are left out. Not ported: "refuses a
-# call declined on an agent once the agent's tools leave it out" (Agent is
-# not ported yet).
+# upstream `Timeout.timeout(5)` guards are left out.
 module ChatDeclinedToolsSpec
   class IssueRefund < CrystalLLM::Tool
     description "Refunds an order"
@@ -32,6 +30,10 @@ module ChatDeclinedToolsSpec
     def execute(order_id : String)
       "Refunded #{order_id}"
     end
+  end
+
+  class RefundAgent < CrystalLLM::Agent
+    tools IssueRefund
   end
 
   class PickSeat < CrystalLLM::Tool
@@ -135,6 +137,19 @@ describe CrystalLLM::Chat do
     chat.complete
 
     ChatDeclinedToolsSpec.refusal(chat).should eq(%({"error":"The order shipped already"}))
+    requests.size.should eq(2)
+  end
+
+  it "refuses a call declined on an agent once the agent's tools leave it out" do
+    requests = ChatDeclinedToolsSpec.stub_model(ChatDeclinedToolsSpec.refund_call)
+    agent = ChatDeclinedToolsSpec::RefundAgent.new(model: "scripted-1")
+    ChatDeclinedToolsSpec.paused(agent.chat)
+    agent.decline(agent.pending_questions.first)
+
+    agent.with_tools(nil)
+    agent.complete
+
+    ChatDeclinedToolsSpec.refusal(agent.chat).should eq(%({"error":"The user denied the issue_refund tool call."}))
     requests.size.should eq(2)
   end
 

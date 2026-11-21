@@ -13,7 +13,8 @@ require "./spec_helper"
 # away), and "does not leak locals into a partial" (an undeclared local does
 # not compile).
 CrystalLLM::Prompt.add_root "spec/fixtures/prompts/app"
-CrystalLLM::Prompt.add_root "spec/fixtures/prompts/engine"
+CrystalLLM::Prompt::Roots << "spec/fixtures/prompts/engine"
+CrystalLLM::Prompt::Roots.push "spec/fixtures/prompts/absent"
 
 # An application constant a template names, as ruby_llm's example stubs one.
 class Chat
@@ -136,7 +137,19 @@ describe CrystalLLM::Prompt do
   describe ".roots" do
     it "keeps the application root first" do
       CrystalLLM::Prompt.roots.first.should eq(CrystalLLM::Prompt.root)
-      CrystalLLM::Prompt.roots.should eq(["app/prompts", "spec/fixtures/prompts/app", "spec/fixtures/prompts/engine"])
+      CrystalLLM::Prompt.roots.to_a.should eq(["app/prompts", "spec/fixtures/prompts/app",
+                                               "spec/fixtures/prompts/engine", "spec/fixtures/prompts/absent"])
+    end
+
+    it "yields the roots in lookup order and appends with Roots.<< and Roots.push" do
+      roots = [] of String
+      CrystalLLM::Prompt.roots.each { |root| roots << root }
+      roots.should eq(CrystalLLM::Prompt.roots.to_a)
+      CrystalLLM::Prompt.roots.should be_a(CrystalLLM::Prompt::Roots)
+      CrystalLLM::Prompt.roots.should be(CrystalLLM::Prompt.roots)
+      CrystalLLM::Prompt.roots.inspect.should eq(roots.inspect)
+      CrystalLLM::Prompt.path("engine_agent/instructions")
+        .should eq("spec/fixtures/prompts/engine/engine_agent/instructions.txt.ecr")
     end
 
     it "resolves a prompt from an engine root when the application does not ship it" do

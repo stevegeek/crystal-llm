@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://bedrock-runtime.<AWS_REGION>.amazonaws.com/model/us.anthropic.claude-haiku-4-5-20251001-v1:0/invoke",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"anthropic.claude-haiku-4-5-20251001-v1:0\",\"id\":\"msg_bdrk_xr6kbyenqbipaeycnqma3tkvgfsibph6jkmmf5qz6t2kjez3xdyq\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"citations\":[{\"type\":\"page_location\",\"cited_text\":\"Sample PDF\\r\\nThis is a simple PDF file. \",\"document_index\":0,\"document_title\":\"sample.pdf\",\"start_page_number\":1,\"end_page_number\":2}],\"type\":\"text\",\"text\":\"The document is a simple PDF file\"},{\"type\":\"text\",\"text\":\" that \"},{\"citations\":[{\"type\":\"page_location\",\"cited_text\":\"Sample PDF\\r\\nThis is a simple PDF file. Fun fun fun.\\r\\n\",\"document_index\":0,\"document_title\":\"sample.pdf\",\"start_page_number\":1,\"end_page_number\":2}],\"type\":\"text\",\"text\":\"contains the text \\\"Sample PDF\\\" followed by \\\"This is a simple PDF file. Fun fun fun.\\\"\"},{\"type\":\"text\",\"text\":\" The rest of the document consists of \"},{\"citations\":[{\"type\":\"page_location\",\"cited_text\":\"Lorem ipsum dolor sit amet, consectetuer adipiscing elit. \",\"document_index\":0,\"document_title\":\"sample.pdf\",\"start_page_number\":1,\"end_page_number\":2}],\"type\":\"text\",\"text\":\"Lorem ipsum placeholder text\"},{\"type\":\"text\",\"text\":\", which is commonly used filler text in design and publishing.\"}],\"container\":null,\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":4250,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":110,\"service_tier\":\"standard\"}}"
+  }
+]

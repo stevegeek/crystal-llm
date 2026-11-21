@@ -4,11 +4,9 @@ require "./support/chat_helpers"
 # ported from spec/ruby_llm/chat_unfinished_history_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm stubs `complete` on an OpenAI chat; these examples script the
 # provider instead, and render on OpenAI where the payload matters.
-# Not ported: "a provider-executed call the conversation moved past is
-# answered as unfinished after a move to another provider" (waits on the
-# Anthropic port).
 module ChatUnfinishedHistorySpec
   OPENAI     = "gpt-5.6-luna"
+  ANTHROPIC  = "claude-haiku-4-5"
   UNFINISHED = %({"error":"The tool call did not finish."})
 
   class_getter executions = [] of String
@@ -78,6 +76,19 @@ module ChatUnfinishedHistorySpec
 
   def self.sent(call : ChatSpec::Call) : Array(Array(String))
     call.messages.map { |message| [message.role, message.content, message.tool_call_id].compact }
+  end
+
+  # An OpenAI Responses chat whose MCP approval request the user moved past.
+  def self.moved_past_chat : CrystalLLM::Chat
+    CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
+    CrystalLLM.config.openai_api_key = "test-key"
+    chat = CrystalLLM.chat(model: OPENAI, provider: :openai, protocol: :responses)
+    remote = CrystalLLM::ToolCall.new(id: "mcpr_1", name: "search", remote: true)
+    chat.add_message(role: :user, content: "Search the docs")
+    chat.add_message(CrystalLLM::Message.new(role: :assistant, content: "", tool_calls: [remote],
+      raw_content: JSON::Any.new([request_item])))
+    chat.add_message(role: :user, content: "Never mind")
+    chat
   end
 
   def self.request_item : JSON::Any
@@ -180,14 +191,7 @@ describe CrystalLLM::Chat do
 
   describe "a provider-executed call the conversation moved past" do
     it "is refused the way the provider expects" do
-      CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
-      CrystalLLM.config.openai_api_key = "test-key"
-      chat = CrystalLLM.chat(model: ChatUnfinishedHistorySpec::OPENAI, provider: :openai, protocol: :responses)
-      remote = CrystalLLM::ToolCall.new(id: "mcpr_1", name: "search", remote: true)
-      chat.add_message(role: :user, content: "Search the docs")
-      chat.add_message(CrystalLLM::Message.new(role: :assistant, content: "", tool_calls: [remote],
-        raw_content: JSON::Any.new([ChatUnfinishedHistorySpec.request_item])))
-      chat.add_message(role: :user, content: "Never mind")
+      chat = ChatUnfinishedHistorySpec.moved_past_chat
 
       chat.render["input"].should eq(JSON::Any.new([
         JSON.parse(%({"role": "user", "content": "Search the docs"})),
@@ -195,6 +199,19 @@ describe CrystalLLM::Chat do
         JSON.parse(%({"type": "mcp_approval_response", "approval_request_id": "mcpr_1", "approve": false})),
         JSON.parse(%({"role": "user", "content": "Never mind"})),
       ]))
+    end
+
+    it "is answered as unfinished after a move to another provider" do
+      chat = ChatUnfinishedHistorySpec.moved_past_chat
+      CrystalLLM::Provider.register(:anthropic, CrystalLLM::Providers::Anthropic)
+      CrystalLLM.config.anthropic_api_key = "test-key"
+      messages = chat.with_model(ChatUnfinishedHistorySpec::ANTHROPIC, provider: :anthropic).render["messages"]
+
+      messages[2].should eq(JSON.parse({
+        role:    "user",
+        content: [{type: "tool_result", tool_use_id: "mcpr_1",
+                   content: [{type: "text", text: ChatUnfinishedHistorySpec::UNFINISHED}]}],
+      }.to_json))
     end
   end
 

@@ -1,8 +1,12 @@
 require "./spec_helper"
 require "./support/tool_helpers"
 
-# ruby_llm specifies Tool#ask through a chat. Until Chat is ported these run
-# the tool the way a chat does, with `ToolRunner`.
+# ported from spec/ruby_llm/tool_ask_spec.rb @ ruby_llm 2.2.3: the examples
+# that need no chat, and the Tool-level forms of those that ask through one.
+# ruby_llm specifies Tool#ask through a chat; spec/chat_tool_ask_spec.cr has
+# those examples as upstream runs them. Here `ToolRunner` runs, pauses, and
+# resumes the tool the way a chat does, so each check sits next to the tool
+# without a provider in between.
 module ToolAskSpec
   class_property runs = [] of String
   class_property wording = "Color?"

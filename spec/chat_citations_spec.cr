@@ -1,25 +1,17 @@
 require "./spec_helper"
 require "./support/chat_helpers"
 require "./support/openai_provider"
+require "./support/recorded_chat"
+require "./support/vertexai_provider"
 
 # ported from spec/ruby_llm/chat_citations_spec.rb @ ruby_llm 2.2.3
-# The live examples of the Anthropic context run against the scripted
-# provider ("with scripted/scripted-1"): they check what the chat hands the
-# provider and keeps from its answer, not a provider's citation format. The
-# OpenAI example answers from a local server.
-# Not ported:
-# - waits on Anthropic port: "cites PDF documents with page numbers" and
-#   "cites documents a tool returns" (their provider-neutral part is
-#   covered by the scripted examples).
-# - waits on Bedrock port: every example of the two Bedrock contexts.
-# - waits on Gemini port: "returns grounding citations when search is
-#   enabled" (Gemini and Vertex AI).
-# - waits on OpenRouter port: "returns search result citations" (OpenRouter).
-# - live only, a provider's citation format with no recorded response:
-#   the Perplexity and Cohere contexts, and "returns url citations when web
-#   search is enabled" (OpenAI search model).
+# The live examples run against a local server that answers with the
+# responses upstream recorded for them (spec/fixtures/cassettes/chat).
+# facts.txt is upstream's fixture. "warns when citations are requested"
+# answers with a response written here.
 module ChatCitationsSpec
-  FACTS = "#{__DIR__}/fixtures/ruby.txt"
+  FACTS = "#{__DIR__}/fixtures/facts.txt"
+  PDF   = "#{__DIR__}/fixtures/sample.pdf"
 
   class KnowledgeBase < CrystalLLM::Tool
     description "Searches the company knowledge base"
@@ -38,16 +30,48 @@ module ChatCitationsSpec
     end
   end
 
-  CONTENT = "Ruby was created by Yukihiro Matsumoto in 1993."
+  class RubyFactSheet < CrystalLLM::Tool
+    description "Loads the fact sheet about the Ruby programming language"
 
-  def self.cited_answer(content : String = CONTENT, **citation) : CrystalLLM::Message
-    CrystalLLM::Message.new(role: :assistant, content: content, model: "scripted-1", input_tokens: 1,
-      output_tokens: 1, citations: [CrystalLLM::Citation.new(**citation)])
+    def self.tool_name : String
+      "ruby_fact_sheet"
+    end
+
+    def execute
+      {"Loaded the fact sheet", [CrystalLLM::Attachment.new(FACTS)]}
+    end
   end
 
-  def self.document_citation : NamedTuple
-    {cited_text: "Ruby was created by Yukihiro Matsumoto", title: "ruby.txt", source_index: 0, start_index: 0,
-     end_index: 38, text: CONTENT[0...38]}
+  # Runs the block with *provider* answered by the responses recorded for
+  # the example *example* of the context for *model*.
+  def self.recorded(provider : String, model : String, example : String, & : Array(TransportSpec::Request) ->) : Nil
+    name = "chat_citations_with_#{provider}_#{model.gsub(/[.:\/]/, "_")}_#{example}"
+    RecordedChat.with_provider(provider, name) { |requests| yield requests }
+  end
+
+  # The same for Vertex AI, whose OAuth token the local server hands out.
+  def self.recorded_vertexai(example : String, & : ->) : Nil
+    name = "chat_citations_with_vertexai_gemini-2_5-flash_#{example}"
+    replies = RecordedChat.handler(name, except: ["oauth2.googleapis.com"])
+    answered = 0
+    handler = VertexSpec::Handler.new do |context, _request|
+      answered += 1
+      replies.call(context, answered)
+    end
+    VertexSpec.with_base(handler) do |base, _requests|
+      config = CrystalLLM.config
+      config.vertexai_project_id = "test-project"
+      config.vertexai_location = "us-central1"
+      config.vertexai_api_base = "#{base}/v1beta1"
+      config.vertexai_service_account_key = VertexSpec.service_account_key("#{base}/token")
+      config.max_retries = 0
+      yield
+    end
+  end
+
+  # The text a citation's indexes cut out of *content*.
+  def self.cited(content : String?, citation : CrystalLLM::Citation) : String
+    content.not_nil![citation.start_index.not_nil!...citation.end_index.not_nil!]
   end
 
   RESPONSE = %({"id": "resp_1", "object": "response", "model": "gpt-5.6-luna", "status": "completed",
@@ -78,66 +102,201 @@ describe CrystalLLM::Chat do
   end
 
   describe "citations" do
-    context "with scripted/scripted-1" do
+    {"anthropic", "bedrock"}.each do |provider|
+      context "with #{provider}/claude-haiku-4-5" do
+        it "cites text documents in responses" do
+          ChatCitationsSpec.recorded(provider, "claude-haiku-4-5", "cites_text_documents_in_responses") do
+            chat = CrystalLLM.chat(model: "claude-haiku-4-5", provider: provider).with_citations
+
+            response = chat.ask("Who created Ruby and when? Use the document.", with: ChatCitationsSpec::FACTS)
+
+            response.citations.should_not be_empty
+            citation = response.citations.first
+            citation.cited_text.presence.should_not be_nil
+            citation.title.should eq("facts.txt")
+            citation.source_index.should eq(0)
+            ChatCitationsSpec.cited(response.content, citation).should eq(citation.text)
+          end
+        end
+
+        it "cites PDF documents with page numbers" do
+          ChatCitationsSpec.recorded(provider, "claude-haiku-4-5", "cites_pdf_documents_with_page_numbers") do
+            chat = CrystalLLM.chat(model: "claude-haiku-4-5", provider: provider).with_citations
+
+            response = chat.ask("What does the document say? Use the document.", with: ChatCitationsSpec::PDF)
+
+            response.citations.should_not be_empty
+            citation = response.citations.first
+            citation.cited_text.presence.should_not be_nil
+            citation.start_page.not_nil!.should be >= 1
+          end
+        end
+
+        it "cites tool results returned as search results" do
+          ChatCitationsSpec.recorded(provider, "claude-haiku-4-5", "cites_tool_results_returned_as_search_results") do
+            chat = CrystalLLM.chat(model: "claude-haiku-4-5", provider: provider)
+              .with_tools(ChatCitationsSpec::KnowledgeBase)
+
+            response = chat.ask("Who created Ruby? Search the knowledge base first and cite your sources.")
+
+            response.citations.should_not be_empty
+            citation = response.citations.first
+            citation.url.should eq("https://example.com/ruby-facts")
+            citation.title.should eq("Ruby Facts")
+            citation.cited_text.presence.should_not be_nil
+            ChatCitationsSpec.cited(response.content, citation).should eq(citation.text)
+          end
+        end
+
+        it "cites documents a tool returns" do
+          ChatCitationsSpec.recorded(provider, "claude-haiku-4-5", "cites_documents_a_tool_returns") do
+            chat = CrystalLLM.chat(model: "claude-haiku-4-5", provider: provider).with_citations
+
+            response = chat.with_tools(ChatCitationsSpec::RubyFactSheet)
+              .ask("Who created Ruby and when? Load the fact sheet first.")
+
+            response.citations.should_not be_empty
+            citation = response.citations.first
+            citation.title.should eq("facts.txt")
+            citation.cited_text.presence.should_not be_nil
+            ChatCitationsSpec.cited(response.content, citation).should eq(citation.text)
+          end
+        end
+
+        it "streams citations" do
+          ChatCitationsSpec.recorded(provider, "claude-haiku-4-5", "streams_citations") do
+            chat = CrystalLLM.chat(model: "claude-haiku-4-5", provider: provider).with_citations
+            chunks = [] of CrystalLLM::Chunk
+
+            response = chat.ask("Who created Ruby? Use the document.", with: ChatCitationsSpec::FACTS) do |chunk|
+              chunks << chunk
+            end
+
+            chunks.any? { |chunk| !chunk.citations.empty? }.should be_true
+            response.citations.should_not be_empty
+            citation = response.citations.first
+            citation.cited_text.presence.should_not be_nil
+            ChatCitationsSpec.cited(response.content, citation).should eq(citation.text)
+          end
+        end
+      end
+    end
+
+    context "with bedrock/amazon.nova-2-lite-v1:0" do
+      it "answers from tool results returned as search results" do
+        ChatCitationsSpec.recorded("bedrock", "amazon.nova-2-lite-v1:0",
+          "answers_from_tool_results_returned_as_search_results") do
+          chat = CrystalLLM.chat(model: "amazon.nova-2-lite-v1:0", provider: :bedrock)
+            .with_tools(ChatCitationsSpec::KnowledgeBase)
+
+          response = chat.ask("Who created Ruby? Search the knowledge base first.")
+
+          response.content.to_s.should contain("Matsumoto")
+        end
+      end
+    end
+
+    context "with perplexity/fast" do
+      it "returns search result citations" do
+        ChatCitationsSpec.recorded("perplexity", "fast", "returns_search_result_citations") do
+          response = CrystalLLM.chat(model: "fast", provider: :perplexity).ask("What is the Ruby programming language?")
+
+          response.citations.should_not be_empty
+          response.citations.first.url.presence.should_not be_nil
+        end
+      end
+
+      it "returns search result citations when streaming" do
+        ChatCitationsSpec.recorded("perplexity", "fast", "returns_search_result_citations_when_streaming") do
+          chunks = [] of CrystalLLM::Chunk
+          response = CrystalLLM.chat(model: "fast", provider: :perplexity)
+            .ask("What is the Ruby programming language?") { |chunk| chunks << chunk }
+
+          chunks.should_not be_empty
+          response.citations.should_not be_empty
+          response.citations.first.url.presence.should_not be_nil
+        end
+      end
+    end
+
+    context "with gemini/gemini-2.5-flash" do
+      it "returns grounding citations when search is enabled" do
+        ChatCitationsSpec.recorded("gemini", "gemini-2.5-flash", "returns_grounding_citations_when_search_is_enabled") do
+          response = CrystalLLM.chat(model: "gemini-2.5-flash", provider: :gemini)
+            .with_provider_options(tools: [{google_search: {} of String => String}])
+            .ask("What is the latest stable version of Ruby?")
+
+          response.citations.should_not be_empty
+          response.citations.first.url.presence.should_not be_nil
+          response.tokens.server_tool_use.not_nil!["web_search_requests"].should be > 0
+        end
+      end
+    end
+
+    context "with vertexai/gemini-2.5-flash" do
+      it "returns grounding citations when search is enabled" do
+        ChatCitationsSpec.recorded_vertexai("returns_grounding_citations_when_search_is_enabled") do
+          response = CrystalLLM.chat(model: "gemini-2.5-flash", provider: :vertexai)
+            .with_provider_options(tools: [{google_search: {} of String => String}])
+            .ask("What is the latest stable version of Ruby?")
+
+          response.citations.should_not be_empty
+          response.citations.first.url.presence.should_not be_nil
+          response.tokens.server_tool_use.not_nil!["web_search_requests"].should be > 0
+        end
+      end
+    end
+
+    context "with openrouter/perplexity/sonar" do
+      it "returns search result citations" do
+        ChatCitationsSpec.recorded("openrouter", "perplexity/sonar", "returns_search_result_citations") do
+          response = CrystalLLM.chat(model: "perplexity/sonar", provider: :openrouter, assume_model_exists: true)
+            .ask("What is the Ruby programming language?")
+
+          response.citations.should_not be_empty
+          response.citations.first.url.presence.should_not be_nil
+        end
+      end
+    end
+
+    context "with cohere/command-a-plus-05-2026" do
       it "cites text documents in responses" do
-        calls = ChatSpec.script(ChatCitationsSpec.cited_answer(**ChatCitationsSpec.document_citation))
-        chat = ChatSpec.scripted_chat.with_citations
+        ChatCitationsSpec.recorded("cohere", "command-a-plus-05-2026", "cites_text_documents_in_responses") do
+          chat = CrystalLLM.chat(model: "command-a-plus-05-2026", provider: :cohere).with_citations
 
-        response = chat.ask("Who created Ruby and when? Use the document.", with: ChatCitationsSpec::FACTS)
+          response = chat.ask("Who created Ruby and when? Use the document.", with: ChatCitationsSpec::FACTS)
 
-        response.citations.should_not be_empty
-        citation = response.citations.first
-        citation.cited_text.presence.should_not be_nil
-        citation.title.should eq("ruby.txt")
-        citation.source_index.should eq(0)
-        response.content.not_nil![citation.start_index.not_nil!...citation.end_index.not_nil!].should eq(citation.text)
-        calls.first.citations.should be_true
-        calls.first.messages.last.attachments.map(&.filename).should eq(["ruby.txt"])
+          response.citations.should_not be_empty
+          citation = response.citations.first
+          citation.cited_text.presence.should_not be_nil
+          citation.title.should eq("facts.txt")
+          citation.source_index.should eq(0)
+          ChatCitationsSpec.cited(response.content, citation).should eq(citation.text)
+        end
       end
 
       it "cites tool results returned as search results" do
-        tool_call = CrystalLLM::ToolCall.new(id: "call_1", name: "knowledge_base",
-          arguments: {"query" => JSON::Any.new("Ruby creator")})
-        calls = ChatSpec.script(
-          CrystalLLM::Message.new(role: :assistant, content: "", tool_calls: [tool_call]),
-          ChatCitationsSpec.cited_answer(url: "https://example.com/ruby-facts", title: "Ruby Facts",
-            cited_text: "created by Yukihiro Matsumoto", start_index: 0, end_index: 38,
-            text: ChatCitationsSpec::CONTENT[0...38]))
-        chat = ChatSpec.scripted_chat.with_tools(ChatCitationsSpec::KnowledgeBase)
+        ChatCitationsSpec.recorded("cohere", "command-a-plus-05-2026", "cites_tool_results_returned_as_search_results") do
+          response = CrystalLLM.chat(model: "command-a-plus-05-2026", provider: :cohere)
+            .with_tools(ChatCitationsSpec::KnowledgeBase)
+            .ask("Who created Ruby? Search the knowledge base first and cite your sources.")
 
-        response = chat.ask("Who created Ruby? Search the knowledge base first and cite your sources.")
-
-        response.citations.should_not be_empty
-        citation = response.citations.first
-        citation.url.should eq("https://example.com/ruby-facts")
-        citation.title.should eq("Ruby Facts")
-        citation.cited_text.presence.should_not be_nil
-        response.content.not_nil![citation.start_index.not_nil!...citation.end_index.not_nil!].should eq(citation.text)
-        result = calls.last.messages.find!(&.tool_result?)
-        JSON.parse(result.content.not_nil!).to_json.should contain("https://example.com/ruby-facts")
+          response.citations.should_not be_empty
+          response.citations.first.cited_text.presence.should_not be_nil
+        end
       end
 
       it "streams citations" do
-        citation = CrystalLLM::Citation.new(**ChatCitationsSpec.document_citation)
-        reply = Proc(ChatSpec::Call, CrystalLLM::Message).new do |call|
-          handler = call.on_chunk.not_nil!
-          handler.call(CrystalLLM::Chunk.new(role: "assistant", content: ChatCitationsSpec::CONTENT))
-          handler.call(CrystalLLM::Chunk.new(role: "assistant", content: nil, citations: [citation]))
-          ChatCitationsSpec.cited_answer(**ChatCitationsSpec.document_citation)
-        end
-        ChatSpec.script(reply)
-        chat = ChatSpec.scripted_chat.with_citations
+        ChatCitationsSpec.recorded("cohere", "command-a-plus-05-2026", "streams_citations") do
+          chat = CrystalLLM.chat(model: "command-a-plus-05-2026", provider: :cohere).with_citations
+          chunks = [] of CrystalLLM::Chunk
 
-        chunks = [] of CrystalLLM::Chunk
-        response = chat.ask("Who created Ruby? Use the document.", with: ChatCitationsSpec::FACTS) do |chunk|
-          chunks << chunk
-        end
+          response = chat.ask("Who created Ruby? Use the document.", with: ChatCitationsSpec::FACTS) { |chunk| chunks << chunk }
 
-        chunks.any? { |chunk| !chunk.citations.empty? }.should be_true
-        response.citations.should_not be_empty
-        first = response.citations.first
-        first.cited_text.presence.should_not be_nil
-        response.content.not_nil![first.start_index.not_nil!...first.end_index.not_nil!].should eq(first.text)
+          chunks.flat_map(&.citations).should_not be_empty
+          citation = response.citations.first
+          ChatCitationsSpec.cited(response.content, citation).should eq(citation.text)
+        end
       end
     end
 
@@ -154,6 +313,21 @@ describe CrystalLLM::Chat do
 
           response.not_nil!.citations.should be_empty
           log.should match(/does not support citations/)
+        end
+      end
+    end
+
+    context "with openai/gpt-5-search-api" do
+      it "returns url citations when web search is enabled" do
+        ChatCitationsSpec.recorded("openai", "gpt-5-search-api", "returns_url_citations_when_web_search_is_enabled") do
+          response = CrystalLLM.chat(model: "gpt-5-search-api", provider: :openai)
+            .with_provider_options(web_search_options: {} of String => String)
+            .ask("What is the latest stable version of Ruby? Cite your sources.")
+
+          response.citations.should_not be_empty
+          citation = response.citations.first
+          citation.url.presence.should_not be_nil
+          ChatCitationsSpec.cited(response.content, citation).should eq(citation.text) if citation.text
         end
       end
     end

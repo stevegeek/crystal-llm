@@ -181,7 +181,10 @@ module CrystalLLM
         return "object:#{server.object_id}" unless settings.endpoint_literal?
 
         config = server.config
-        ssl = config.ssl.try { |options| CrystalLLM::Transport::Connection.ssl_snapshot(options).inspect }
+        # `SSLOptions#inspect` is redacted and the same for every value, so the
+        # key uses its value hash: two contexts with different TLS settings
+        # keep separate outage records, as upstream's snapshot does.
+        ssl = config.ssl.try { |options| CrystalLLM::Transport::Connection.ssl_snapshot(options).hash.to_s }
         parts = [settings.literal_url] + settings.literal_command + [config.http_proxy, ssl, config.request_timeout.to_s]
         parts.to_json
       end

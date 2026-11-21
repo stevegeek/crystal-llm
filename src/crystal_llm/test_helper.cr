@@ -31,10 +31,9 @@ module CrystalLLM
   # `CrystalLLM.embed`, still call their provider.
   #
   # Divergences from ruby_llm: Crystal has no `Module#prepend`, so this file
-  # reopens `Provider` and redefines `initialize` and `complete` around their
-  # previous definitions (a provider class that overrides `complete` itself
-  # is not stubbed, and `initialize` repeats its body rather than calling
-  # `previous_def`); and there is no Minitest `after_teardown` hook.
+  # installs a `Provider::Interceptor` that `Provider#initialize` and
+  # `Provider#complete` consult; and there is no Minitest `after_teardown`
+  # hook.
   module TestHelper
     # A scripted reply: text to answer with, a tool call for the loop to
     # run, or an exception to raise.
@@ -108,98 +107,39 @@ module CrystalLLM
       ToolCall.new(id: "call_#{Random::Secure.hex(4)}", name: name.to_s,
         arguments: Support::JSONValue.object(**arguments))
     end
-  end
 
-  # Answers requests from the script, once `TestHelper#stub_replies` has
-  # been called (ruby_llm's `TestHelper::StubbedProvider`, prepended).
-  class Provider
-    # Skips the API key check, which some providers define for themselves.
+    # Answers requests from the script, once `#stub_replies` has been called
+    # (ruby_llm's `TestHelper::StubbedProvider`, prepended to `Provider`).
+    # While it answers, a provider skips its API key check, which some
+    # providers define for themselves.
     #
-    # This replaces `Provider#initialize` with its own body plus the check
-    # of the script, rather than calling `previous_def`: with `previous_def`
-    # the redefined methods do not compile for subclasses that declare
-    # instance variables with defaults or live outside `CrystalLLM`.
-    # Keep it in step with `provider.cr`.
-    def initialize(@config : Configuration)
-      ensure_configured! unless TestHelper::Script.active?
-      connection
-    end
+    # :nodoc:
+    class StubbedProvider < Provider::Interceptor
+      def active? : Bool
+        Script.active?
+      end
 
-    def complete(messages : Array(Message), *, tools : Hash(String, Tool), temperature : Float64?, model : Model,
-                 provider_options : Protocol::Payload = Protocol::Payload.new,
-                 headers : Protocol::Headers = Protocol::Headers.new, schema : Protocol::Payload? = nil,
-                 max_output_tokens : Int? = nil, thinking : Thinking::Config? = nil, citations : Bool = false,
-                 caching : Protocol::Caching = nil, tool_prefs : Protocol::Payload? = nil,
-                 protocol : String | Symbol | Nil = nil,
-                 before_request : Array(Protocol::BeforeRequest) = [] of Protocol::BeforeRequest,
-                 usage_recorder : Protocol::UsageRecorder? = nil,
-                 progress_recorder : Protocol::ProgressRecorder? = nil,
-                 provider_tools : Array(Tools::ProviderTools::Entry) = [] of Tools::ProviderTools::Entry,
-                 compaction : Protocol::Payload? = nil, end_user : String? = nil,
-                 on_chunk : Protocol::ChunkHandler? = nil) : Message
-      return complete_with_provider(messages, tools: tools, temperature: temperature, model: model,
-        provider_options: provider_options, headers: headers, schema: schema,
-        max_output_tokens: max_output_tokens, thinking: thinking, citations: citations, caching: caching,
-        tool_prefs: tool_prefs, protocol: protocol, before_request: before_request,
-        usage_recorder: usage_recorder, progress_recorder: progress_recorder, provider_tools: provider_tools,
-        compaction: compaction, end_user: end_user, on_chunk: on_chunk) unless TestHelper::Script.active?
+      def complete(provider : Provider, model : Model, on_chunk : Protocol::ChunkHandler?) : Message?
+        return unless Script.active?
 
-      reply, settings = TestHelper::Script.next_reply
-      raise reply if reply.is_a?(Exception)
+        reply, settings = Script.next_reply
+        raise reply if reply.is_a?(Exception)
 
-      tool_call = reply.as?(ToolCall)
-      text = tool_call ? "" : reply.to_s
-      on_chunk.try { |handler| stub_stream(text, settings, model, handler) }
-      Message.new(role: :assistant, content: text, model: model.id, tool_calls: tool_call.try { |call| [call] },
-        input_tokens: 1, output_tokens: 1, reported_cost: settings.cost)
-    end
+        tool_call = reply.as?(ToolCall)
+        text = tool_call ? "" : reply.to_s
+        on_chunk.try { |handler| stream(text, settings, model, handler) }
+        Message.new(role: :assistant, content: text, model: model.id, tool_calls: tool_call.try { |call| [call] },
+          input_tokens: 1, output_tokens: 1, reported_cost: settings.cost)
+      end
 
-    # `Provider#complete`'s own body, which the stub calls when no script
-    # is active (see `initialize` for why this is not `previous_def`).
-    # Keep it in step with `provider.cr`.
-    private def complete_with_provider(messages : Array(Message), *, tools : Hash(String, Tool),
-                                       temperature : Float64?, model : Model, provider_options : Protocol::Payload,
-                                       headers : Protocol::Headers, schema : Protocol::Payload?,
-                                       max_output_tokens : Int?, thinking : Thinking::Config?, citations : Bool,
-                                       caching : Protocol::Caching, tool_prefs : Protocol::Payload?,
-                                       protocol : String | Symbol | Nil,
-                                       before_request : Array(Protocol::BeforeRequest),
-                                       usage_recorder : Protocol::UsageRecorder?,
-                                       progress_recorder : Protocol::ProgressRecorder?,
-                                       provider_tools : Array(Tools::ProviderTools::Entry),
-                                       compaction : Protocol::Payload?, end_user : String?,
-                                       on_chunk : Protocol::ChunkHandler?) : Message
-      protocol_class = resolve_protocol(protocol, model, Request.new(tools: tools, schema: schema,
-        thinking: thinking, tool_prefs: tool_prefs, citations: citations, provider_tools: provider_tools,
-        messages: messages))
-      protocol_class.new(self, model).complete(
-        messages,
-        tools: tools,
-        provider_tools: provider_tools,
-        tool_prefs: tool_prefs,
-        temperature: temperature,
-        max_output_tokens: max_output_tokens.try(&.to_i64),
-        provider_options: provider_options,
-        headers: headers,
-        schema: schema,
-        thinking: thinking,
-        citations: citations,
-        caching: caching,
-        compaction: compaction,
-        end_user: end_user,
-        before_request: before_request,
-        usage_recorder: usage_recorder,
-        progress_recorder: progress_recorder,
-        on_chunk: on_chunk
-      )
-    end
-
-    private def stub_stream(text : String, settings : TestHelper::Settings, model : Model,
-                            handler : Protocol::ChunkHandler) : Nil
-      text.scan(/\S+\s*|\s+/) do |match|
-        settings.interval.try { |interval| sleep interval }
-        handler.call(Chunk.new(role: :assistant, content: match[0], model: model.id))
+      private def stream(text : String, settings : Settings, model : Model, handler : Protocol::ChunkHandler) : Nil
+        text.scan(/\S+\s*|\s+/) do |match|
+          settings.interval.try { |interval| sleep interval }
+          handler.call(Chunk.new(role: :assistant, content: match[0], model: model.id))
+        end
       end
     end
   end
+
+  Provider.interceptor = TestHelper::StubbedProvider.new
 end

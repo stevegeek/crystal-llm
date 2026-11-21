@@ -1,0 +1,30 @@
+[
+  {
+    "method": "post",
+    "uri": "https://bedrock-runtime.<AWS_REGION>.amazonaws.com/model/us.anthropic.claude-haiku-4-5-20251001-v1:0/invoke",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"anthropic.claude-haiku-4-5-20251001-v1:0\",\"id\":\"msg_bdrk_t5ld2tx26av26mq4k36ifeepz5swiobf4trqt3c7d6wgivx27n3q\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"I'll search for a tool that can get weather information for Berlin.\"},{\"type\":\"server_tool_use\",\"id\":\"srvtoolu_bdrk_01AbZswosTnmfyWRS2SajXpa\",\"name\":\"tool_search_tool_bm25\",\"input\":{\"query\":\"weather Berlin current\"}},{\"type\":\"tool_search_tool_result\",\"tool_use_id\":\"srvtoolu_bdrk_01AbZswosTnmfyWRS2SajXpa\",\"content\":{\"type\":\"tool_search_tool_search_result\",\"tool_references\":[{\"type\":\"tool_reference\",\"tool_name\":\"weather_lookup\"},{\"type\":\"tool_reference\",\"tool_name\":\"stock_price\"}]}},{\"type\":\"text\",\"text\":\"Great! I found a weather lookup tool. Let me use it to get the current weather in Berlin.\"},{\"type\":\"tool_use\",\"id\":\"toolu_bdrk_01Ez12omRoaXmoYyAtCzg3qN\",\"name\":\"weather_lookup\",\"input\":{\"city\":\"Berlin\"}}],\"container\":null,\"stop_reason\":\"tool_use\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":1659,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":151,\"server_tool_use\":{\"web_search_requests\":0},\"service_tier\":\"standard\"}}"
+  },
+  {
+    "method": "post",
+    "uri": "https://bedrock-runtime.<AWS_REGION>.amazonaws.com/model/us.anthropic.claude-haiku-4-5-20251001-v1:0/invoke",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"anthropic.claude-haiku-4-5-20251001-v1:0\",\"id\":\"msg_bdrk_smxcu7xazfiaqxqyoexrcpvytgfjigfgjthhdf7biqjnjq6rfdbq\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"The current weather in Berlin is **sunny with a temperature of 22°C (approximately 72°F)**.\"}],\"container\":null,\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":1051,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":27,\"service_tier\":\"standard\"}}"
+  },
+  {
+    "method": "post",
+    "uri": "https://bedrock-runtime.<AWS_REGION>.amazonaws.com/model/us.anthropic.claude-haiku-4-5-20251001-v1:0/invoke",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"anthropic.claude-haiku-4-5-20251001-v1:0\",\"id\":\"msg_bdrk_nw6jawbwesrgnlc5xv4ou7bzxatlyavso247svqwjmx4fb3lf5pa\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_bdrk_012R3aZH67DJzpbKL8mggJPu\",\"name\":\"weather_lookup\",\"input\":{\"city\":\"Paris\"}}],\"container\":null,\"stop_reason\":\"tool_use\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":1085,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":54,\"service_tier\":\"standard\"}}"
+  },
+  {
+    "method": "post",
+    "uri": "https://bedrock-runtime.<AWS_REGION>.amazonaws.com/model/us.anthropic.claude-haiku-4-5-20251001-v1:0/invoke",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"anthropic.claude-haiku-4-5-20251001-v1:0\",\"id\":\"msg_bdrk_cbxw3eomec7n7gnhrhywqugoytzh2cgd4xqembvle235ttyvgq3q\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"The current weather in Paris is **sunny with a temperature of 22°C (approximately 72°F)** - the same conditions as Berlin!\"}],\"container\":null,\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":1160,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":34,\"service_tier\":\"standard\"}}"
+  }
+]

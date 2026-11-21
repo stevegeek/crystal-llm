@@ -1,0 +1,16 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.anthropic.com/v1/messages",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"claude-haiku-4-5-20251001\",\"id\":\"msg_011Ch9vsZRYc8xLoa3Prbeqz\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_01SrPXw9qF9MMg3MkBzUyxv5\",\"name\":\"ruby_fact_sheet\",\"input\":{},\"caller\":{\"type\":\"direct\"}}],\"container\":null,\"stop_reason\":\"tool_use\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":577,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":39,\"service_tier\":\"standard\",\"inference_geo\":\"not_available\",\"speed\":\"standard\"},\"diagnostics\":null}"
+  },
+  {
+    "method": "post",
+    "uri": "https://api.anthropic.com/v1/messages",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"claude-haiku-4-5-20251001\",\"id\":\"msg_011Ch9vsc3ogmeegNApijQ7e\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"citations\":[{\"type\":\"char_location\",\"cited_text\":\"The Ruby programming language was created by Yukihiro Matsumoto in 1993. \",\"document_index\":0,\"document_title\":\"facts.txt\",\"start_char_index\":0,\"end_char_index\":73}],\"type\":\"text\",\"text\":\"Ruby was created by Yukihiro Matsumoto in 1993.\"}],\"container\":null,\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":1309,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":36,\"service_tier\":\"standard\",\"inference_geo\":\"not_available\",\"speed\":\"standard\"},\"diagnostics\":null}"
+  }
+]

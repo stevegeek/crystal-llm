@@ -780,15 +780,24 @@ describe CrystalLLM::Batch do
       end
     end
 
-    it "attributes each answer to the owner of its chat" do
+    # ported from spec/ruby_llm/batch_owner_spec.rb @ ruby_llm 2.2.3
+    it "attributes each answer to the owner of its chat, and runs its callbacks under that owner" do
       FakeOps.with_server(results(answer(0), answer(1))) do |_requests|
         alice = BatchSpecOwner.new("alice")
         bob = BatchSpecOwner.new("bob")
+        seen = [] of String
         chats = [chat(owner: alice), chat(owner: bob)]
+        chats.each do |owned|
+          owned.after_message do
+            owner = CrystalLLM::Accounting::Usage.owner
+            seen << (owner.is_a?(BatchSpecOwner) ? owner.name : owner.inspect)
+          end
+        end
 
         CrystalLLM.with_owner(BatchSpecOwner.new("poller")) { picked_up(chats: chats).messages }
 
         chats.map(&.usage_entries.first.owner.as(BatchSpecOwner).name).should eq(%w[alice bob])
+        seen.should eq(%w[alice bob])
       end
     end
 

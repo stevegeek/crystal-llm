@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://bedrock-runtime.<AWS_REGION>.amazonaws.com/model/us.anthropic.claude-haiku-4-5-20251001-v1:0/converse",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"metrics\":{\"latencyMs\":552},\"output\":{\"message\":{\"content\":[{\"text\":\"I received a DOCX file and an XLSX file.\"}],\"role\":\"assistant\"}},\"stopReason\":\"end_turn\",\"usage\":{\"cacheReadInputTokenCount\":0,\"cacheReadInputTokens\":0,\"cacheWriteInputTokenCount\":0,\"cacheWriteInputTokens\":0,\"inputTokens\":196,\"outputTokens\":16,\"serverToolUsage\":{},\"totalTokens\":212}}"
+  }
+]

@@ -54,8 +54,8 @@ class FakeSandbox < CrystalLLM::Sandbox::Runner
     @lock = Mutex.new
   end
 
-  def with_libraries_of(*binaries : String) : CrystalLLM::Sandbox::Runner
-    @libraries = binaries.to_a
+  def with_libraries_of(binaries : Array(String)) : CrystalLLM::Sandbox::Runner
+    @libraries = binaries.dup
     self
   end
 
@@ -113,5 +113,29 @@ module SandboxBackend
   def self.require! : Nil
     reason = unsupported_reason
     pending!(reason) if reason
+  end
+
+  # Marks the running example pending, with the reason, unless the
+  # configured backend can run a sandbox with *network* (true, or
+  # `{allow: [...]}`) here.
+  def self.require!(network : CrystalLLM::MXC::Sandbox::Network) : Nil
+    require!
+    sandbox = CrystalLLM::MXC::Sandbox.new(backend: name)
+    network.is_a?(NamedTuple) ? sandbox.with_network(**network) : sandbox.with_network(network)
+    reason = sandbox.availability.reason unless sandbox.supported?
+    unless reason || landlock?
+      use = network.is_a?(NamedTuple) ? CrystalLLM::MXC::ProxyNetwork::Use::ProxyOnlyEgress : CrystalLLM::MXC::ProxyNetwork::Use::FirewallEnforcement
+      begin
+        CrystalLLM::MXC::ProxyNetwork.probe_dependencies!(use)
+      rescue error : CrystalLLM::MXC::Error
+        reason = error.message
+      end
+    end
+    return unless reason
+
+    reason = "The #{name} sandbox with network #{network.inspect} cannot run here: #{reason}"
+    raise reason if ENV["CRYSTAL_LLM_REQUIRE_SANDBOX"]? == "true"
+
+    pending!(reason)
   end
 end

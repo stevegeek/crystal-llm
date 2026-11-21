@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.deepseek.com/chat/completions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"id\":\"d19fbaf0-1f69-4669-9346-788476c9525b\",\"object\":\"chat.completion\",\"created\":1794984463,\"model\":\"deepseek-flash\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"4\",\"reasoning_content\":\"We need answer just number. 4.\"},\"logprobs\":null,\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":44,\"completion_tokens\":11,\"total_tokens\":55,\"prompt_tokens_details\":{\"cached_tokens\":0},\"completion_tokens_details\":{\"reasoning_tokens\":9},\"prompt_cache_hit_tokens\":0,\"prompt_cache_miss_tokens\":44},\"system_fingerprint\":\"bc19ba97cbe016479903222bb1578db6\"}"
+  }
+]

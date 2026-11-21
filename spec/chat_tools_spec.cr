@@ -1,5 +1,7 @@
 require "./spec_helper"
 require "./support/chat_helpers"
+require "./support/recorded_chat"
+require "./support/vertexai_provider"
 
 # ported from spec/ruby_llm/chat_tools_spec.rb @ ruby_llm 2.2.3. Each live
 # example that iterates over providers is one example against the fake
@@ -9,8 +11,9 @@ require "./support/chat_helpers"
 # of stubbing `sync_response`. Crystal runs concurrent tools in fibers, so
 # `concurrency: true` reads "fibers" where ruby_llm reads `:threads`. ruby_llm
 # calls the private `execute_tool`; here the chat runs the call and
-# `after_tool_result` receives its result. Not ported: "includes thought
-# signatures for tool calls" (Gemini and Vertex AI only).
+# `after_tool_result` receives its result. "includes thought signatures for
+# tool calls" runs against a local server that answers with the responses
+# upstream recorded for it (spec/fixtures/cassettes/chat).
 module ChatToolsSpec
   class_property dice_rolls = 0
 
@@ -269,6 +272,31 @@ module ChatToolsSpec
     ]
   end
 
+  # Runs the block with *provider* answered by the responses upstream
+  # recorded in cassette *name*; for Vertex AI the local server also hands
+  # out the OAuth token.
+  def self.recorded(provider : String, name : String, & : ->) : Nil
+    if provider == "vertexai"
+      replies = RecordedChat.handler(name, except: ["oauth2.googleapis.com"])
+      answered = 0
+      handler = VertexSpec::Handler.new do |context, _request|
+        answered += 1
+        replies.call(context, answered)
+      end
+      VertexSpec.with_base(handler) do |base, _requests|
+        config = CrystalLLM.config
+        config.vertexai_project_id = "test-project"
+        config.vertexai_location = "us-central1"
+        config.vertexai_api_base = "#{base}/v1beta1"
+        config.vertexai_service_account_key = VertexSpec.service_account_key("#{base}/token")
+        config.max_retries = 0
+        yield
+      end
+    else
+      RecordedChat.with_provider(provider, name) { yield }
+    end
+  end
+
   def self.openai_chat : CrystalLLM::Chat
     CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
     CrystalLLM.config.openai_api_key = "test-key"
@@ -353,6 +381,27 @@ describe CrystalLLM::Chat do
       response = chat.ask("What tools do you support?")
       response.content.should eq(final_answer)
       tool_results_received.should eq([JSON.parse(%({"error": "There is no tool named `list_tools`."}))])
+    end
+
+    describe "thought signatures" do
+      {"gemini", "vertexai"}.each do |provider|
+        it "#{provider}/gemini-3.1-pro-preview includes thought signatures for tool calls" do
+          name = "chat_function_calling_thought_signatures_#{provider}_gemini-3_1-pro-preview_" \
+                 "includes_thought_signatures_for_tool_calls"
+          ChatToolsSpec.recorded(provider, name) do
+            chat = CrystalLLM.chat(model: "gemini-3.1-pro-preview", provider: provider)
+              .with_thinking(effort: :low)
+              .with_tools(ChatToolsSpec::Weather)
+
+            response = chat.ask("What's the weather in Berlin? (52.5200, 13.4050)")
+            response.content.not_nil!.should contain("15")
+
+            tool_message = chat.messages.find { |message| !message.tool_calls.empty? }
+            tool_call = tool_message.try(&.tool_calls.values.first?)
+            tool_call.try(&.thought_signature).presence.should_not be_nil
+          end
+        end
+      end
     end
 
     it "fake/fake-1 can use parallel tool calls" do

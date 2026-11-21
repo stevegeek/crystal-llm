@@ -28,10 +28,54 @@ private class SpecLedger < CrystalLLM::Accounting::Usage::Ledger
   end
 end
 
+# A provider of an application, defined outside `CrystalLLM`, that needs
+# an API key. It subclasses `Provider` itself: a spec subclass of a
+# concrete provider class would turn that class into a virtual type for
+# the whole suite.
+private abstract class SpecKeyedProvider < CrystalLLM::Provider
+  def self.configuration_requirements : Array(String)
+    %w[anthropic_api_key]
+  end
+
+  def api_base : String
+    "http://127.0.0.1:9/v1"
+  end
+end
+
+# One with defaulted instance variables and its own `initialize` and
+# `complete`, both of which call `super`.
+private class WrappingProvider < SpecKeyedProvider
+  protocol :anthropic, CrystalLLM::Protocols::Anthropic
+
+  getter calls = 0
+  getter? built = false
+
+  def initialize(config : CrystalLLM::Configuration)
+    super
+    @built = true
+  end
+
+  def complete(messages : Array(CrystalLLM::Message), **options) : CrystalLLM::Message
+    @calls += 1
+    super
+  end
+end
+
+# One whose `complete` answers by itself, never calling `super`.
+private class OwnReplyProvider < SpecKeyedProvider
+  protocol :anthropic, CrystalLLM::Protocols::Anthropic
+
+  def complete(messages : Array(CrystalLLM::Message), **options) : CrystalLLM::Message
+    CrystalLLM::Message.new(role: :assistant, content: "Its own reply")
+  end
+end
+
 private def register_providers : Nil
   CrystalLLM::Provider.register(:anthropic, CrystalLLM::Providers::Anthropic)
   CrystalLLM::Provider.register(:azure, CrystalLLM::Providers::Azure)
   CrystalLLM::Provider.register(:bedrock, CrystalLLM::Providers::Bedrock)
+  CrystalLLM::Provider.register(:wrapping, WrappingProvider)
+  CrystalLLM::Provider.register(:own_reply, OwnReplyProvider)
 end
 
 private def chat : CrystalLLM::Chat
@@ -64,6 +108,31 @@ describe CrystalLLM::TestHelper do
     bedrock = CrystalLLM.chat(model: "amazon.nova-lite-v1:0", provider: :bedrock, assume_model_exists: true)
 
     bedrock.ask("Hi").content.should eq("Hello")
+  end
+
+  # ruby_llm prepends the stub to `Provider`, so a subclass's own
+  # `initialize` and `complete` run first and reach it through `super`.
+  it "answers for a provider subclass that calls super" do
+    Helpers.stub_replies "Hello"
+    conversation = CrystalLLM.chat(model: MODEL, provider: :wrapping, assume_model_exists: true)
+    provider = conversation.provider.as(WrappingProvider)
+
+    conversation.ask("Hi").content.should eq("Hello")
+    provider.built?.should be_true
+    provider.calls.should eq(1)
+  end
+
+  it "leaves a provider subclass that answers by itself alone" do
+    Helpers.stub_replies "Hello"
+    conversation = CrystalLLM.chat(model: MODEL, provider: :own_reply, assume_model_exists: true)
+
+    conversation.ask("Hi").content.should eq("Its own reply")
+  end
+
+  it "checks a provider subclass's configuration once cleared" do
+    expect_raises(CrystalLLM::ConfigurationError) do
+      CrystalLLM.chat(model: MODEL, provider: :wrapping, assume_model_exists: true)
+    end
   end
 
   it "leaves other operations their connection" do

@@ -13,8 +13,12 @@ module CrystalLLM
       LANDLOCK_NETWORK = "Use network: false, or the :bubblewrap backend on a host that allows unprivileged user " \
                          "namespaces. Landlock cannot tell one address from another, so it could only allow the " \
                          "whole host network, the host's loopback and inbound connections included"
-      NETWORK_NOT_PORTED = "Use network: false. CrystalLLM runs sandboxes without network access: mxc's " \
-                           "slirp4netns network and its host allow-list proxy are not ported"
+      NETWORK_TOOLS = %w[slirp4netns iptables ip6tables iptables-restore ip6tables-restore nsenter unshare]
+      TUN           = "/dev/net/tun"
+      INSTALL       = "Install slirp4netns, iptables and util-linux " \
+                      "(Debian/Ubuntu: apt-get install slirp4netns iptables util-linux; " \
+                      "Fedora: dnf install slirp4netns iptables-nft util-linux; " \
+                      "Arch: pacman -S slirp4netns iptables util-linux)"
       PLATFORM_NOT_PORTED = "Run on Linux, with Bubblewrap or Landlock. CrystalLLM does not port mxc's Seatbelt " \
                             "(macOS) or process container (Windows) backends"
 
@@ -27,9 +31,10 @@ module CrystalLLM
       end
 
       def self.problem(*, network : Network, denied : Array(String) = [] of String,
-                       resources : Hash(String, Int64 | String)? = nil, backend : String = "auto") : Error?
+                       resources : Hash(String, Int64 | String)? = nil, backend : String = "auto",
+                       path : String = ENV.fetch("PATH", ""), tun : String = TUN) : Error?
         platform_problem(backend) || resource_problem(resources) || landlock_problem(network, backend) ||
-          network_problem(network)
+          host_problem(network, path, tun)
       end
 
       def self.platform_problem(backend : String) : Error?
@@ -60,12 +65,40 @@ module CrystalLLM
         end
       end
 
-      def self.network_problem(network : Network) : Error?
-        return if network == false
+      def self.host_problem(network : Network, path : String, tun : String) : Error?
+        return unless network != false && linux?
 
-        kind = network.is_a?(NamedTuple) ? "Host allow-lists are" : "Network access is"
-        UnsupportedError.new("#{kind} not supported by CrystalLLM's sandboxes", code: :backend_unavailable,
-          remediation: NETWORK_NOT_PORTED)
+        missing = NETWORK_TOOLS.reject { |tool| executable?(tool, path) }
+        unless missing.empty?
+          return UnsupportedError.new("Network access from a sandbox needs #{missing.join(", ")} on PATH",
+            code: :backend_unavailable, remediation: INSTALL)
+        end
+        return if tun_usable?(tun)
+
+        UnsupportedError.new("Network access from a sandbox needs a usable #{tun}", code: :backend_unavailable,
+          remediation: tun_remediation)
+      end
+
+      def self.executable?(tool : String, path : String) : Bool
+        path.split(Process::PATH_DELIMITER).any? do |directory|
+          file = File.join(directory, tool)
+          File.file?(file) && File::Info.executable?(file)
+        end
+      end
+
+      def self.tun_usable?(tun : String) : Bool
+        File.open(tun, "r+") { true }
+      rescue File::Error | IO::Error
+        false
+      end
+
+      def self.tun_remediation : String
+        if File.exists?("/.dockerenv") || File.exists?("/run/.containerenv")
+          "Pass the TUN device to the container: docker run --device /dev/net/tun " \
+          "(Kamal: options: { device: /dev/net/tun } on the role)"
+        else
+          "Load the tun kernel module: sudo modprobe tun"
+        end
       end
 
       def self.linux? : Bool

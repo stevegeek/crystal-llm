@@ -20,6 +20,11 @@ module CrystalLLM
         fun setpriority(which : LibC::Int, who : LibC::UInt, prio : LibC::Int) : LibC::Int
       end
 
+      # Where the extra descriptors are staged in the child before they are
+      # placed on 3, 4, and so on.
+      EXTRA_STAGING_BASE =  100
+      F_DUPFD_CLOEXEC    = 1030
+
       RLIMIT_CPU   = 0
       RLIMIT_AS    = 9
       PRIO_PROCESS = 0
@@ -39,11 +44,11 @@ module CrystalLLM
 
       # Starts *argv* (its first entry an absolute path) with *env* only,
       # in *directory*, in a new session, its standard input /dev/null and
-      # its standard output and error *stdout* and *stderr*. *extra*, when
-      # given, is the child's descriptor 3. Raises Error when the child
+      # its standard output and error *stdout* and *stderr*. *extras* are
+      # the child's descriptors 3, 4, and so on. Raises Error when the child
       # cannot be started.
       def self.start(argv : Array(String), env : Array({String, String}), directory : String?,
-                     stdout : IO::FileDescriptor, stderr : IO::FileDescriptor, extra : IO::FileDescriptor?,
+                     stdout : IO::FileDescriptor, stderr : IO::FileDescriptor, extras : Array(IO::FileDescriptor),
                      setup : Setup) : ::Process
         stdin = File.open(File::NULL, "r")
         report_r, report_w = IO.pipe(read_blocking: true)
@@ -59,12 +64,15 @@ module CrystalLLM
         cpu = setup.cpu_seconds.try { |seconds| LibSpawn::RLimit.new(cur: seconds, max: seconds + 1) }
         memory = setup.memory_bytes.try { |bytes| LibSpawn::RLimit.new(cur: bytes, max: bytes) }
         stdin_fd, stdout_fd, stderr_fd, report_fd = stdin.fd, stdout.fd, stderr.fd, report_w.fd
-        extra_fd = extra.try(&.fd) || -1
+        extra_fds = Pointer(Int32).malloc(extras.size + 1)
+        extras.each_with_index { |io, index| extra_fds[index] = io.fd }
+        extra_count = extras.size
 
         pid = Crystal::System::Process.crystal_llm_fork_for_exec
         unless pid
           # The child: only system calls from here to exec.
-          stage = child(path, argv_p, envp, chdir, stdin_fd, stdout_fd, stderr_fd, extra_fd, cpu, memory, setup)
+          stage = child(path, argv_p, envp, chdir, stdin_fd, stdout_fd, stderr_fd, extra_fds, extra_count, cpu, memory,
+            setup)
           errno = Errno.value.value
           LibC.write(report_fd, pointerof(stage), 1)
           LibC.write(report_fd, pointerof(errno), 4)
@@ -95,10 +103,19 @@ module CrystalLLM
 
       # Runs in the child between fork and exec. Returns the stage that
       # failed, with errno set; it returns only when one does.
-      private def self.child(path, argv, envp, chdir, stdin_fd, stdout_fd, stderr_fd, extra_fd, cpu, memory,
-                             setup : Setup) : UInt8
+      private def self.child(path, argv, envp, chdir, stdin_fd, stdout_fd, stderr_fd, extra_fds, extra_count, cpu,
+                             memory, setup : Setup) : UInt8
+        # The extra descriptors move above every target first, so that one
+        # already on a target number is not overwritten before it is placed.
+        extra_count.times do |index|
+          staged = LibC.fcntl(extra_fds[index], F_DUPFD_CLOEXEC, EXTRA_STAGING_BASE)
+          return 1_u8 if staged < 0
+          extra_fds[index] = staged
+        end
         return 1_u8 if LibC.dup2(stdin_fd, 0) < 0 || LibC.dup2(stdout_fd, 1) < 0 || LibC.dup2(stderr_fd, 2) < 0
-        return 1_u8 if extra_fd >= 0 && LibC.dup2(extra_fd, 3) < 0
+        extra_count.times do |index|
+          return 1_u8 if LibC.dup2(extra_fds[index], 3 + index) < 0
+        end
         return 2_u8 if !chdir.null? && LibC.chdir(chdir) != 0
         return 3_u8 if LibSpawn.setsid < 0
         if cpu

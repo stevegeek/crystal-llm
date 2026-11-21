@@ -55,6 +55,9 @@ describe CrystalLLM::Citation do
     citation.hash.should eq(full_citation.hash)
     citation.should_not eq(CrystalLLM::Citation.new(url: "https://other.com"))
     (citation == "https://example.com").should be_false
+    citation.eql?(full_citation).should be_true
+    citation.eql?(CrystalLLM::Citation.new(url: "https://other.com")).should be_false
+    citation.eql?("https://example.com").should be_false
   end
 
   it "inspects as one line" do

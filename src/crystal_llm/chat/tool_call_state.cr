@@ -91,14 +91,13 @@ module CrystalLLM
       end
 
       # Returns the identity a remembered approval of *call* applies to:
-      # later calls to the same tool.
-      #
-      # TODO(2.0 port): needs CodeExecution — a `run_code` call outside a
-      # namespace is approved one call at a time: ruby_llm raises
-      # ArgumentError "<name> calls are approved one at a time and cannot be
-      # remembered" here when `call.name == CodeExecution.tool_name &&
-      # call.namespace.nil?`.
+      # later calls to the same tool. A run_code call outside a namespace is
+      # approved one call at a time.
       def self.remembered_identity(call : ToolCall) : Identity
+        if call.name == CodeExecution.tool_name && call.namespace.nil?
+          raise ArgumentError.new("#{call.name} calls are approved one at a time and cannot be remembered")
+        end
+
         {call.namespace, call.name}
       end
 

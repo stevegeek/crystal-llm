@@ -16,7 +16,7 @@ module CrystalLLM
   #       end
   #     end
   #
-  #     TicketTriage.judge("Please refund my duplicate charge today.").urgent.as(CrystalLLM::Probability).probability
+  #     TicketTriage.judge("Please refund my duplicate charge today.").urgent.probability
   #
   # Uses `Configuration#default_judgment_model` unless a model is declared
   # or supplied for the call. An isolated context supplies its own default.
@@ -39,6 +39,13 @@ module CrystalLLM
   # - `model` takes `provider:` and `assume_model_exists:` besides the model,
   #   and a call takes `model:`, `provider:`, `assume_model_exists:`, and
   #   `provider_options:`; another option does not compile.
+  # - Each judge class has its own `Judgment` subclass (`TicketTriage::Judgment`,
+  #   a subclass of its parent judge's), which its judgments are. A question
+  #   its class body declares gets a typed reader there (`urgent` returns a
+  #   `Probability`), since a `CrystalLLM::Judgment` answer is a union. A
+  #   question declared through the method forms, passed as `questions:`, or
+  #   named like an existing `Judgment` method or not as a method name, has
+  #   no typed reader; `#[]`, `#fetch`, and the untyped readers read it.
   class Judge
     # What a judge class declares. A subclass starts from a copy of its
     # parent's.
@@ -83,7 +90,30 @@ module CrystalLLM
       @@declarations ||= Declarations.new
     end
 
+    # The judgments of a judge class: a `CrystalLLM::Judgment` with a typed
+    # reader per question the class declares. Each judge class defines its
+    # own, a subclass of its parent judge's.
+    class Judgment < ::CrystalLLM::Judgment
+    end
+
+    # The `Judgment` subclass of this judge class.
+    #
+    # :nodoc:
+    def self.judgment_class
+      Judgment
+    end
+
     macro inherited
+      # The judgments of `{{ @type }}`, with a typed reader per question it
+      # declares.
+      class Judgment < {{ @type.superclass }}::Judgment
+      end
+
+      # :nodoc:
+      def self.judgment_class
+        Judgment
+      end
+
       @@declarations : ::CrystalLLM::Judge::Declarations? = nil
 
       # :nodoc:
@@ -307,6 +337,32 @@ module CrystalLLM
       {{ type }}.declare_question({{ name }}, {{ kind }},
         ::CrystalLLM::Judge.deferred({{ type }}, {{ instructions }}),
         {% if block %}::CrystalLLM::Judge.deferred({{ type }}) {{ block }}{% else %}::CrystalLLM::Judge.deferred({{ type }}, {{ criteria }}){% end %})
+      {% reader = name.id %}
+      {% if (name.is_a?(SymbolLiteral) || name.is_a?(StringLiteral)) && reader.stringify =~ /\A[a-z_][A-Za-z0-9_]*\z/ %}
+        {% ::CrystalLLM::Judge::TYPED_READERS << {type.id, reader, kind} %}
+      {% end %}
+    end
+
+    # The typed readers the question macros declare, as
+    # `{judge class, question name, question type}`, defined on each judge
+    # class's `Judgment` once the program is read.
+    #
+    # :nodoc:
+    TYPED_READERS = [] of Nil
+
+    macro finished
+      {% judgment = parse_type("::CrystalLLM::Judgment").resolve %}
+      {% answers = {"probability" => "::CrystalLLM::Probability".id, "choice" => "::CrystalLLM::Choice".id, "score" => "::CrystalLLM::Score".id} %}
+      {% for entry in TYPED_READERS %}
+        {% unless ([judgment] + judgment.ancestors).any?(&.has_method?(entry[1])) %}
+          class ::{{ entry[0] }}::Judgment
+            # Returns the answer to the `{{ entry[1] }}` question.
+            def {{ entry[1] }} : {{ answers[entry[2]] }}
+              fetch({{ entry[1].stringify }}).as({{ answers[entry[2]] }})
+            end
+          end
+        {% end %}
+      {% end %}
     end
 
     # Declares a yes/no question, from values only.
@@ -348,12 +404,12 @@ module CrystalLLM
     #     TicketTriage.judge do
     #       message "Please refund the duplicate charge today."
     #     end
-    def self.judge(input = nil, **options) : Judgment
+    def self.judge(input = nil, **options) : ::CrystalLLM::Judgment
       new.judge(input, **options)
     end
 
     # :ditto:
-    def self.judge(input = nil, **options, &) : Judgment
+    def self.judge(input = nil, **options, &) : ::CrystalLLM::Judgment
       new.judge(input, **options) { |data| with data yield data }
     end
 
@@ -370,21 +426,21 @@ module CrystalLLM
     #       questions: {urgent: {type: :probability, instructions: "Is this urgent?"}})
     #     Receipt.judge(with: "receipt.png")
     def judge(input = nil, *, questions = nil, with sources = nil, context : Context? = nil, metadata = nil,
-              owner : Accounting::Usage::Owner? = nil, **options) : Judgment
-      run_judgment(Data.copy(input), questions, sources, context, metadata, owner, options)
+              owner : Accounting::Usage::Owner? = nil, **options) : ::CrystalLLM::Judgment
+      self.class.judgment_class.new(run_judgment(Data.copy(input), questions, sources, context, metadata, owner, options))
     end
 
     # :ditto:
     def judge(input = nil, *, questions = nil, with sources = nil, context : Context? = nil, metadata = nil,
-              owner : Accounting::Usage::Owner? = nil, **options, &) : Judgment
+              owner : Accounting::Usage::Owner? = nil, **options, &) : ::CrystalLLM::Judgment
       raise ArgumentError.new("Pass judgment input or a block, not both") unless input.nil?
 
       data = RESOLVING.with(self) { Builder.build(self) { |builder| with builder yield builder } }
-      run_judgment(data, questions, sources, context, metadata, owner, options)
+      self.class.judgment_class.new(run_judgment(data, questions, sources, context, metadata, owner, options))
     end
 
     private def run_judgment(data : Data::Value, questions, sources, context : Context?, metadata,
-                             owner : Accounting::Usage::Owner?, options : T) : Judgment forall T
+                             owner : Accounting::Usage::Owner?, options : T) : ::CrystalLLM::Judgment forall T
       {% for key in T.keys %}
         {% unless %w[model provider assume_model_exists provider_options].includes?(key.stringify) %}
           {% raise "Unknown judgment option: #{key}" %}
@@ -397,7 +453,7 @@ module CrystalLLM
         {Data.resolve(data, self), resolve_questions(questions), settings.transform_values { |value| Data.resolve(value, self) }}
       end
 
-      Judgment.judge(input.raw.is_a?(String) ? input.as_s : input, questions: definitions, with: sources,
+      ::CrystalLLM::Judgment.judge(input.raw.is_a?(String) ? input.as_s : input, questions: definitions, with: sources,
         model: setting_string(resolved, "model"), provider: setting_string(resolved, "provider"),
         assume_model_exists: setting_bool(resolved, "assume_model_exists"),
         provider_options: resolved["provider_options"]?.try(&.as_h?), metadata: metadata, context: context,

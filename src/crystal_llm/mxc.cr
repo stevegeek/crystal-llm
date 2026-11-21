@@ -26,9 +26,6 @@ module CrystalLLM
   # Divergences from mxc (see PORTING.md, "Sandbox"):
   # - Linux only. Seatbelt (macOS) and process containers (Windows) are not
   #   ported: elsewhere a sandbox is unsupported, and says why.
-  # - No network: `network: true` and host allow-lists need mxc's slirp4netns
-  #   network and its filtering proxy, which are not ported, so a sandbox that
-  #   asks for them is unsupported. Every run has no network at all.
   # - No `MXC.spawn` or `MXC::Process` (interactive runs with a standard
   #   input), and no `MXC.backends`; `supports?` answers for the limits
   #   and the network.
@@ -124,11 +121,25 @@ module CrystalLLM
       runs_on = availability.runs_on || config.backend
       case name = capability.to_s
       when "network"        then Preflight.problem(network: true, backend: runs_on).nil?
-      when "network_policy" then Preflight.problem(network: {allow: [] of String}, backend: runs_on).nil?
+      when "network_policy" then Preflight.problem(network: {allow: [] of String}, backend: runs_on).nil? && proxy_enforcement?
       else
         resources = RESOURCE_CAPABILITIES[name]?
         resources ? Preflight.resource_problem(resources).nil? : false
       end
+    end
+
+    # Whether a backend this configuration may use can confine a sandbox to
+    # its allow-list proxy: on Linux, Bubblewrap with what its private
+    # network needs.
+    private def self.proxy_enforcement? : Bool
+      return true unless Preflight.linux?
+      return false unless config.backend.in?("auto", "bubblewrap")
+
+      Bubblewrap.probe!
+      ProxyNetwork.probe_dependencies!(ProxyNetwork::Use::ProxyOnlyEgress)
+      true
+    rescue Error
+      false
     end
   end
 end

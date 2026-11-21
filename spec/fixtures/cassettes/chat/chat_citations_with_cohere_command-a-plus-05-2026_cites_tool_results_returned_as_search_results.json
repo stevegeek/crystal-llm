@@ -1,0 +1,16 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.cohere.com/v2/chat",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"id\":\"bb1907a4-338d-42eb-a9c1-b076699738cf\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"The user is asking who created Ruby, and they specifically want me to search the knowledge base first and cite my sources. I should use the knowledge_base function to search for information about Ruby's creator.\"}],\"tool_calls\":[{\"id\":\"knowledge_base_vwkkep13d4p0\",\"type\":\"function\",\"function\":{\"name\":\"knowledge_base\",\"arguments\":\"{\\\"query\\\":\\\"Ruby programming language creator\\\"}\"}}]},\"finish_reason\":\"TOOL_CALL\",\"usage\":{\"billed_units\":{\"input_tokens\":51,\"output_tokens\":50},\"tokens\":{\"input_tokens\":267,\"output_tokens\":75,\"reasoning_tokens\":40},\"cached_tokens\":160}}"
+  },
+  {
+    "method": "post",
+    "uri": "https://api.cohere.com/v2/chat",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"id\":\"ee29cbab-5a04-42f7-a58a-5b16ed2f34d6\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"Great! I found the information in the knowledge base. The search result shows that Ruby was created by Yukihiro Matsumoto in 1993, and it includes a citation with a title and URL. I should provide this answer with proper citation as requested.\"},{\"type\":\"text\",\"text\":\"According to the knowledge base, **Ruby was created by Yukihiro Matsumoto in 1993**.\\n\\n**Source:** Ruby Facts (available at https://example.com/ruby-facts)\"}],\"citations\":[{\"start\":35,\"end\":81,\"text\":\"Ruby was created by Yukihiro Matsumoto in 1993\",\"sources\":[{\"type\":\"tool\",\"id\":\"https://example.com/ruby-facts\",\"tool_output\":{\"text\":\"The Ruby programming language was created by Yukihiro Matsumoto in 1993.\",\"title\":\"Ruby Facts\",\"url\":\"https://example.com/ruby-facts\"}}],\"type\":\"TEXT_CONTENT\",\"content_index\":1},{\"start\":98,\"end\":108,\"text\":\"Ruby Facts\",\"sources\":[{\"type\":\"tool\",\"id\":\"https://example.com/ruby-facts\",\"tool_output\":{\"text\":\"The Ruby programming language was created by Yukihiro Matsumoto in 1993.\",\"title\":\"Ruby Facts\",\"url\":\"https://example.com/ruby-facts\"}}],\"type\":\"TEXT_CONTENT\",\"content_index\":1},{\"start\":123,\"end\":153,\"text\":\"https://example.com/ruby-facts\",\"sources\":[{\"type\":\"tool\",\"id\":\"https://example.com/ruby-facts\",\"tool_output\":{\"text\":\"The Ruby programming language was created by Yukihiro Matsumoto in 1993.\",\"title\":\"Ruby Facts\",\"url\":\"https://example.com/ruby-facts\"}}],\"type\":\"TEXT_CONTENT\",\"content_index\":1}]},\"finish_reason\":\"COMPLETE\",\"usage\":{\"billed_units\":{\"input_tokens\":83,\"output_tokens\":85},\"tokens\":{\"input_tokens\":381,\"output_tokens\":121,\"reasoning_tokens\":50},\"cached_tokens\":160}}"
+  }
+]

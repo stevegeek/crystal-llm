@@ -1,6 +1,21 @@
 require "./spec_helper"
 
 module SchemaSpec
+  RUNTIME_CALLS = [] of String
+
+  class RuntimeValues < CrystalLLM::Schema
+    description -> { "Statuses for #{RUNTIME_CALLS.size} calls" }
+    string :status, enum: ->(schema : RuntimeValues) { schema.statuses }
+    string :label, examples: [-> { RUNTIME_CALLS << "label"; "first" }, "second"]
+    integer :count, maximum: -> { 10 }
+
+    getter statuses : Array(String)
+
+    def initialize(@statuses : Array(String))
+      super()
+    end
+  end
+
   class FlatPerson < CrystalLLM::Schema
     string :name, description: "Full name"
     integer :age, required: false, minimum: 0, maximum: 120
@@ -422,6 +437,34 @@ describe CrystalLLM::Schema do
 
     it "names an unknown schema type" do
       CrystalLLM::Schema::InvalidSchemaTypeError.new("matrix").message.should eq("Unknown schema type: matrix")
+    end
+  end
+
+  describe "Proc values" do
+    it "resolves them for each instance when it renders" do
+      SchemaSpec::RUNTIME_CALLS.clear
+      open = SchemaSpec::RuntimeValues.new(%w[open closed]).to_json_schema
+      SchemaSpec::RUNTIME_CALLS.should eq(["label"])
+      closed = SchemaSpec::RuntimeValues.new(%w[closed]).to_json_schema
+
+      open["description"].should eq("Statuses for 0 calls")
+      open["properties"]["status"]["enum"].should eq(JSON.parse(%(["open", "closed"])))
+      closed["properties"]["status"]["enum"].should eq(JSON.parse(%(["closed"])))
+      closed["description"].should eq("Statuses for 1 calls")
+      open["properties"]["label"]["examples"].should eq(JSON.parse(%(["first", "second"])))
+      open["properties"]["count"]["maximum"].should eq(10)
+      SchemaSpec::RUNTIME_CALLS.should eq(%w[label label])
+      open.to_json.should_not contain("deferred")
+    end
+
+    it "resolves them in a schema built at run time" do
+      limit = 3
+      schema = CrystalLLM::Schema.build("Built") do
+        array :tags, of: :string, max_items: -> { limit }
+      end
+      limit = 5
+
+      schema.to_json_schema["properties"]["tags"]["maxItems"].should eq(5)
     end
   end
 end

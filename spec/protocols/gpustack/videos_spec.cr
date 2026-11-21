@@ -49,6 +49,28 @@ private def with_routes(routes : Hash(String, Array(FakeLLM::Reply)), & : String
   TransportSpec.with_server(handler) { |base, requests| yield base, requests }
 end
 
+# A server that reads each request whole and hangs up without answering, so
+# the client's request fails only once it has arrived. It yields the method
+# and resource of each request read.
+private def with_hang_up(& : String, Array(String) ->) : Nil
+  server = TCPServer.new("127.0.0.1", 0)
+  requests = [] of String
+  spawn do
+    while socket = server.accept?
+      if request = HTTP::Request.from_io(socket).as?(HTTP::Request)
+        request.body.try(&.gets_to_end)
+        requests << "#{request.method} #{request.resource}"
+      end
+      socket.close
+    end
+  end
+  begin
+    yield "http://127.0.0.1:#{server.local_address.port}", requests
+  ensure
+    server.close
+  end
+end
+
 private VIDEOS = "/cluster/model/proxy/42/v1/videos"
 
 describe CrystalLLM::Protocols::GPUStack::Videos do
@@ -146,18 +168,17 @@ describe CrystalLLM::Protocols::GPUStack::Videos do
     end
   end
 
+  # ruby_llm stubs the submission to raise Faraday::TimeoutError. A timeout
+  # here would race the server for the request, so the server hangs up
+  # after reading it instead: the submission may have been accepted either
+  # way.
   it "does not repeat a video submission after an uncertain transport failure" do
-    slow = ->(context : HTTP::Server::Context, _count : Int32) do
-      sleep 2.seconds
-      context.response.print("{}")
-    end
-    TransportSpec.with_server(slow) do |base, requests|
+    with_hang_up do |base, requests|
       configure(GPUStackSpec.proxy(base))
       CrystalLLM.config.max_retries = 3
-      CrystalLLM.config.request_timeout = 1
 
       expect_raises(CrystalLLM::ConnectionError) { animate_later("A street") }
-      requests.size.should eq(1)
+      requests.should eq(["POST #{VIDEOS}"])
     end
   end
 

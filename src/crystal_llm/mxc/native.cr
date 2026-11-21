@@ -4,7 +4,9 @@
 # and stop it at its timeout.
 require "file_utils"
 require "./bubblewrap"
+require "./egress_proxy"
 require "./landlock"
+require "./proxy_network"
 require "./spawn"
 
 module CrystalLLM
@@ -30,7 +32,7 @@ module CrystalLLM
       # as a sandbox that never started the command.
       record Outcome,
         stdout : String, stderr : String, exit_code : Int32?, timed_out : Bool, warnings : Array(String),
-        failure : String?, backend : String, limit_exceeded : String?
+        failure : String?, backend : String, limit_exceeded : String?, blocked : Array(String) = [] of String
 
       # Runs *command_line* through `sh -c` as *request* asks, yielding each
       # Chunk of output to *on_chunk* as it arrives.
@@ -71,12 +73,50 @@ module CrystalLLM
         bwrap = ::Process.find_executable("bwrap") ||
                 raise UnsupportedError.new("Bubblewrap (bwrap) is not installed or not on PATH.",
                   code: :backend_unavailable, remediation: INSTALL_BUBBLEWRAP)
+        allowlist = request.allow.try { |hosts| EgressProxy::Allowlist.parse(hosts) }
+        use = if allowlist
+                ProxyNetwork::Use::ProxyOnlyEgress
+              elsif request.network
+                ProxyNetwork::Use::FirewallEnforcement
+              end
+        ProxyNetwork.probe_dependencies!(use) if use
+        proxy = nil
+        network = nil
+        begin
+          proxy_url = nil
+          warnings = warnings.dup
+          if allowlist
+            proxy = EgressProxy.new(allowlist)
+            proxy_url, ip, port = ProxyNetwork.sandbox_proxy(proxy.url)
+            network = ProxyNetwork::Namespace.new(ProxyNetwork::Plan.for_proxy(ip, port), nil, request.timeout_ms)
+          elsif request.network
+            resolver = ProxyNetwork::ResolverPin.for_host(request.readonly, request.readwrite, request.denied, warnings)
+            network = ProxyNetwork::Namespace.new(ProxyNetwork::Plan.for_network, resolver, request.timeout_ms)
+          end
+          warnings.concat(network.warnings) if network
+          outcome = run_bwrap(bwrap, command_line, request, on_chunk, warnings, network, proxy_url)
+        ensure
+          network.try(&.stop)
+          proxy.try(&.stop)
+        end
+        if lost = network.try(&.lost)
+          outcome = outcome.copy_with(failure: lost, exit_code: nil)
+        end
+        proxy ? outcome.copy_with(blocked: proxy.blocked) : outcome
+      end
+
+      private def self.run_bwrap(bwrap : String, command_line : String, request : Request,
+                                 on_chunk : Proc(Chunk, Nil)?, warnings : Array(String),
+                                 network : ProxyNetwork::Namespace?, proxy_url : String?) : Outcome
         denied_files = request.denied.select { |path| (info = File.info?(path, follow_symlinks: false)) && !info.directory? }.to_set
         status_r, status_w = IO.pipe(read_blocking: false, write_blocking: true)
         arguments = Bubblewrap.arguments(command_line, readonly: request.readonly, readwrite: request.readwrite,
           denied: request.denied, denied_files: denied_files,
           env: Bubblewrap.environment(request.environment, request.working_directory),
-          directory: request.working_directory, as_pid_1: !request.resources.nil?, status_fd: 3)
+          directory: request.working_directory, as_pid_1: !request.resources.nil?, status_fd: 3,
+          external_userns: !network.nil?, proxy_url: proxy_url)
+        extras = [status_w] of IO::FileDescriptor
+        extras.concat(network.configure(arguments, 4)) if network
         host_env = Bubblewrap::KEPT_HOST_VARIABLES.compact_map { |name| ENV[name]?.try { |value| {name, value} } }
         started = false
         statuses = Channel(Nil).new(1)
@@ -88,8 +128,14 @@ module CrystalLLM
         ensure
           statuses.send(nil)
         end
-        outcome = execute([bwrap] + arguments, host_env, nil, setup(request), request, on_chunk, warnings, "bubblewrap",
-          status_w)
+        attach = network.try { |namespace| ->(process : ::Process) { namespace.attach(process) } }
+        outcome = begin
+          execute([bwrap] + arguments, host_env, nil, setup(request), request, on_chunk, warnings, "bubblewrap",
+            extras, attach)
+        rescue error
+          status_r.close
+          raise error
+        end
         select
         when statuses.receive
         when timeout(DRAIN)
@@ -102,6 +148,7 @@ module CrystalLLM
 
       private def self.run_landlock(command_line : String, request : Request, on_chunk : Proc(Chunk, Nil)?,
                                     warnings : Array(String)) : Outcome
+        Landlock.check_network!(network: request.network, proxy: !request.allow.nil?)
         abi = begin
           Landlock.probe
         rescue error : Landlock::Unavailable
@@ -119,7 +166,7 @@ module CrystalLLM
             config.program = restriction.program
             gaps = abi.gaps.select(&.includes?("signalling")).map { |gap| "#{gap}." }
             execute(["/bin/sh", "-c", command_line], env, request.working_directory, config, request, on_chunk,
-              warnings + gaps, "landlock", nil)
+              warnings + gaps, "landlock", [] of IO::FileDescriptor, nil)
           ensure
             restriction.close
           end
@@ -153,18 +200,34 @@ module CrystalLLM
       end
 
       # Starts the command and waits for it, streaming its output and
-      # stopping its whole process group at the timeout.
+      # stopping its whole process group at the timeout. *extras* are the
+      # command's descriptors 3 and up; *attach*, when given, is called with
+      # the started process before its output is read.
       private def self.execute(argv : Array(String), env : Array({String, String}), directory : String?,
                                setup : Spawn::Setup, request : Request, on_chunk : Proc(Chunk, Nil)?,
-                               warnings : Array(String), backend : String, extra : IO::FileDescriptor?) : Outcome
+                               warnings : Array(String), backend : String, extras : Array(IO::FileDescriptor),
+                               attach : Proc(::Process, Nil)?) : Outcome
         stdout_r, stdout_w = IO.pipe(read_blocking: false, write_blocking: true)
         stderr_r, stderr_w = IO.pipe(read_blocking: false, write_blocking: true)
         begin
-          process = Spawn.start(argv, env, directory, stdout_w, stderr_w, extra, setup)
+          process = Spawn.start(argv, env, directory, stdout_w, stderr_w, extras, setup)
+        rescue error
+          stdout_r.close
+          stderr_r.close
+          raise error
         ensure
           stdout_w.close
           stderr_w.close
-          extra.try(&.close)
+          extras.each(&.close)
+        end
+        begin
+          attach.try(&.call(process))
+        rescue error
+          kill_group(process)
+          process.wait
+          stdout_r.close
+          stderr_r.close
+          raise error
         end
 
         chunks = Channel({String, Bytes}?).new(16)

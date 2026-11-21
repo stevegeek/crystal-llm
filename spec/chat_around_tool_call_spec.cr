@@ -4,8 +4,10 @@ require "./support/chat_helpers"
 # ported from spec/ruby_llm/chat_around_tool_call_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm stubs `provider.complete`; these examples script the provider
 # instead. `Fiber[key]` is a `Support::FiberLocal`. Crystal runs concurrent
-# tools in fibers only, so the "threads" contexts are not ported. Not ported
-# (waits on Agent): the four examples of "the Agent macro".
+# tools in fibers only, so the "threads" contexts are not ported. The agents
+# declare "scripted-1" and a typed `account : String?` input (a nil JSON::Any
+# input would be truthy); a block that takes only `&run` is a block that
+# takes nothing and calls `run`, the callback's parameter.
 module ChatAroundToolCallSpec
   TENANT = CrystalLLM::Support::FiberLocal(String).new
 
@@ -56,6 +58,59 @@ module ChatAroundToolCallSpec
 
   def self.with_fiber_value(value : String, &)
     TENANT.with(value) { yield }
+  end
+
+  class MethodAgent < CrystalLLM::Agent
+    model "scripted-1"
+    tools First
+    inputs account : String?
+    around_tool_call :in_tenant
+
+    private def in_tenant(_call, &)
+      TENANT.set(account)
+      yield
+    ensure
+      TENANT.set(nil)
+    end
+  end
+
+  class BlockAgent < CrystalLLM::Agent
+    model "scripted-1"
+    tools First
+    inputs account : String?
+    around_tool_call do |_call, run|
+      TENANT.set(account)
+      run.call
+    end
+  end
+
+  class RunOnlyAgent < CrystalLLM::Agent
+    model "scripted-1"
+    tools First
+    inputs account : String?
+    around_tool_call do
+      TENANT.set(account)
+      run.call
+    end
+  end
+
+  class ConditionalAgent < CrystalLLM::Agent
+    model "scripted-1"
+    tools First
+    inputs account : String?
+    around_tool_call(if: -> { account }) do |_call, run|
+      TENANT.set("set")
+      run.call
+    end
+  end
+
+  # Scripts the model to call "first", asks the agent the block builds, and
+  # returns the tool results.
+  def self.ask(& : -> CrystalLLM::Agent) : Array(String?)
+    ChatSpec.script(calls("first"), answer)
+    agent = yield
+    agent.ask("Go")
+    agent.chat.messages.select(&.tool_result?).map(&.content)
   end
 end
 
@@ -153,6 +208,26 @@ describe CrystalLLM::Chat do
 
       entered.should be_true
       ChatAroundToolCallSpec.results(chat).first.not_nil!.should contain("did not run")
+    end
+  end
+
+  describe "the Agent macro" do
+    after_each { ChatAroundToolCallSpec::TENANT.set(nil) }
+
+    it "runs a method that yields to the tool, on the agent" do
+      ChatAroundToolCallSpec.ask { ChatAroundToolCallSpec::MethodAgent.new(account: "acme") }.should eq(["acme"])
+    end
+
+    it "runs a block on the agent, given the tool as &run" do
+      ChatAroundToolCallSpec.ask { ChatAroundToolCallSpec::BlockAgent.new(account: "globex") }.should eq(["globex"])
+    end
+
+    it "runs a block that takes only &run" do
+      ChatAroundToolCallSpec.ask { ChatAroundToolCallSpec::RunOnlyAgent.new(account: "initech") }.should eq(["initech"])
+    end
+
+    it "runs the tool without the callback when a condition skips it" do
+      ChatAroundToolCallSpec.ask { ChatAroundToolCallSpec::ConditionalAgent.new(account: nil) }.should eq([""])
     end
   end
 end

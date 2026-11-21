@@ -343,11 +343,11 @@ describe CrystalLLM::Transport::WebsocketConnection do
     end
   end
 
-  it "rejects a configured proxy before opening a socket" do
+  it "rejects a proxy it cannot speak to before opening a socket" do
     config = CrystalLLM::Configuration.new
-    config.http_proxy = "socks5://localhost:1080"
+    config.http_proxy = "socks4://localhost:1080"
 
-    expect_raises(ArgumentError, /do not support HTTP proxies/) do
+    expect_raises(ArgumentError, /Unsupported proxy scheme "socks4"/) do
       WebsocketConnection.open("wss://example.com", headers: NO_HEADERS, config: config) { nil }
     end
   end

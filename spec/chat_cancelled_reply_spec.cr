@@ -4,11 +4,28 @@ require "./support/chat_helpers"
 # ported from spec/ruby_llm/chat_cancelled_reply_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm stubs `provider.complete` (and `tool_approval_response`); these
 # examples script the provider, whose fake protocol answers approvals.
-# Not ported: "sends the partial reply to anthropic / gemini / bedrock as an
-# ordinary assistant turn" (they wait on those providers); the openai one is
-# ported.
 module ChatCancelledReplySpec
-  OPENAI = "gpt-5.6-luna"
+  # The chat model ruby_llm's specs test each provider with.
+  MODELS = {
+    "openai"    => "gpt-5.6-luna",
+    "anthropic" => "claude-haiku-4-5",
+    "gemini"    => "gemini-2.5-flash",
+    "bedrock"   => "amazon.nova-2-lite-v1:0",
+  }
+
+  def self.configure_providers : Nil
+    CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
+    CrystalLLM::Provider.register(:anthropic, CrystalLLM::Providers::Anthropic)
+    CrystalLLM::Provider.register(:gemini, CrystalLLM::Providers::Gemini)
+    CrystalLLM::Provider.register(:bedrock, CrystalLLM::Providers::Bedrock)
+    config = CrystalLLM.config
+    config.openai_api_key = "test-key"
+    config.anthropic_api_key = "test-key"
+    config.gemini_api_key = "test-key"
+    config.bedrock_api_key = "test-key"
+    config.bedrock_secret_key = "test-secret"
+    config.bedrock_region = "us-east-1"
+  end
 
   class_property current : CrystalLLM::Chat? = nil
 
@@ -128,18 +145,19 @@ describe CrystalLLM::Chat do
     calls.last.transcript.should eq([{"user", "Hi"}, {"assistant", "Hello"}, {"user", "Go on"}])
   end
 
-  it "sends the partial reply to openai as an ordinary assistant turn" do
-    CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
-    CrystalLLM.config.openai_api_key = "test-key"
-    payload = ->(finish_reason : String) do
-      provider_chat = CrystalLLM::Chat.new(model: ChatCancelledReplySpec::OPENAI, provider: :openai)
-      provider_chat.add_message(role: :user, content: "Hi")
-      provider_chat.add_message(role: :assistant, content: "Hel", finish_reason: finish_reason)
-      provider_chat.add_message(role: :user, content: "Go on")
-      provider_chat.render
-    end
+  ChatCancelledReplySpec::MODELS.each do |slug, model|
+    it "sends the partial reply to #{slug} as an ordinary assistant turn" do
+      ChatCancelledReplySpec.configure_providers
+      payload = ->(finish_reason : String) do
+        provider_chat = CrystalLLM::Chat.new(model: model, provider: slug)
+        provider_chat.add_message(role: :user, content: "Hi")
+        provider_chat.add_message(role: :assistant, content: "Hel", finish_reason: finish_reason)
+        provider_chat.add_message(role: :user, content: "Go on")
+        provider_chat.render
+      end
 
-    payload.call("cancelled").should eq(payload.call("stop"))
+      payload.call("cancelled").should eq(payload.call("stop"))
+    end
   end
 
   context "when a tool round was stopped" do

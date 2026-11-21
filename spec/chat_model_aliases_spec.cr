@@ -3,10 +3,8 @@ require "./spec_helper"
 # ported from spec/ruby_llm/chat_model_aliases_spec.rb @ ruby_llm 2.2.3
 # The lookups run against the bundled models.json and aliases.json, with
 # stand-ins registered under the slugs of the providers the models belong
-# to: only Bedrock changes how ids resolve (its region prefixes), so the
-# others need nothing from their provider class. Not ported, as they need
-# the Bedrock provider: "finds models by alias and provider", "handles
-# different provider prefixes correctly".
+# to, and the Bedrock provider: only Bedrock changes how ids resolve (its
+# region prefixes), so the others need nothing from their provider class.
 module ChatModelAliasesSpec
   # A provider that needs no configuration and is never asked to talk.
   abstract class StandIn < CrystalLLM::Provider
@@ -28,6 +26,10 @@ module ChatModelAliasesSpec
     CrystalLLM::Provider.register(:vertexai, VertexAI)
     CrystalLLM::Provider.register(:xai, XAI)
     CrystalLLM::Provider.register(:openrouter, OpenRouter)
+    CrystalLLM::Provider.register(:bedrock, CrystalLLM::Providers::Bedrock)
+    CrystalLLM.config.bedrock_api_key = "test-key"
+    CrystalLLM.config.bedrock_secret_key = "test-secret"
+    CrystalLLM.config.bedrock_region = "us-east-1"
   end
 end
 
@@ -46,6 +48,19 @@ describe CrystalLLM::Chat do
     chat = CrystalLLM.chat(model: "claude-haiku-4-5-20251001")
     chat.model.id.should eq("claude-haiku-4-5-20251001")
     chat.model.provider.should eq("anthropic")
+  end
+
+  it "finds models by alias and provider" do
+    chat = CrystalLLM.chat(model: "claude-haiku-4-5", provider: :bedrock)
+    chat.model.id.should eq("us.anthropic.claude-haiku-4-5-20251001-v1:0")
+    chat.model.provider.should eq("bedrock")
+  end
+
+  it "handles different provider prefixes correctly" do
+    # Test that we can match models regardless of their provider prefix
+    chat = CrystalLLM.chat(model: "claude-sonnet-4-5", provider: :bedrock)
+    chat.model.id.should eq("us.anthropic.claude-sonnet-4-5-20250929-v1:0")
+    chat.model.provider.should eq("bedrock")
   end
 
   it "finds claude models on vertexai by their actual name" do

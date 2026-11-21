@@ -1,41 +1,11 @@
 require "./spec_helper"
 require "./support/chat_helpers"
+require "./support/recorded_chat"
 
 # ported from spec/ruby_llm/chat_client_tool_search_spec.rb @ ruby_llm 2.2.3
-# Upstream's provider without tool search is Gemini; here it is a fake
-# provider whose requests list the tools by the names the chat keys them by.
-# The provider with tool search is OpenAI's Responses API instead of
-# Anthropic's Messages API.
-# Not ported: "on xAI, whose tool search is limited to alpha accounts" (both
-# examples: waits on the xAI port, and the second is live).
+# The live xAI example runs against a local server that answers with the
+# responses upstream recorded for it.
 module ChatClientToolSearchSpec
-  # The fake wire format, naming each tool by its key in the chat, so a
-  # namespaced tool reads as its namespace and name joined, as Gemini sends
-  # it.
-  class KeyedChat < FakeLLM::Chat
-    def render_payload(messages : Array(CrystalLLM::Message), *, tools : ToolSet, temperature : Float64?,
-                       model : CrystalLLM::Model, stream : Bool = false, max_output_tokens : Int64? = nil,
-                       schema : Payload? = nil, thinking : CrystalLLM::Thinking::Config? = nil,
-                       citations : Bool = false, caching : Caching = nil, tool_prefs : Payload? = nil) : Payload
-      payload = super
-      payload["tools"] = json_value(tools.keys) unless tools.empty?
-      payload
-    end
-  end
-
-  # A provider without tool search of its own.
-  class Provider < CrystalLLM::Provider
-    protocol :chat, KeyedChat
-
-    def api_base : String
-      "http://127.0.0.1:9/v1"
-    end
-
-    def headers : Hash(String, String)
-      {} of String => String
-    end
-  end
-
   class CurrentTime < CrystalLLM::Tool
     description "Returns the current time"
 
@@ -126,10 +96,20 @@ module ChatClientToolSearchSpec
     end
   end
 
+  # A chat on Gemini, which has no tool search of its own.
   def self.plain_chat : CrystalLLM::Chat
-    ChatSpec.configure
-    CrystalLLM::Provider.register(:clientsearch, Provider)
-    CrystalLLM.chat(model: "client-search-1", provider: :clientsearch, assume_model_exists: true)
+    CrystalLLM::Provider.register(:gemini, CrystalLLM::Providers::Gemini)
+    CrystalLLM.config.gemini_api_key = "test"
+    CrystalLLM.chat(model: "gemini-2.5-flash", provider: :gemini)
+  end
+
+  # A chat on xAI, pointed at *base* when given.
+  def self.grok(base : String? = nil) : CrystalLLM::Chat
+    CrystalLLM::Provider.register(:xai, CrystalLLM::Providers::XAI)
+    CrystalLLM.config.xai_api_key = "test-key"
+    CrystalLLM.config.xai_api_base = base.try { |url| "#{url}/v1" }
+    CrystalLLM.config.max_retries = 0
+    CrystalLLM.chat(model: "grok-4-1-fast-non-reasoning", provider: :xai)
   end
 
   def self.chat : CrystalLLM::Chat
@@ -137,7 +117,7 @@ module ChatClientToolSearchSpec
   end
 
   def self.declared(chat : CrystalLLM::Chat) : Array(String)
-    chat.render["tools"].as_a.map(&.as_s)
+    chat.render["tools"].as_a.flat_map(&.["functionDeclarations"].as_a).map(&.["name"].as_s)
   end
 
   def self.search(chat : CrystalLLM::Chat, query : String) : JSON::Any
@@ -259,18 +239,46 @@ describe CrystalLLM::Chat do
     end
   end
 
+  describe "on xAI, whose tool search is limited to alpha accounts" do
+    it "sends a tool_search function and no deferred tools, so any key can use them" do
+      grok = ChatClientToolSearchSpec.grok
+      grok.with_tools(ChatClientToolSearchSpec::WeatherLookup, defer: true).add_message(role: :user, content: "Hi")
+
+      tools = grok.render["tools"].as_a
+
+      tools.map(&.["name"]?).should eq(%w[tool_search])
+      tools.to_json.should_not contain("defer_loading")
+    end
+
+    it "loads a deferred tool through its own search and calls it" do
+      cassette = "chat_on_xai_whose_tool_search_is_limited_to_alpha_accounts_" \
+                 "loads_a_deferred_tool_through_its_own_search_and_calls_it"
+      RecordedChat.with_server(cassette) do |base, requests|
+        chat = ChatClientToolSearchSpec.grok(base).with_tools(ChatClientToolSearchSpec::WeatherLookup,
+          ChatClientToolSearchSpec::StockPrice, defer: true)
+
+        response = chat.ask("What is the weather in Berlin right now? Use your tools.")
+
+        calls = chat.messages.select(&.tool_call?).flat_map { |message| message.tool_calls.values.map(&.name) }
+        calls.should contain("tool_search")
+        calls.should contain("weather_lookup")
+        response.content.to_s.should match(/sunny/i)
+        requests.size.should eq(RecordedChat.interactions(cassette).size)
+      end
+    end
+  end
+
   describe "on a provider with tool search" do
     it "leaves the search to the provider" do
-      ChatSpec.configure
-      CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
-      CrystalLLM.config.openai_api_key = "test-key"
-      native = CrystalLLM.chat(model: "gpt-5.4", provider: :openai, assume_model_exists: true)
+      CrystalLLM::Provider.register(:anthropic, CrystalLLM::Providers::Anthropic)
+      CrystalLLM.config.anthropic_api_key = "test"
+      native = CrystalLLM.chat(model: "claude-haiku-4-5", provider: :anthropic)
         .with_tools(ChatClientToolSearchSpec::WeatherLookup, defer: true)
 
       native.tools.keys.should eq(%w[weather_lookup])
-      rendered = native.render["tools"].as_a
-      rendered.compact_map(&.["name"]?.try(&.as_s)).should contain("weather_lookup")
-      rendered.map(&.["type"]?).should contain(JSON::Any.new("tool_search"))
+      names = native.render["tools"].as_a.compact_map(&.["name"]?.try(&.as_s))
+      names.should contain("weather_lookup")
+      names.should contain("tool_search_tool_bm25")
     end
   end
 

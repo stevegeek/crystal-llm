@@ -4,73 +4,15 @@ require "./support/openai_provider"
 
 # ported from spec/ruby_llm/chat_tool_namespaces_spec.rb @ ruby_llm 2.2.3.
 #
-# ruby_llm drives the Anthropic examples through Anthropic's wire format,
-# whose computer and browser toolsets are native namespaces that run a
-# response's calls in order. Here `ChatToolNamespacesSpec::Toolsets` stands
-# in for it: a scripted provider (see `ChatSpec.script`) whose computer and
-# browser namespaces answer with Anthropic's skipped-call errors. The
-# examples assert what the chat does (which executor runs, in what order,
-# and what each result says) rather than the Anthropic blocks it renders:
-# `is_error` is `Message#tool_error_message`, and the `toolset_name` and
-# `tools` assertions on Anthropic requests are left out. The examples about
-# function names joined for an API without namespaces run on the fake
-# provider, which has none, where ruby_llm uses Anthropic (for `crm`) or
-# Gemini; the Responses examples run on OpenAI against a local server.
-#
-# Not ported: "rejects forcing a native member on Anthropic, which cannot
-# name one in a tool choice", "keeps a joined-name function deferred for
-# tool search", "joins only the namespaces Anthropic has no native form for
-# in a replayed turn", and "preserves native identity while assembling input
-# fragments" (Anthropic's wire format). The tools of the Task examples are
-# subclasses of `Local`, where ruby_llm defines singleton methods.
+# The Anthropic examples run against a local server that answers each
+# Messages request with the next scripted turn, as ruby_llm stubs
+# api.anthropic.com; the Responses examples run on OpenAI against a local
+# server. The tools of the Task examples are subclasses of `Local`, where
+# ruby_llm defines singleton methods.
 module ChatToolNamespacesSpec
-  HALTS = {
-    "computer" => "Not executed: an earlier computer action in this turn failed.",
-    "browser"  => "Not executed: an earlier action in this turn failed.",
-  }
+  MODEL = "claude-haiku-4-5"
 
   class_property executed = [] of String
-
-  # A provider whose computer and browser namespaces run a response's calls
-  # in order, as Anthropic's client toolsets do, answered by the scripted
-  # provider's script.
-  class Toolsets < CrystalLLM::Provider
-    protocol :chat, FakeLLM::Chat
-
-    def api_base : String
-      "http://127.0.0.1:9/v1"
-    end
-
-    def headers : Hash(String, String)
-      {} of String => String
-    end
-
-    def skipped_tool_call_error(tool_call : CrystalLLM::ToolCall, *, model : CrystalLLM::Model,
-                                protocol : String | Symbol | Nil = nil) : String?
-      tool_call.namespace.try { |namespace| HALTS[namespace]? }
-    end
-
-    def complete(messages : Array(CrystalLLM::Message), *, tools : Hash(String, CrystalLLM::Tool),
-                 temperature : Float64?, model : CrystalLLM::Model,
-                 provider_options : CrystalLLM::Protocol::Payload = CrystalLLM::Protocol::Payload.new,
-                 headers : CrystalLLM::Protocol::Headers = CrystalLLM::Protocol::Headers.new,
-                 schema : CrystalLLM::Protocol::Payload? = nil, max_output_tokens : Int? = nil,
-                 thinking : CrystalLLM::Thinking::Config? = nil, citations : Bool = false,
-                 caching : CrystalLLM::Protocol::Caching = nil, tool_prefs : CrystalLLM::Protocol::Payload? = nil,
-                 protocol : String | Symbol | Nil = nil,
-                 before_request : Array(CrystalLLM::Protocol::BeforeRequest) = [] of CrystalLLM::Protocol::BeforeRequest,
-                 usage_recorder : CrystalLLM::Protocol::UsageRecorder? = nil,
-                 progress_recorder : CrystalLLM::Protocol::ProgressRecorder? = nil,
-                 provider_tools : Array(CrystalLLM::Tools::ProviderTools::Entry) = [] of CrystalLLM::Tools::ProviderTools::Entry,
-                 compaction : CrystalLLM::Protocol::Payload? = nil, end_user : String? = nil,
-                 on_chunk : CrystalLLM::Protocol::ChunkHandler? = nil) : CrystalLLM::Message
-      ChatSpec::Scripted.new(@config).complete(messages, tools: tools, temperature: temperature, model: model,
-        provider_options: provider_options, headers: headers, schema: schema, max_output_tokens: max_output_tokens,
-        thinking: thinking, citations: citations, caching: caching, tool_prefs: tool_prefs, protocol: protocol,
-        before_request: before_request, usage_recorder: usage_recorder, progress_recorder: progress_recorder,
-        provider_tools: provider_tools, compaction: compaction, end_user: end_user, on_chunk: on_chunk)
-    end
-  end
 
   # A tool named and namespaced where it is built, as ruby_llm's
   # `local_tool` builds one with Class.new.
@@ -191,31 +133,80 @@ module ChatToolNamespacesSpec
     Local.new(name, namespace, approval, -> { CrystalLLM::Tool.result(action.call).as(CrystalLLM::ToolResult) })
   end
 
-  def self.call(id : String, name : String, namespace : String? = nil) : CrystalLLM::ToolCall
-    CrystalLLM::ToolCall.new(id: id, name: name, namespace: namespace)
+  # A tool_use block, in the toolset *namespace* when given.
+  def self.call(id : String, name : String, namespace : String? = nil) : String
+    toolset = namespace ? %(, "toolset_name": "#{namespace}") : ""
+    %({"type": "tool_use", "id": "#{id}", "name": "#{name}", "input": {}#{toolset}})
   end
 
-  def self.turn(*calls : CrystalLLM::ToolCall) : CrystalLLM::Message
-    CrystalLLM::Message.new(role: :assistant, content: "", tool_calls: calls.to_a, input_tokens: 10,
-      output_tokens: 2)
+  # The content blocks of a turn.
+  def self.turn(*blocks : String) : String
+    "[#{blocks.join(", ")}]"
   end
 
-  def self.finish : CrystalLLM::Message
-    CrystalLLM::Message.new(role: :assistant, content: "Done", input_tokens: 10, output_tokens: 2)
-  end
+  FINISH = %([{"type": "text", "text": "Done"}])
 
-  def self.stub_turns(*replies : CrystalLLM::Message) : Array(ChatSpec::Call)
-    calls = ChatSpec.script(replies.to_a)
-    CrystalLLM::Provider.register(:toolsets, Toolsets)
-    calls
+  def self.configure(base : String? = nil) : Nil
+    CrystalLLM::Provider.register(:anthropic, CrystalLLM::Providers::Anthropic)
+    CrystalLLM.config.anthropic_api_key = "test"
+    CrystalLLM.config.anthropic_api_base = base
+    CrystalLLM.config.max_retries = 0
   end
 
   def self.chat : CrystalLLM::Chat
-    CrystalLLM.chat(model: "toolsets-1", provider: :toolsets, assume_model_exists: true)
+    configure if CrystalLLM.config.anthropic_api_key.nil?
+    CrystalLLM.chat(model: MODEL, provider: :anthropic)
   end
 
-  def self.results(chat : CrystalLLM::Chat) : Array(CrystalLLM::Message)
-    chat.messages.select(&.tool_result?)
+  # The JSON bodies of *requests*.
+  def self.bodies(requests : Array(TransportSpec::Request)) : Array(JSON::Any)
+    requests.map { |request| JSON.parse(request.body) }
+  end
+
+  # Runs a server that answers the nth Messages request with a message
+  # holding the nth of *contents*, the JSON of its blocks, and yields a chat
+  # on Anthropic pointed at it and the requests received so far.
+  def self.stub_turns(*contents : String, & : CrystalLLM::Chat, Array(TransportSpec::Request) ->) : Nil
+    turns = contents.to_a
+    handler = ->(context : HTTP::Server::Context, count : Int32) do
+      if blocks = turns[count - 1]?
+        reason = JSON.parse(blocks).as_a.any? { |block| block["type"] == "tool_use" } ? "tool_use" : "end_turn"
+        TransportSpec.json(context, 200, %({"id": "msg_fixture", "type": "message", "role": "assistant",
+          "model": "#{MODEL}", "content": #{blocks}, "stop_reason": "#{reason}",
+          "usage": {"input_tokens": 10, "output_tokens": 2}}))
+      else
+        TransportSpec.json(context, 500,
+          %({"type": "error", "error": {"type": "api_error", "message": "Unexpected request"}}))
+      end
+    end
+    TransportSpec.with_server(handler) do |base, requests|
+      configure(base)
+      yield chat, requests
+    end
+  end
+
+  # Runs a server that answers every request with *body*, and yields a chat
+  # on Anthropic pointed at it and the requests received so far.
+  def self.with_server(body : String, content_type : String = "application/json",
+                       & : CrystalLLM::Chat, Array(TransportSpec::Request) ->) : Nil
+    handler = ->(context : HTTP::Server::Context, _count : Int32) do
+      context.response.content_type = content_type
+      context.response.print(body)
+    end
+    TransportSpec.with_server(handler) do |base, requests|
+      configure(base)
+      yield chat, requests
+    end
+  end
+
+  def self.enable_computer(chat : CrystalLLM::Chat) : CrystalLLM::Chat
+    chat.with_provider_tools(JSON.parse(%({"type": "computer_toolset_20260801"})).as_h)
+  end
+
+  def self.gemini_chat : CrystalLLM::Chat
+    CrystalLLM::Provider.register(:gemini, CrystalLLM::Providers::Gemini)
+    CrystalLLM.config.gemini_api_key = "test"
+    CrystalLLM.chat(model: "gemini-2.5-flash", provider: :gemini)
   end
 
   def self.openai_chat(base : String? = nil) : CrystalLLM::Chat
@@ -243,16 +234,16 @@ describe CrystalLLM::Chat do
   end
 
   it "preserves a native member identity in typed calls and serialized transcripts" do
-    ChatToolNamespacesSpec.stub_turns(ChatToolNamespacesSpec.turn(
-      ChatToolNamespacesSpec.call("native", "screenshot", "computer")))
+    ChatToolNamespacesSpec.stub_turns(
+      ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("native", "screenshot", "computer"))) do |chat, _|
+      reply = ChatToolNamespacesSpec.enable_computer(chat).ask_later("Inspect").generate
+      tool_call = reply.tool_calls.values.first
+      restored = CrystalLLM::Message.new(JSON.parse(reply.to_h.to_json).as_h)
 
-    reply = ChatToolNamespacesSpec.chat.ask_later("Inspect").generate
-    tool_call = reply.tool_calls.values.first
-    restored = CrystalLLM::Message.new(JSON.parse(reply.to_h.to_json).as_h)
-
-    tool_call.namespace.should eq("computer")
-    restored.tool_calls.values.first.to_h.should eq(tool_call.to_h)
-    reply.raw_content.should be_nil
+      tool_call.namespace.should eq("computer")
+      restored.tool_calls.values.first.to_h.should eq(tool_call.to_h)
+      reply.raw_content.should be_nil
+    end
   end
 
   it "routes native and ordinary calls with the same member name to different executors" do
@@ -265,19 +256,26 @@ describe CrystalLLM::Chat do
       executed << "ordinary"
       "Ordinary"
     end
-    calls = ChatToolNamespacesSpec.stub_turns(
+    ChatToolNamespacesSpec.stub_turns(
       ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("native", "screenshot", "computer"),
         ChatToolNamespacesSpec.call("ordinary", "screenshot")),
-      ChatToolNamespacesSpec.finish)
-    chat = ChatToolNamespacesSpec.chat
+      ChatToolNamespacesSpec::FINISH) do |chat, requests|
+      ChatToolNamespacesSpec.enable_computer(chat).with_tools(native, ordinary).ask("Inspect")
 
-    chat.with_tools(native, ordinary).ask("Inspect")
-
-    executed.should eq(%w[native ordinary])
-    chat.tools.keys.sort.should eq(%w[computer_screenshot screenshot])
-    calls.first.tools.values.map { |tool| {tool.namespace, tool.name} }.should eq([{"computer", "screenshot"},
-                                                                                   {nil, "screenshot"}])
-    ChatToolNamespacesSpec.results(chat).map(&.content).should eq(%w[Native Ordinary])
+      executed.should eq(%w[native ordinary])
+      chat.tools.keys.sort.should eq(%w[computer_screenshot screenshot])
+      bodies = ChatToolNamespacesSpec.bodies(requests)
+      definitions = bodies.first["tools"].as_a
+      definitions.count { |tool| tool["name"]? == "screenshot" }.should eq(1)
+      definitions.should contain(JSON.parse(%({"type": "computer_toolset_20260801"})))
+      assistant = bodies.last["messages"][1]["content"].as_a
+      results = bodies.last["messages"][2]["content"].as_a
+      assistant.first["name"].should eq("screenshot")
+      assistant.first["toolset_name"].should eq("computer")
+      assistant.last.as_h.has_key?("toolset_name").should be_false
+      results.first["toolset_name"].should eq("computer")
+      results.last.as_h.has_key?("toolset_name").should be_false
+    end
   end
 
   it "returns screenshot attachments with the native result identity" do
@@ -285,15 +283,16 @@ describe CrystalLLM::Chat do
     native = ChatToolNamespacesSpec.local_tool("screenshot", "computer") { image }
     ChatToolNamespacesSpec.stub_turns(
       ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("native", "screenshot", "computer")),
-      ChatToolNamespacesSpec.finish)
-    chat = ChatToolNamespacesSpec.chat
+      ChatToolNamespacesSpec::FINISH) do |chat, requests|
+      ChatToolNamespacesSpec.enable_computer(chat).with_tools(native).ask("Inspect")
 
-    chat.with_tools(native).ask("Inspect")
-
-    result = ChatToolNamespacesSpec.results(chat).first
-    result.provider_call_id.should eq("native")
-    result.attachments.map(&.filename).should eq(["screen.png"])
-    result.tool_error_message.should be_nil
+      result = ChatToolNamespacesSpec.bodies(requests).last["messages"][2]["content"][0]
+      result["type"].should eq("tool_result")
+      result["toolset_name"].should eq("computer")
+      result["tool_use_id"].should eq("native")
+      result["content"].as_a.last["type"].should eq("image")
+      result.as_h.has_key?("is_error").should be_false
+    end
   end
 
   it "does not route a namespaced call to an ordinary same-name tool when its executor is absent" do
@@ -304,13 +303,14 @@ describe CrystalLLM::Chat do
     end
     ChatToolNamespacesSpec.stub_turns(
       ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("native", "screenshot", "computer")),
-      ChatToolNamespacesSpec.finish)
-    chat = ChatToolNamespacesSpec.chat
+      ChatToolNamespacesSpec::FINISH) do |chat, requests|
+      ChatToolNamespacesSpec.enable_computer(chat).with_tools(ordinary).ask("Inspect")
 
-    chat.with_tools(ordinary).ask("Inspect")
-
-    executed.should be_empty
-    ChatToolNamespacesSpec.results(chat).first.tool_error_message.should_not be_nil
+      executed.should be_empty
+      result = ChatToolNamespacesSpec.bodies(requests).last["messages"][2]["content"][0]
+      result["is_error"].should eq(true)
+      result["toolset_name"].should eq("computer")
+    end
   end
 
   it "runs ordered native calls sequentially even when ordinary tools use threads" do
@@ -328,12 +328,12 @@ describe CrystalLLM::Chat do
     ChatToolNamespacesSpec.stub_turns(
       ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("first", "left_click", "computer"),
         ChatToolNamespacesSpec.call("second", "screenshot", "computer")),
-      ChatToolNamespacesSpec.finish)
-    chat = ChatToolNamespacesSpec.chat
+      ChatToolNamespacesSpec::FINISH) do |chat, _|
+      ChatToolNamespacesSpec.enable_computer(chat).with_tools(first, second).with_tool_options(concurrency: :fibers)
+        .ask("Inspect")
 
-    chat.with_tools(first, second).with_tool_options(concurrency: :fibers).ask("Inspect")
-
-    executed.should eq(%w[start finish screenshot])
+      executed.should eq(%w[start finish screenshot])
+    end
   end
 
   it "answers every later action as not executed after a recoverable failure" do
@@ -346,18 +346,19 @@ describe CrystalLLM::Chat do
       executed << "screenshot"
       "OK"
     end
-    calls = ChatToolNamespacesSpec.stub_turns(
+    ChatToolNamespacesSpec.stub_turns(
       ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("first", "left_click", "computer"),
         ChatToolNamespacesSpec.call("second", "screenshot", "computer")),
-      ChatToolNamespacesSpec.finish)
-    chat = ChatToolNamespacesSpec.chat
+      ChatToolNamespacesSpec::FINISH) do |chat, requests|
+      ChatToolNamespacesSpec.enable_computer(chat).with_tools(first, second).with_tool_options(concurrency: :fibers)
+        .ask("Inspect")
 
-    chat.with_tools(first, second).with_tool_options(concurrency: :fibers).ask("Inspect")
-
-    executed.should eq(["click"])
-    results = calls.last.messages.select(&.tool_result?)
-    results.map(&.tool_error_message.nil?).should eq([false, false])
-    results.last.tool_error_message.should eq("Not executed: an earlier computer action in this turn failed.")
+      executed.should eq(["click"])
+      results = ChatToolNamespacesSpec.bodies(requests).last["messages"][2]["content"].as_a
+      results.map(&.["is_error"]?).should eq([true, true])
+      halt_text = "Not executed: an earlier computer action in this turn failed."
+      results.last["content"].should eq(JSON.parse(%([{"type": "text", "text": "#{halt_text}"}])))
+    end
   end
 
   it "does not execute a later action while an earlier approval is pending" do
@@ -373,15 +374,15 @@ describe CrystalLLM::Chat do
     ChatToolNamespacesSpec.stub_turns(
       ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("first", "left_click", "computer"),
         ChatToolNamespacesSpec.call("second", "screenshot", "computer")),
-      ChatToolNamespacesSpec.finish)
-    chat = ChatToolNamespacesSpec.chat
-    chat.with_tools(first, second).ask("Inspect")
+      ChatToolNamespacesSpec::FINISH) do |chat, _|
+      ChatToolNamespacesSpec.enable_computer(chat).with_tools(first, second).ask("Inspect")
 
-    executed.should be_empty
-    chat.approve(chat.pending_questions.find!(&.approval?))
-    chat.complete
+      executed.should be_empty
+      chat.approve(chat.pending_questions.find!(&.approval?))
+      chat.complete
 
-    executed.should eq(%w[click screenshot])
+      executed.should eq(%w[click screenshot])
+    end
   end
 
   it "holds later members behind a member paused on input while other calls proceed" do
@@ -390,24 +391,24 @@ describe CrystalLLM::Chat do
     later = ChatToolNamespacesSpec.local_tool("screenshot", "computer") { executed << "screenshot"; "OK" }
     lookup = ChatToolNamespacesSpec.local_tool("lookup") { executed << "lookup"; "OK" }
     publish = ChatToolNamespacesSpec.local_tool("publish", approval: true) { executed << "publish"; "OK" }
-    calls = ChatToolNamespacesSpec.stub_turns(
+    ChatToolNamespacesSpec.stub_turns(
       ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("first", "left_click", "computer"),
         ChatToolNamespacesSpec.call("second", "screenshot", "computer"),
         ChatToolNamespacesSpec.call("third", "lookup"), ChatToolNamespacesSpec.call("fourth", "publish")),
-      ChatToolNamespacesSpec.finish)
-    chat = ChatToolNamespacesSpec.chat
+      ChatToolNamespacesSpec::FINISH) do |chat, requests|
+      ChatToolNamespacesSpec.enable_computer(chat).with_tools(paused, later, lookup, publish).ask("Inspect")
+      executed.should eq(%w[lookup])
 
-    chat.with_tools(paused, later, lookup, publish).ask("Inspect")
-    executed.should eq(%w[lookup])
+      chat.approve(chat.pending_questions.find!(&.approval?)).complete
+      executed.should eq(%w[lookup publish])
+      (chat.waiting? && chat.pending_questions.reject(&.approval?).any?).should be_true
 
-    chat.approve(chat.pending_questions.find!(&.approval?)).complete
-    executed.should eq(%w[lookup publish])
-    (chat.waiting? && chat.pending_questions.reject(&.approval?).any?).should be_true
-
-    chat.pending_questions.first.answer("yes")
-    chat.complete
-    executed.should eq(%w[lookup publish click screenshot])
-    calls.size.should eq(2)
+      chat.pending_questions.size.should eq(1)
+      chat.pending_questions.first.answer("yes")
+      chat.complete
+      executed.should eq(%w[lookup publish click screenshot])
+      requests.size.should eq(2)
+    end
   end
 
   it "answers denied and skipped actions without requiring approval to skip the rest" do
@@ -420,19 +421,20 @@ describe CrystalLLM::Chat do
       executed << "screenshot"
       "OK"
     end
-    calls = ChatToolNamespacesSpec.stub_turns(
+    ChatToolNamespacesSpec.stub_turns(
       ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("first", "left_click", "computer"),
         ChatToolNamespacesSpec.call("second", "screenshot", "computer")),
-      ChatToolNamespacesSpec.finish)
-    chat = ChatToolNamespacesSpec.chat
-    chat.with_tools(first, second).ask("Inspect")
+      ChatToolNamespacesSpec::FINISH) do |chat, requests|
+      ChatToolNamespacesSpec.enable_computer(chat).with_tools(first, second).ask("Inspect")
 
-    chat.decline(chat.pending_questions.find!(&.approval?))
-    chat.complete
+      chat.decline(chat.pending_questions.find!(&.approval?))
+      chat.complete
 
-    executed.should be_empty
-    chat.complete?.should be_true
-    calls.last.messages.select(&.tool_result?).map(&.tool_error_message.nil?).should eq([false, false])
+      executed.should be_empty
+      chat.complete?.should be_true
+      ChatToolNamespacesSpec.bodies(requests).last["messages"][2]["content"].as_a.map(&.["is_error"]?)
+        .should eq([true, true])
+    end
   end
 
   it "preserves failure ordering through a serialized mid-round restart" do
@@ -443,18 +445,18 @@ describe CrystalLLM::Chat do
     end
     ChatToolNamespacesSpec.stub_turns(
       ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("first", "left_click", "computer"),
-        ChatToolNamespacesSpec.call("second", "screenshot", "computer")))
-    chat = ChatToolNamespacesSpec.chat
-    reply = chat.with_tools(native).ask_later("Inspect").generate
-    first = reply.tool_calls.values.first
-    chat.add_message(role: :tool, content: {error: "Click failed"}.to_json, tool_call_id: first.id)
-    restored = ChatToolNamespacesSpec.chat.with_tools(native)
-    restored.messages = JSON.parse(chat.messages.map(&.to_h).to_json).as_a.map(&.as_h)
+        ChatToolNamespacesSpec.call("second", "screenshot", "computer"))) do |chat, _|
+      reply = ChatToolNamespacesSpec.enable_computer(chat).with_tools(native).ask_later("Inspect").generate
+      first = reply.tool_calls.values.first
+      chat.add_message(role: :tool, content: {error: "Click failed"}.to_json, tool_call_id: first.id)
+      restored = CrystalLLM.chat(model: ChatToolNamespacesSpec::MODEL, provider: :anthropic).with_tools(native)
+      restored.messages = JSON.parse(chat.messages.map(&.to_h).to_json).as_a.map(&.as_h)
 
-    restored.run_tools
+      restored.run_tools
 
-    executed.should be_empty
-    restored.messages.last.tool_error_message.should eq("Not executed: an earlier computer action in this turn failed.")
+      executed.should be_empty
+      restored.messages.last.tool_error_message.should eq("Not executed: an earlier computer action in this turn failed.")
+    end
   end
 
   it "does not reuse remembered approvals in another namespace" do
@@ -469,16 +471,16 @@ describe CrystalLLM::Chat do
     end
     ChatToolNamespacesSpec.stub_turns(
       ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("first", "screenshot", "computer")),
-      ChatToolNamespacesSpec.finish,
-      ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("second", "screenshot", "browser")))
-    chat = ChatToolNamespacesSpec.chat
-    chat.with_tools(native, browser).ask("Inspect")
-    chat.approve(chat.pending_questions.find!(&.approval?), remember: true).complete
+      ChatToolNamespacesSpec::FINISH,
+      ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("second", "screenshot", "browser"))) do |chat, _|
+      ChatToolNamespacesSpec.enable_computer(chat).with_tools(native, browser).ask("Inspect")
+      chat.approve(chat.pending_questions.find!(&.approval?), remember: true).complete
 
-    chat.ask("Inspect another environment")
+      chat.ask("Inspect another environment")
 
-    executed.should eq(["native"])
-    chat.pending_questions.map(&.tool_call.try(&.namespace)).should eq(["browser"])
+      executed.should eq(["native"])
+      chat.pending_questions.map(&.tool_call.try(&.namespace)).should eq(["browser"])
+    end
   end
 
   it "does not remember an approval for a qualified-looking ordinary tool registered later" do
@@ -490,33 +492,35 @@ describe CrystalLLM::Chat do
     end
     ChatToolNamespacesSpec.stub_turns(
       ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("first", "screenshot", "computer")),
-      ChatToolNamespacesSpec.finish,
-      ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("second", "computer_screenshot")))
-    chat = ChatToolNamespacesSpec.chat
-    chat.with_tools(native).ask("Inspect")
-    chat.approve(chat.pending_questions.find!(&.approval?), remember: true).complete
-    chat.with_tools(nil).with_tools(ordinary)
+      ChatToolNamespacesSpec::FINISH,
+      ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("second", "computer_screenshot"))) do |chat, _|
+      ChatToolNamespacesSpec.enable_computer(chat).with_tools(native).ask("Inspect")
+      chat.approve(chat.pending_questions.find!(&.approval?), remember: true).complete
+      chat.with_tools(nil).with_tools(ordinary)
 
-    chat.ask("Use the other tool")
+      chat.ask("Use the other tool")
 
-    executed.should be_empty
-    chat.pending_questions.map(&.tool_call.try(&.name)).should eq(["computer_screenshot"])
+      executed.should be_empty
+      chat.pending_questions.map(&.tool_call.try(&.name)).should eq(["computer_screenshot"])
+    end
   end
 
   it "routes the same member name independently in two native groups" do
     executed = ChatToolNamespacesSpec.executed
     computer = ChatToolNamespacesSpec.local_tool("screenshot", "computer") { executed << "computer"; "OK" }
     browser = ChatToolNamespacesSpec.local_tool("screenshot", "browser") { executed << "browser"; "OK" }
-    calls = ChatToolNamespacesSpec.stub_turns(
+    ChatToolNamespacesSpec.stub_turns(
       ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("first", "screenshot", "computer"),
         ChatToolNamespacesSpec.call("second", "screenshot", "browser")),
-      ChatToolNamespacesSpec.finish)
-    chat = ChatToolNamespacesSpec.chat
+      ChatToolNamespacesSpec::FINISH) do |chat, requests|
+      chat.with_provider_tools(JSON.parse(%({"type": "computer_toolset_20260801"})).as_h,
+        JSON.parse(%({"type": "browser_toolset_20260801"})).as_h)
+        .with_tools(computer, browser).ask("Inspect")
 
-    chat.with_tools(computer, browser).ask("Inspect")
-
-    executed.should eq(%w[computer browser])
-    calls.last.messages.select(&.tool_result?).map(&.provider_call_id).should eq(%w[first second])
+      executed.should eq(%w[computer browser])
+      ChatToolNamespacesSpec.bodies(requests).last["messages"][2]["content"].as_a.map(&.["toolset_name"]?)
+        .should eq(%w[computer browser])
+    end
   end
 
   it "inherits and resets a tool namespace through the existing class configuration pattern" do
@@ -531,9 +535,11 @@ describe CrystalLLM::Chat do
 
   it "joins a namespace into the function name on a protocol without namespaces" do
     grouped = ChatToolNamespacesSpec.local_tool("lookup", "crm")
-    other = ChatSpec.chat.with_tools(grouped)
+    other = ChatToolNamespacesSpec.gemini_chat.with_tools(grouped)
 
-    other.render["tools"].should eq(["crm_lookup"])
+    declarations = other.render["tools"].as_a.flat_map { |tool| tool["functionDeclarations"]?.try(&.as_a) || [] of JSON::Any }
+
+    declarations.map(&.["name"]).should eq(["crm_lookup"])
   end
 
   it "calls a namespaced Anthropic function by its joined name and keeps its namespace" do
@@ -542,26 +548,37 @@ describe CrystalLLM::Chat do
       executed << "crm"
       "CRM answer"
     end
-    ChatSpec.with_server(FakeLLM.message("", tool_calls: [ChatSpec.tool_call("crm", "crm_lookup")]),
-      FakeLLM.message("Done")) do |requests|
-      chat = CrystalLLM.chat(model: "fake-1")
-
+    ChatToolNamespacesSpec.stub_turns(ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("crm", "crm_lookup")),
+      ChatToolNamespacesSpec::FINISH) do |chat, requests|
       chat.with_tools(grouped).ask("Find customer")
 
       executed.should eq(["crm"])
-      ChatSpec.payload(requests.first)["tools"].should eq(["crm_lookup"])
+      bodies = ChatToolNamespacesSpec.bodies(requests)
+      bodies.first["tools"].as_a.map(&.["name"]).should eq(["crm_lookup"])
       call = chat.messages[1].tool_calls.values.first
       {call.name, call.namespace}.should eq({"lookup", "crm"})
-      replayed = ChatSpec.payload(requests.last)["messages"][1]["tool_calls"][0]
+      replayed = bodies.last["messages"][1]["content"][0]
       replayed["name"].should eq("crm_lookup")
+      replayed.as_h.has_key?("toolset_name").should be_false
+      bodies.last["messages"][2]["content"][0].as_h.has_key?("toolset_name").should be_false
     end
   end
 
   it "forces a namespaced function by its joined name where the namespace is joined" do
-    payload = ChatSpec.chat.with_tools(ChatToolNamespacesSpec::CrmLookup)
-      .with_tool_options(choice: ChatToolNamespacesSpec::CrmLookup).render
+    grouped = ChatToolNamespacesSpec.local_tool("lookup", "crm")
 
-    payload["tool_choice"].should eq("crm_lookup")
+    payload = ChatToolNamespacesSpec.chat.with_tools(grouped).with_tool_options(choice: grouped).render
+
+    payload["tool_choice"]["type"].should eq("tool")
+    payload["tool_choice"]["name"].should eq("crm_lookup")
+  end
+
+  it "rejects forcing a native member on Anthropic, which cannot name one in a tool choice" do
+    native = ChatToolNamespacesSpec.local_tool("screenshot", "computer")
+    chat = ChatToolNamespacesSpec.chat
+    ChatToolNamespacesSpec.enable_computer(chat).with_tools(native).with_tool_options(choice: native)
+
+    expect_raises(CrystalLLM::Error, /computer_screenshot/) { chat.render }
   end
 
   it "rejects forcing a namespaced function on Responses, which cannot name one in a tool choice" do
@@ -571,58 +588,110 @@ describe CrystalLLM::Chat do
     expect_raises(CrystalLLM::Error, /crm_lookup/) { other.render }
   end
 
+  it "keeps a joined-name function deferred for tool search" do
+    chat = ChatToolNamespacesSpec.chat
+    chat.with_tools(ChatToolNamespacesSpec.local_tool("lookup", "crm"), defer: true)
+
+    tool = chat.render["tools"][0]
+    tool["name"].should eq("crm_lookup")
+    tool["defer_loading"].should eq(true)
+  end
+
+  it "joins only the namespaces Anthropic has no native form for in a replayed turn" do
+    chat = ChatToolNamespacesSpec.chat
+    member = CrystalLLM::ToolCall.new(id: "native", name: "screenshot", namespace: "computer")
+    grouped = CrystalLLM::ToolCall.new(id: "crm", name: "lookup", namespace: "crm")
+    chat.add_message(role: :user, content: "Inspect")
+    chat.add_message(role: :assistant, content: nil, tool_calls: {member.id => member, grouped.id => grouped})
+
+    blocks = chat.render["messages"].as_a.last["content"].as_a
+
+    blocks.map { |block| JSON::Any.new(block.as_h.select("name", "toolset_name")) }
+      .should eq(JSON.parse(%([{"name": "screenshot", "toolset_name": "computer"}, {"name": "crm_lookup"}])).as_a)
+  end
+
   it "counts tokens with namespaced tools under their joined names" do
-    ChatSpec.with_server(FakeLLM.json({tokens: 12})) do |requests|
-      chat = CrystalLLM.chat(model: "fake-1").with_tools(ChatToolNamespacesSpec.local_tool("lookup", "crm"))
-      chat.add_message(role: :user, content: "Hi")
+    ChatToolNamespacesSpec.with_server(%({"input_tokens": 12})) do |chat, requests|
+      protocol = CrystalLLM::Protocols::Anthropic.new(CrystalLLM::Providers::Anthropic.new(CrystalLLM.config), chat.model)
+      tools = {"crm_lookup" => ChatToolNamespacesSpec.local_tool("lookup", "crm").as(CrystalLLM::Tool)}
 
-      chat.count_tokens.should eq(12)
+      protocol.count_tokens([CrystalLLM::Message.new(role: :user, content: "Hi")], tools: tools)
 
-      ChatSpec.payload(requests.first)["tools"].should eq(["crm_lookup"])
+      requests.first.resource.should end_with("/v1/messages/count_tokens")
+      JSON.parse(requests.first.body)["tools"].as_a.map(&.["name"]).should eq(["crm_lookup"])
     end
   end
 
   it "refuses a namespaced tool whose joined name another tool already has" do
-    chat = ChatSpec.chat
+    chat = ChatToolNamespacesSpec.chat
     expect_raises(ArgumentError, /Two tools are named crm_lookup/) do
       chat.with_tools(ChatToolNamespacesSpec.local_tool("crm_lookup"), ChatToolNamespacesSpec.local_tool("lookup", "crm"))
     end
   end
 
   it "still forces an ordinary tool next to namespaced members" do
-    chat = ChatSpec.chat.with_tools(ChatToolNamespacesSpec::PlainScreenshot, ChatToolNamespacesSpec::ComputerScreenshot)
+    plain = ChatToolNamespacesSpec.local_tool("screenshot")
+    chat = ChatToolNamespacesSpec.chat
+    ChatToolNamespacesSpec.enable_computer(chat).with_tools(plain, ChatToolNamespacesSpec.local_tool("screenshot", "computer"))
 
-    chat.with_tool_options(choice: ChatToolNamespacesSpec::PlainScreenshot).render["tool_choice"].should eq("screenshot")
+    choice = chat.with_tool_options(choice: plain).render["tool_choice"]
+    choice["type"].should eq("tool")
+    choice["name"].should eq("screenshot")
   end
 
   it "replays namespaced history by joined names on a protocol without namespaces" do
-    other = ChatSpec.chat
+    other = ChatToolNamespacesSpec.gemini_chat
     member = CrystalLLM::ToolCall.new(id: "native", name: "screenshot", namespace: "computer")
     other.add_message(role: :user, content: "Inspect")
-    other.add_message(role: :assistant, content: nil, tool_calls: [member])
+    other.add_message(role: :assistant, content: nil, tool_calls: {member.id => member})
     other.add_message(role: :tool, content: "OK", tool_call_id: member.id)
 
-    names = other.render["messages"].as_a.flat_map { |message| message["tool_calls"]?.try(&.as_a) || [] of JSON::Any }
-      .map(&.["name"])
+    parts = other.render["contents"].as_a.flat_map(&.["parts"].as_a)
 
-    names.should eq(["computer_screenshot"])
+    parts.compact_map(&.dig?("functionCall", "name")).should eq(["computer_screenshot"])
+    parts.compact_map(&.dig?("functionResponse", "name")).should eq(["computer_screenshot"])
     member.name.should eq("screenshot")
   end
 
   it "uses the browser halt text for a skipped member without invoking it" do
     executed = ChatToolNamespacesSpec.executed
     native = ChatToolNamespacesSpec.local_tool("screenshot", "browser") { executed << "browser"; "OK" }
-    calls = ChatToolNamespacesSpec.stub_turns(
+    ChatToolNamespacesSpec.stub_turns(
       ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("first", "missing", "browser"),
         ChatToolNamespacesSpec.call("second", "screenshot", "browser")),
-      ChatToolNamespacesSpec.finish)
-    chat = ChatToolNamespacesSpec.chat
+      ChatToolNamespacesSpec::FINISH) do |chat, requests|
+      chat.with_provider_tools(JSON.parse(%({"type": "browser_toolset_20260801"})).as_h).with_tools(native).ask("Inspect")
 
-    chat.with_tools(native).ask("Inspect")
+      executed.should be_empty
+      result = ChatToolNamespacesSpec.bodies(requests).last["messages"][2]["content"].as_a.last
+      result["is_error"].should eq(true)
+      result["toolset_name"].should eq("browser")
+      result["content"].should eq(
+        JSON.parse(%([{"type": "text", "text": "Not executed: an earlier action in this turn failed."}])))
+    end
+  end
 
-    executed.should be_empty
-    calls.last.messages.select(&.tool_result?).last.tool_error_message
-      .should eq("Not executed: an earlier action in this turn failed.")
+  it "preserves native identity while assembling input fragments" do
+    native = ChatToolNamespacesSpec.local_tool("screenshot", "computer") { "Synthetic screenshot result" }
+    model = ChatToolNamespacesSpec::MODEL
+    events = [
+      %({"type": "message_start", "message": {"model": "#{model}", "usage": {"input_tokens": 10}}}),
+      %({"type": "content_block_start", "index": 0,
+         "content_block": #{ChatToolNamespacesSpec.call("native", "screenshot", "computer")}}),
+      %({"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": "{}"}}),
+      %({"type": "content_block_stop", "index": 0}),
+      %({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 2}}),
+      %({"type": "message_stop"}),
+    ]
+    body = events.map { |event| "data: #{JSON.parse(event).to_json}\n\n" }.join
+    ChatToolNamespacesSpec.with_server(body, "text/event-stream") do |chat, _|
+      reply = ChatToolNamespacesSpec.enable_computer(chat).with_tools(native).ask_later("Inspect").generate { |_chunk| nil }
+      chat.run_tools
+
+      member = reply.tool_calls.values.first
+      member.namespace.should eq("computer")
+      chat.render["messages"][2]["content"][0]["toolset_name"].should eq("computer")
+    end
   end
 
   it "uses the same namespace for Responses function groups and local routing" do
@@ -776,64 +845,64 @@ describe CrystalLLM::Chat do
   it "does not use a qualified-looking ordinary call to invoke a native executor" do
     executed = ChatToolNamespacesSpec.executed
     native = ChatToolNamespacesSpec.local_tool("screenshot", "computer") { executed << "native"; "Wrong executor" }
-    ChatToolNamespacesSpec.stub_turns(ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("ordinary",
-      "computer_screenshot")), ChatToolNamespacesSpec.finish)
-    chat = ChatToolNamespacesSpec.chat
+    ChatToolNamespacesSpec.stub_turns(
+      ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("ordinary", "computer_screenshot")),
+      ChatToolNamespacesSpec::FINISH) do |chat, _|
+      ChatToolNamespacesSpec.enable_computer(chat).with_tools(native).ask("Inspect")
 
-    chat.with_tools(native).ask("Inspect")
-
-    executed.should be_empty
+      executed.should be_empty
+    end
   end
 
   it "restores and resumes a namespaced task through its own executor" do
     native = ChatToolNamespacesSpec::PausingScreenshot.new("screenshot", "computer")
     ordinary = ChatToolNamespacesSpec::WrongTaskExecutor.new("screenshot")
-    ChatToolNamespacesSpec.stub_turns(ChatToolNamespacesSpec.turn(
-      ChatToolNamespacesSpec.call("native", "screenshot", "computer")), ChatToolNamespacesSpec.finish)
-    chat = ChatToolNamespacesSpec.chat
+    ChatToolNamespacesSpec.stub_turns(
+      ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("native", "screenshot", "computer")),
+      ChatToolNamespacesSpec::FINISH) do |chat, _|
+      ChatToolNamespacesSpec.enable_computer(chat).with_tools(native, ordinary).ask("Inspect")
 
-    chat.with_tools(native, ordinary).ask("Inspect")
-
-    chat.pending_tasks.size.should eq(1)
-    task = chat.pending_tasks.first
-    task.class.should eq(ChatToolNamespacesSpec::NamespacedTask)
-    task.tool_call.not_nil!.namespace.should eq("computer")
-    chat.complete.not_nil!.content.should eq("Done")
-    ChatToolNamespacesSpec.resumed.should eq([{"run_id" => JSON::Any.new(7_i64)}])
-    chat.messages.find!(&.tool_result?).content.should eq("Screenshot ready")
+      chat.pending_tasks.size.should eq(1)
+      task = chat.pending_tasks.first
+      task.class.should eq(ChatToolNamespacesSpec::NamespacedTask)
+      task.tool_call.not_nil!.namespace.should eq("computer")
+      chat.complete.not_nil!.content.should eq("Done")
+      ChatToolNamespacesSpec.resumed.should eq([{"run_id" => JSON::Any.new(7_i64)}])
+      chat.messages.find!(&.tool_result?).content.should eq("Screenshot ready")
+    end
   end
 
   it "restores a generic task after its namespaced executor is removed" do
     native = ChatToolNamespacesSpec::GenericScreenshot.new("screenshot", "computer")
-    ChatToolNamespacesSpec.stub_turns(ChatToolNamespacesSpec.turn(
-      ChatToolNamespacesSpec.call("native", "screenshot", "computer")))
-    chat = ChatToolNamespacesSpec.chat
-    chat.with_tools(native).ask("Inspect")
-    chat.with_tools(nil)
+    ChatToolNamespacesSpec.stub_turns(
+      ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("native", "screenshot", "computer"))) do |chat, _|
+      ChatToolNamespacesSpec.enable_computer(chat).with_tools(native).ask("Inspect")
+      chat.with_tools(nil)
 
-    chat.pending_tasks.size.should eq(1)
-    task = chat.pending_tasks.first
+      chat.pending_tasks.size.should eq(1)
+      task = chat.pending_tasks.first
 
-    task.class.should eq(CrystalLLM::Task)
-    task.status.should eq("input_required")
-    task.data.should eq({"run_id" => JSON::Any.new(7_i64)})
-    task.tool_call.not_nil!.namespace.should eq("computer")
+      task.class.should eq(CrystalLLM::Task)
+      task.status.should eq("input_required")
+      task.data.should eq({"run_id" => JSON::Any.new(7_i64)})
+      task.tool_call.not_nil!.namespace.should eq("computer")
+    end
   end
 
   it "preserves an MCP task after its namespaced executor is removed" do
     native = ChatToolNamespacesSpec::RemoteScreenshot.new("screenshot", "computer")
-    ChatToolNamespacesSpec.stub_turns(ChatToolNamespacesSpec.turn(
-      ChatToolNamespacesSpec.call("native", "screenshot", "computer")))
-    chat = ChatToolNamespacesSpec.chat
-    chat.with_tools(native).ask("Inspect")
-    chat.with_tools(nil)
+    ChatToolNamespacesSpec.stub_turns(
+      ChatToolNamespacesSpec.turn(ChatToolNamespacesSpec.call("native", "screenshot", "computer"))) do |chat, _|
+      ChatToolNamespacesSpec.enable_computer(chat).with_tools(native).ask("Inspect")
+      chat.with_tools(nil)
 
-    chat.pending_tasks.size.should eq(1)
-    task = chat.pending_tasks.first
+      chat.pending_tasks.size.should eq(1)
+      task = chat.pending_tasks.first
 
-    task.class.should eq(CrystalLLM::MCP::Task)
-    task.as(CrystalLLM::MCP::Task).id.should eq("remote-task")
-    task.status.should eq("input_required")
-    task.tool_call.not_nil!.namespace.should eq("computer")
+      task.class.should eq(CrystalLLM::MCP::Task)
+      task.as(CrystalLLM::MCP::Task).id.should eq("remote-task")
+      task.status.should eq("input_required")
+      task.tool_call.not_nil!.namespace.should eq("computer")
+    end
   end
 end

@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+    "status": 200,
+    "content_type": "application/json; charset=UTF-8",
+    "body": "{\n  \"candidates\": [\n    {\n      \"content\": {\n        \"parts\": [\n          {\n            \"text\": \"Let's think step by step:\\n\\n1.  **Start with the first number:** You have 2.\\n2.  **Add the second number:** You are adding another 2 to it.\\n3.  **Combine them:** If you count two items, and then count two more items, and put them all together, you will have a total of four items.\\n\\nTherefore, 2 + 2 = 4.\"\n          }\n        ],\n        \"role\": \"model\"\n      },\n      \"finishReason\": \"STOP\",\n      \"index\": 0\n    }\n  ],\n  \"usageMetadata\": {\n    \"promptTokenCount\": 13,\n    \"candidatesTokenCount\": 91,\n    \"totalTokenCount\": 413,\n    \"promptTokensDetails\": [\n      {\n        \"modality\": \"TEXT\",\n        \"tokenCount\": 13\n      }\n    ],\n    \"thoughtsTokenCount\": 309,\n    \"serviceTier\": \"standard\"\n  },\n  \"modelVersion\": \"gemini-2.5-flash\",\n  \"responseId\": \"GUr9aq6hLK2G28oPoJrh6Q4\"\n}\n"
+  }
+]

@@ -1,8 +1,10 @@
 require "./spec_helper"
 require "./support/chat_helpers"
+require "./support/fake_sandbox"
 
 # ported from spec/ruby_llm/chat_spec.rb @ ruby_llm 2.2.3. The live examples
-# run against the scripted fake provider.
+# run against the scripted fake provider, and "binds skills and code
+# execution to the copy" runs code in a FakeSandbox.
 private class ChatSpecWeather < CrystalLLM::Tool
   description "Looks up weather"
   requires_approval
@@ -241,6 +243,28 @@ describe CrystalLLM::Chat do
       chat.mcp.map(&.name).should eq(["docs"])
       branch.mcp.map(&.name).should eq(%w[docs issues])
       branch.mcp.docs.should be(docs)
+    end
+
+    it "binds skills and code execution to the copy" do
+      seen = [] of Array(String)
+      sandbox = FakeSandbox.new(handler: ->(run : FakeSandbox::Run) do
+        seen << Dir.children(File.join(run.directory.not_nil!, "attachments"))
+        FakeSandbox.result.as(CrystalLLM::Sandbox::Result)
+      end)
+      ChatSpec.script
+      chat = CrystalLLM.context { |config| config.sandbox = sandbox }
+        .chat(model: CrystalLLM.config.default_model).with_code_execution
+      branch = chat.dup
+      branch.with_skills(File.expand_path("fixtures/skills/ticket-codes", __DIR__))
+      branch.add_message(role: :user, content: "Data",
+        attachments: [CrystalLLM::Attachment.new(IO::Memory.new("1,2"), filename: "data.csv")])
+
+      branch.tools["run_code"].call(language: "ruby", code: "x")
+      chat.tools["run_code"].call(language: "ruby", code: "x")
+
+      seen.should eq([["data.csv"], [] of String])
+      branch.tools["load_skill"].call(skill: "ticket-codes").should be_a(String)
+      chat.tools.has_key?("load_skill").should be_false
     end
 
     it "copies with clone as well" do

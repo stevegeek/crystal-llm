@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.deepseek.com/chat/completions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"id\":\"d798235b-4447-4a70-9f24-3f8e8b081a15\",\"object\":\"chat.completion\",\"created\":1794984462,\"model\":\"deepseek-flash\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"4\"},\"logprobs\":null,\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":18,\"completion_tokens\":1,\"total_tokens\":19,\"prompt_tokens_details\":{\"cached_tokens\":0},\"prompt_cache_hit_tokens\":0,\"prompt_cache_miss_tokens\":18},\"system_fingerprint\":\"bc19ba97cbe016479903222bb1578db6\"}"
+  }
+]

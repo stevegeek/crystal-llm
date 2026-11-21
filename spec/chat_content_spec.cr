@@ -1,5 +1,6 @@
 require "./spec_helper"
 require "./support/chat_helpers"
+require "./support/recorded_chat"
 require "file_utils"
 
 # ported from spec/ruby_llm/chat_content_spec.rb @ ruby_llm 2.2.3
@@ -7,9 +8,10 @@ require "file_utils"
 # fake provider: the reply is scripted, and the examples check what the chat
 # keeps and sends. Remote files come from a local server. ruby.png, ruby.txt
 # and sample.pdf are the shared fixtures; the other files are written to a
-# temporary directory with the names and leading bytes of upstream's.
-# Not ported: the four "agentic video" examples (Gemini provider), and
-# "handles ActionDispatch::Http::UploadedFile" (Rails). "ignores blank
+# temporary directory with the names and leading bytes of upstream's. The
+# "agentic video" examples run against a local server that answers with
+# the responses upstream recorded for them (spec/fixtures/cassettes/chat).
+# Not ported: "handles ActionDispatch::Http::UploadedFile" (Rails). "ignores blank
 # attachment placeholders in arrays" uses a file path where upstream uses
 # an ActionDispatch upload, and "reads path attachments in binary mode",
 # which spies on File.binread, checks that the bytes come back untouched.
@@ -22,12 +24,13 @@ module ChatContentSpec
 
   # Files upstream keeps as fixtures, by name.
   GENERATED = {
-    "ruby.xml"    => %(<?xml version="1.0"?>\n<language>Ruby</language>\n),
-    "ruby.mp4"    => "\u0000\u0000\u0000\u0018ftypmp42 ruby clip",
-    "ruby.wav"    => "RIFF$\u0000\u0000\u0000WAVEfmt ruby",
-    "ruby.mp3"    => "ID3\u0004\u0000\u0000ruby",
-    "sample.docx" => "codename BLUE-LANTERN-42",
-    "sample.xlsx" => "spreadsheet_code ORCHID-97",
+    "ruby.xml"      => %(<?xml version="1.0"?>\n<language>Ruby</language>\n),
+    "ruby.mp4"      => "\u0000\u0000\u0000\u0018ftypmp42 ruby clip",
+    "ruby_clip.mp4" => "\u0000\u0000\u0000\u0018ftypisom ruby clip",
+    "ruby.wav"      => "RIFF$\u0000\u0000\u0000WAVEfmt ruby",
+    "ruby.mp3"      => "ID3\u0004\u0000\u0000ruby",
+    "sample.docx"   => "codename BLUE-LANTERN-42",
+    "sample.xlsx"   => "spreadsheet_code ORCHID-97",
   }
 
   class_getter dir : String do
@@ -196,6 +199,67 @@ describe CrystalLLM::Chat do
         chat.messages.first.content.should eq("What do you see in this video?")
         chat.messages.first.attachments.first.filename.should eq("sample_640x360.mp4")
         chat.messages.first.attachments.first.mime_type.should eq("video/mp4")
+      end
+    end
+  end
+
+  describe "agentic video" do
+    model = "gemini-3.5-flash-lite"
+    follow_up = "Which colors stand out in that video? Answer in one sentence."
+    video = -> { CrystalLLM::Attachment.new(ChatContentSpec.path("ruby_clip.mp4"), processing: :agentic) }
+    cassette = ->(example : String) { "chat_agentic_video_gemini_gemini-3_5-flash-lite_#{example}" }
+
+    it "gemini/#{model} navigates a video and answers a follow-up" do
+      RecordedChat.with_provider("gemini", cassette.call("navigates_a_video_and_answers_a_follow-up")) do
+        chat = CrystalLLM.chat(model: model, provider: :gemini)
+
+        response = chat.ask("What do you see in this video?", with: video.call)
+
+        response.content.to_s.should match(/beach|ocean|sand|wave/i)
+        response.tokens.input.not_nil!.should be > 0
+        chat.ask(follow_up).content.presence.should_not be_nil
+      end
+    end
+
+    it "gemini/#{model} streams a video answer and answers a follow-up" do
+      RecordedChat.with_provider("gemini", cassette.call("streams_a_video_answer_and_answers_a_follow-up")) do
+        chat = CrystalLLM.chat(model: model, provider: :gemini)
+        chunks = [] of CrystalLLM::Chunk
+
+        response = chat.ask("What do you see in this video?", with: video.call) { |chunk| chunks << chunk }
+
+        chunks.compact_map(&.content).join.should eq(response.content)
+        response.content.to_s.should match(/beach|ocean|sand|wave/i)
+        chat.ask(follow_up).content.presence.should_not be_nil
+      end
+    end
+
+    it "gemini/#{model} lists the navigation through Interactions and replays it" do
+      RecordedChat.with_provider("gemini", cassette.call("lists_the_navigation_through_interactions_and_replays_it")) do
+        chat = CrystalLLM.chat(model: model, provider: :gemini, protocol: :interactions)
+
+        response = chat.ask("What do you see in this video?", with: video.call)
+
+        response.content.to_s.should match(/beach|ocean|sand|wave/i)
+        types = response.server_tool_calls.map(&.type)
+        types.should contain("processing_call")
+        types.should contain("processing_result")
+        chat.ask(follow_up).tokens.input.not_nil!.should be > 0
+      end
+    end
+
+    it "gemini/#{model} streams the navigation through Interactions" do
+      RecordedChat.with_provider("gemini", cassette.call("streams_the_navigation_through_interactions")) do
+        chat = CrystalLLM.chat(model: model, provider: :gemini, protocol: :interactions)
+        chunks = [] of CrystalLLM::Chunk
+
+        response = chat.ask("What do you see in this video?", with: video.call) { |chunk| chunks << chunk }
+
+        chunks.compact_map(&.content).join.should eq(response.content)
+        types = response.server_tool_calls.map(&.type)
+        types.should contain("processing_call")
+        types.should contain("processing_result")
+        chat.ask(follow_up).content.presence.should_not be_nil
       end
     end
   end

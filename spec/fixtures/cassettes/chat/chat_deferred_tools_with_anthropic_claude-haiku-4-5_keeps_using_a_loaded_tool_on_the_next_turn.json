@@ -1,0 +1,30 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.anthropic.com/v1/messages",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"claude-haiku-4-5-20251001\",\"id\":\"msg_011Ch9vquDd5uKWXEHe67hq7\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"I'll search for tools that can provide weather information.\"},{\"type\":\"server_tool_use\",\"id\":\"srvtoolu_01XUcUDEXLGCfjNswk6Akqst\",\"name\":\"tool_search_tool_bm25\",\"input\":{\"query\":\"weather Berlin current conditions\",\"limit\":5}},{\"type\":\"tool_search_tool_result\",\"tool_use_id\":\"srvtoolu_01XUcUDEXLGCfjNswk6Akqst\",\"content\":{\"type\":\"tool_search_tool_search_result\",\"tool_references\":[{\"type\":\"tool_reference\",\"tool_name\":\"weather_lookup\"},{\"type\":\"tool_reference\",\"tool_name\":\"stock_price\"}]}},{\"type\":\"text\",\"text\":\"Great! I found a weather lookup tool. Let me get the current weather for Berlin.\"},{\"type\":\"tool_use\",\"id\":\"toolu_01STTf1kTU1DhWnTUUzUDATr\",\"name\":\"weather_lookup\",\"input\":{\"city\":\"Berlin\"},\"caller\":{\"type\":\"direct\"}}],\"container\":null,\"stop_reason\":\"tool_use\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":1674,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":163,\"service_tier\":\"standard\",\"inference_geo\":\"not_available\",\"speed\":\"standard\",\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0}},\"diagnostics\":null}"
+  },
+  {
+    "method": "post",
+    "uri": "https://api.anthropic.com/v1/messages",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"claude-haiku-4-5-20251001\",\"id\":\"msg_011Ch9vr1B3ijZZTHR5mC4qo\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"**Current weather in Berlin:** It's **sunny** with a temperature of **22°C** (approximately 72°F).\"}],\"container\":null,\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":1063,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":30,\"service_tier\":\"standard\",\"inference_geo\":\"not_available\",\"speed\":\"standard\"},\"diagnostics\":null}"
+  },
+  {
+    "method": "post",
+    "uri": "https://api.anthropic.com/v1/messages",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"claude-haiku-4-5-20251001\",\"id\":\"msg_011Ch9vr3m5jeQJLEXeJ7sbM\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_01Jw8xoA3gLrgLGBHzQq4EKS\",\"name\":\"weather_lookup\",\"input\":{\"city\":\"Paris\"},\"caller\":{\"type\":\"direct\"}}],\"container\":null,\"stop_reason\":\"tool_use\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":1100,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":54,\"service_tier\":\"standard\",\"inference_geo\":\"not_available\",\"speed\":\"standard\"},\"diagnostics\":null}"
+  },
+  {
+    "method": "post",
+    "uri": "https://api.anthropic.com/v1/messages",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"claude-haiku-4-5-20251001\",\"id\":\"msg_011Ch9vr6NbH4FytkgJ6C6vY\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"**Current weather in Paris:** It's **sunny** with a temperature of **22°C** (approximately 72°F).\\n\\nInterestingly, both Berlin and Paris are experiencing the same weather conditions right now!\"}],\"container\":null,\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":1175,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":49,\"service_tier\":\"standard\",\"inference_geo\":\"not_available\",\"speed\":\"standard\"},\"diagnostics\":null}"
+  }
+]

@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.anthropic.com/v1/messages",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"claude-haiku-4-5-20251001\",\"id\":\"msg_011Ch9w8wZzHvqPnyadgvZhX\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"I'll compute that product for you using Python.\"},{\"type\":\"server_tool_use\",\"id\":\"srvtoolu_017Br2rVfYYNvTz2RJB6ccB6\",\"name\":\"bash_code_execution\",\"input\":{\"command\":\"python3 -c \\\"result = 123456789 * 987654321; print(result)\\\"\"}},{\"type\":\"bash_code_execution_tool_result\",\"tool_use_id\":\"srvtoolu_017Br2rVfYYNvTz2RJB6ccB6\",\"content\":{\"type\":\"bash_code_execution_result\",\"stdout\":\"121932631112635269\\n\",\"stderr\":\"\",\"return_code\":0,\"content\":[]}},{\"type\":\"text\",\"text\":\"The exact product is: **121932631112635269**\\n\\n123456789 × 987654321 = 121,932,631,112,635,269\"}],\"container\":{\"id\":\"container_01SSadWTaeHEfS966wcdako1\",\"expires_at\":\"2026-11-18T07:39:03.542569Z\"},\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":4641,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":128,\"service_tier\":\"standard\",\"inference_geo\":\"not_available\",\"speed\":\"standard\",\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0}},\"diagnostics\":null}"
+  }
+]

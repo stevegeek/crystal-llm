@@ -4,9 +4,12 @@
 # the scripted provider of `spec/support/chat_helpers.cr` ("scripted", model
 # "scripted-1"), and FakeOps for the standalone operations. Spans are
 # recorded by `OTelSpec::Provider` (`spec/support/open_telemetry.cr`).
+# The load_skill examples give the loader a skill named pdf written to a
+# temporary folder, where ruby_llm gives it a Struct with a name.
 require "./spec_helper"
 require "./support/open_telemetry"
 require "./support/fake_operations"
+require "./support/fake_sandbox"
 
 private alias OTel = CrystalLLM::OpenTelemetry
 
@@ -69,19 +72,13 @@ private class TelemetryLookup < CrystalLLM::Tool
   end
 end
 
-private class TelemetryAgent
-  extend CrystalLLM::Chat::AgentRun::AgentClass
-
-  def self.name : String
-    "TelemetryAgent"
-  end
-
-  def self.description : String?
-    "Looks orders up"
-  end
+private class TelemetryAgent < CrystalLLM::Agent
+  model "scripted-1"
+  tools TelemetryLookup
+  description "Looks orders up"
 end
 
-private OBSERVED = Channel({Int32?, Int32?}).new(2)
+private OBSERVED = Channel({Int64?, Int64?}).new(2)
 
 private class TelemetryNestedChat < CrystalLLM::Tool
   def execute(label : String)
@@ -91,6 +88,28 @@ private class TelemetryNestedChat < CrystalLLM::Tool
     OBSERVED.send({before, OTelSpec.provider.current_span.try(&.span_id)})
     label
   end
+end
+
+private def load_skill_spans(*, content : Bool) : Array(OTelSpec::Span)
+  OTel.enable(content: content)
+  root = File.join(Dir.tempdir, "crystal_llm-otel-skills-#{Random::Secure.hex(8)}")
+  folder = File.join(root, "pdf")
+  Dir.mkdir_p(folder)
+  File.write(File.join(folder, "SKILL.md"), "---\nname: pdf\ndescription: Fills PDF forms.\n---\nBody\n")
+  begin
+    pdf = CrystalLLM::Skill.new(folder)
+    loader = CrystalLLM::Skill::Loader.new(skills: -> { [pdf] }, code_execution: -> { false })
+    [{"skill" => "pdf"}, {"skill" => "pdf", "file" => "SKILL.md"},
+     {"skill" => "pdf", "file" => "skills/pdf/reference.md"}, {"skill" => "private"}].each do |arguments|
+      CrystalLLM.instrument("tool_call.crystal_llm", tool: loader, tool_name: "load_skill",
+        tool_arguments: arguments.transform_values { |value| JSON::Any.new(value) }) { nil }
+    end
+  ensure
+    File.delete?(File.join(folder, "SKILL.md"))
+    Dir.delete(folder) if Dir.exists?(folder)
+    Dir.delete(root) if Dir.exists?(root)
+  end
+  spans
 end
 
 private def fixture(name : String) : String
@@ -140,6 +159,22 @@ describe CrystalLLM::OpenTelemetry do
     ChatSpec.scripted_chat.with_thinking(budget: 1024).ask("hello")
 
     spans.map(&.attributes["gen_ai.request.reasoning.level"]?).should eq(["high", nil])
+  end
+
+  it "names the skill a load_skill call loads, but not the file it asks for" do
+    loaded = load_skill_spans(content: false)
+
+    loaded.map(&.name).should eq((["execute_tool load_skill pdf"] * 3) + ["execute_tool load_skill"])
+    loaded.map(&.attributes["gen_ai.skill.name"]?).should eq(["pdf", "pdf", "pdf", nil])
+    %w[reference.md private].each { |text| loaded.map(&.attributes).to_s.should_not contain(text) }
+  end
+
+  it "names the skill file a load_skill call reads when recording content" do
+    loaded = load_skill_spans(content: true)
+
+    loaded.map(&.name).should eq(["execute_tool load_skill pdf", "execute_tool load_skill pdf",
+                                  "execute_tool load_skill pdf reference.md", "execute_tool load_skill"])
+    loaded.map(&.attributes["gen_ai.skill.resource.name"]?).should eq([nil, nil, "reference.md", nil])
   end
 
   it "names no skill for another tool that takes a skill argument" do
@@ -580,9 +615,9 @@ describe CrystalLLM::OpenTelemetry do
   end
 
   it "keeps distinct operations isolated when fibers interleave" do
-    ids = Channel(Int32?).new
+    ids = Channel(Int64?).new
     resume = Channel(Nil).new
-    done = Channel(Int32?).new
+    done = Channel(Int64?).new
     2.times do
       spawn do
         CrystalLLM.instrument("chat.crystal_llm", provider: "openai", model: MODEL) do
@@ -722,15 +757,13 @@ describe CrystalLLM::OpenTelemetry do
     provider.current_context.should be(previous)
   end
 
-  # ruby_llm defines an Agent class; Agent is not ported yet, so the chat
-  # is given the agent class it would set (`Chat#agent_class=`).
   it "traces an agent run as the parent of its chat and tool spans" do
     call = CrystalLLM::ToolCall.new(id: "call_agent", name: "telemetry_lookup")
-    chat = stub_chat(CrystalLLM::Message.new(role: :assistant, content: nil, model: MODEL, tool_calls: [call]),
-      response).with_tools(TelemetryLookup)
-    chat.agent_class = TelemetryAgent
+    ChatSpec.script(CrystalLLM::Message.new(role: :assistant, content: nil, model: MODEL, tool_calls: [call]),
+      response)
+    agent = TelemetryAgent.new
 
-    chat.ask("Look it up")
+    agent.ask("Look it up")
 
     run = spans.find! { |span| span.name == "invoke_agent TelemetryAgent" }
     children = spans.reject { |span| span == run }
@@ -744,15 +777,12 @@ describe CrystalLLM::OpenTelemetry do
     children[1].attributes["gen_ai.agent.name"].should eq("TelemetryAgent")
   end
 
-  # ruby_llm runs code in a FakeSandbox; CodeExecution is not ported yet,
-  # so the event it emits is emitted directly.
   it "traces a code execution run inside its tool call" do
+    ChatSpec.script
+    sandbox = FakeSandbox.new(handler: ->(_run : FakeSandbox::Run) { FakeSandbox.result(exit_code: 2).as(CrystalLLM::Sandbox::Result) })
+    chat = CrystalLLM.context { |config| config.sandbox = sandbox }.chat(model: MODEL).with_code_execution
     CrystalLLM.instrument("tool_call.crystal_llm", tool_name: "run_code", tool_call_id: "call_code") do
-      CrystalLLM.instrument("code_execution.crystal_llm", language: "shell") do |event|
-        event["exit_code"] = 2
-        event["timed_out"] = false
-        event["duration"] = 0.01
-      end
+      chat.tools["run_code"].call(language: "shell", code: "exit 2")
     end
 
     tool = spans.find! { |span| span.name == "execute_tool run_code" }

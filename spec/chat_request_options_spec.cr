@@ -7,11 +7,8 @@ require "./support/openai_provider"
 # OpenAI ones against a local server speaking the Responses API and Chat
 # Completions, the others against the fake provider, checking that the
 # provider options reach the request and the scripted JSON answer parses.
-# Not ported: "maps to max_tokens for anthropic", "maps to max_tokens for
-# deepseek", and "maps to generationConfig.maxOutputTokens for gemini"
-# (those providers are not used by these specs), and "requires provider
-# options" (`with_provider_options` without an argument does not compile in
-# Crystal).
+# Not ported: "requires provider options" (`with_provider_options` without
+# an argument does not compile in Crystal).
 module ChatRequestOptionsSpec
   MODEL  = "gpt-5.4-nano"
   PROMPT = "What is the square root of 64? Answer with a JSON object with the key `result`."
@@ -22,6 +19,24 @@ module ChatRequestOptionsSpec
     CrystalLLM.config.openai_api_base = api_base
     CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
     CrystalLLM.chat(model: MODEL, provider: :openai, protocol: protocol, assume_model_exists: true)
+  end
+
+  # A chat on *provider* with a placeholder key, for examples that only
+  # render.
+  def self.chat_on(provider : Symbol, model : String) : CrystalLLM::Chat
+    config = CrystalLLM.config
+    case provider
+    when :anthropic
+      CrystalLLM::Provider.register(:anthropic, CrystalLLM::Providers::Anthropic)
+      config.anthropic_api_key = "test-key"
+    when :deepseek
+      CrystalLLM::Provider.register(:deepseek, CrystalLLM::Providers::DeepSeek)
+      config.deepseek_api_key = "test-key"
+    when :gemini
+      CrystalLLM::Provider.register(:gemini, CrystalLLM::Providers::Gemini)
+      config.gemini_api_key = "test-key"
+    end
+    CrystalLLM.chat(model: model, provider: provider)
   end
 
   def self.responses_reply(text : String) : FakeLLM::Reply
@@ -48,6 +63,23 @@ describe CrystalLLM::Chat do
       payload = ChatRequestOptionsSpec.openai_chat.with_max_output_tokens(1234).render
 
       payload["max_output_tokens"].should eq(1234)
+    end
+
+    {
+      anthropic: {model: "claude-haiku-4-5", key: "max_tokens"},
+      deepseek:  {model: "deepseek-v4-flash", key: "max_tokens"},
+    }.each do |provider, config|
+      it "maps to #{config[:key]} for #{provider}" do
+        payload = ChatRequestOptionsSpec.chat_on(provider, config[:model]).with_max_output_tokens(1234).render
+
+        payload[config[:key]].should eq(1234)
+      end
+    end
+
+    it "maps to generationConfig.maxOutputTokens for gemini" do
+      payload = ChatRequestOptionsSpec.chat_on(:gemini, "gemini-2.5-flash").with_max_output_tokens(1234).render
+
+      payload["generationConfig"]["maxOutputTokens"].should eq(1234)
     end
 
     it "clears the limit with with_max_output_tokens(nil)" do

@@ -1,14 +1,14 @@
 require "./spec_helper"
 require "./support/chat_helpers"
 require "./support/openai_provider"
+require "./support/recorded_chat"
 
 # ported from spec/ruby_llm/chat_tool_search_spec.rb @ ruby_llm 2.2.3
 # Upstream runs these live against each of TOOL_SEARCH_MODELS. Here they run
-# for openai/gpt-5.4 against a local server that answers with the responses
-# upstream recorded for them (the output items and usage of each).
-# Not ported: the anthropic/claude-haiku-4-5 examples (4: waits on the
-# Anthropic port) and the bedrock/claude-haiku-4-5 examples (4: waits on the
-# Bedrock port).
+# against a local server that answers with the responses upstream recorded
+# for them: for openai/gpt-5.4 the output items and usage of each, rebuilt
+# here; for anthropic/claude-haiku-4-5 and bedrock/claude-haiku-4-5 the
+# recorded bodies themselves (spec/fixtures/cassettes/chat).
 module ChatToolSearchSpec
   class WeatherLookup < CrystalLLM::Tool
     description "Looks up the current weather for a city"
@@ -127,6 +127,17 @@ module ChatToolSearchSpec
     chat.messages.select(&.tool_result?).map(&.content)
   end
 
+  # A chat on *provider* whose requests the responses recorded for
+  # *example* answer.
+  def self.with_recorded(provider : String, example : String,
+                         & : CrystalLLM::Chat, Array(TransportSpec::Request) ->) : Nil
+    RecordedChat.with_provider(provider, "chat_deferred_tools_with_#{provider}_claude-haiku-4-5_#{example}") do |requests|
+      chat = CrystalLLM.chat(model: "claude-haiku-4-5", provider: provider)
+        .with_tools(WeatherLookup, StockPrice, defer: true)
+      yield chat, requests
+    end
+  end
+
   def self.input_types(request : TransportSpec::Request) : Array(String)
     JSON.parse(request.body)["input"].as_a.map { |item| item["type"]?.try(&.as_s) || item["role"].as_s }
   end
@@ -199,6 +210,54 @@ describe CrystalLLM::Chat do
           ChatToolSearchSpec.searched?(chat).should be_true
           ChatToolSearchSpec.called_tools(chat).should contain("weather_lookup")
           ChatToolSearchSpec.tool_results(chat).should contain("Sunny and 22°C in Berlin")
+        end
+      end
+    end
+
+    {"anthropic", "bedrock"}.each do |provider|
+      context "with #{provider}/claude-haiku-4-5" do
+        it "counts tokens with deferred tools declared" do
+          ChatToolSearchSpec.with_recorded(provider, "counts_tokens_with_deferred_tools_declared") do |chat, _requests|
+            chat.count_tokens("What is the weather in Berlin?").should be > 0
+          end
+        end
+
+        it "loads a deferred tool through tool search and calls it" do
+          ChatToolSearchSpec.with_recorded(provider,
+            "loads_a_deferred_tool_through_tool_search_and_calls_it") do |chat, _requests|
+            response = chat.ask("What is the weather in Berlin right now? Use your tools.")
+
+            response.content.to_s.should contain("22")
+            ChatToolSearchSpec.searched?(chat).should be_true
+            ChatToolSearchSpec.called_tools(chat).should contain("weather_lookup")
+            ChatToolSearchSpec.tool_results(chat).should contain("Sunny and 22°C in Berlin")
+          end
+        end
+
+        it "keeps using a loaded tool on the next turn" do
+          ChatToolSearchSpec.with_recorded(provider, "keeps_using_a_loaded_tool_on_the_next_turn") do |chat, _requests|
+            chat.ask("What is the weather in Berlin right now? Use your tools.")
+
+            response = chat.ask("And in Paris?")
+
+            response.content.to_s.should contain("22")
+            ChatToolSearchSpec.called_tools(chat).count("weather_lookup").should eq(2)
+            ChatToolSearchSpec.tool_results(chat).should contain("Sunny and 22°C in Berlin")
+            ChatToolSearchSpec.tool_results(chat).should contain("Sunny and 22°C in Paris")
+          end
+        end
+
+        it "loads a deferred tool while streaming" do
+          ChatToolSearchSpec.with_recorded(provider, "loads_a_deferred_tool_while_streaming") do |chat, _requests|
+            chunks = [] of CrystalLLM::Chunk
+
+            response = chat.ask("What is the weather in Berlin right now? Use your tools.") { |chunk| chunks << chunk }
+
+            response.content.to_s.should contain("22")
+            ChatToolSearchSpec.searched?(chat).should be_true
+            ChatToolSearchSpec.called_tools(chat).should contain("weather_lookup")
+            ChatToolSearchSpec.tool_results(chat).should contain("Sunny and 22°C in Berlin")
+          end
         end
       end
     end

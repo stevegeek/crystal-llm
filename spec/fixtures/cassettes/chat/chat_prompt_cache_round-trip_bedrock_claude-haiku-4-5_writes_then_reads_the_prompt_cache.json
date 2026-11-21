@@ -1,0 +1,16 @@
+[
+  {
+    "method": "post",
+    "uri": "https://bedrock-runtime.<AWS_REGION>.amazonaws.com/model/us.anthropic.claude-haiku-4-5-20251001-v1:0/invoke",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"anthropic.claude-haiku-4-5-20251001-v1:0\",\"id\":\"msg_bdrk_bv3wwnd6fdwkcknuxgthnhxh5lahaw2jntleag3na2nuuojde2pq\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"OK\"}],\"container\":null,\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":3,\"cache_creation_input_tokens\":7358,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":7358,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":4,\"service_tier\":\"standard\"}}"
+  },
+  {
+    "method": "post",
+    "uri": "https://bedrock-runtime.<AWS_REGION>.amazonaws.com/model/us.anthropic.claude-haiku-4-5-20251001-v1:0/invoke",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"anthropic.claude-haiku-4-5-20251001-v1:0\",\"id\":\"msg_bdrk_6og24ucdf4n23o7tn2ww2qb6q6pcdh6upyolp7n5zo42xlyqwc7a\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"OK\"}],\"container\":null,\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":3,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":7358,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":4,\"service_tier\":\"standard\"}}"
+  }
+]

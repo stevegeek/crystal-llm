@@ -3,11 +3,12 @@
 # Not ported: the mxc version checks ("asks for mxc 0.4.1 or later ...",
 # "builds an MXC::Sandbox with mxc 0.4.1 or later", "builds the runner
 # without checking a version when mxc is not loaded", "runs an
-# MXC::Sandbox from mxc before 0.4"), since MXC is ported in-tree; the
-# second half of "runs on the configured backend", which needs
-# CodeExecution; and "booting a Rails app".
+# MXC::Sandbox from mxc before 0.4"), since MXC is ported in-tree; and
+# "booting a Rails app". The chat of "runs on the configured backend" runs
+# on the scripted provider (`ChatSpec.script`).
 require "./spec_helper"
 require "./support/fake_sandbox"
+require "./support/chat_helpers"
 
 class SandboxSpecReadOnlySandbox < CrystalLLM::MXC::Sandbox
   timeout 30
@@ -207,7 +208,12 @@ describe CrystalLLM::Sandbox do
       CrystalLLM.config.sandbox = CrystalLLM::MXC::Sandbox.new(backend: :auto)
       CrystalLLM.config.sandbox_backend = "landlock"
 
+      ChatSpec.script
+      chat = CrystalLLM.context { |config| config.sandbox_backend = "bubblewrap" }.chat(model: "scripted-1")
+
       CrystalLLM.sandbox.not_nil!.backend.should eq({{ flag?(:linux) ? "landlock" : "auto" }})
+      chat.with_code_execution.tools["run_code"].as(CrystalLLM::CodeExecution).sandbox.backend
+        .should eq({{ flag?(:linux) ? "bubblewrap" : "auto" }})
     end
   end
 end

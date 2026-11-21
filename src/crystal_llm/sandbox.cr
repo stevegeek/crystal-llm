@@ -61,7 +61,9 @@ module CrystalLLM
   # Divergences from ruby_llm:
   # - "Any object answering supported? and run" is a `Runner` subclass, whose
   #   optional members answer nil (or, for `with_libraries_of`, the runner
-  #   itself) unless it overrides them. A Runner class given as a sandbox is
+  #   itself) unless it overrides them. `with_libraries_of` takes the paths
+  #   as an Array, since Crystal cannot splat one known only at run time;
+  #   `with_libraries_of(*paths)` calls that form. A Runner class given as a sandbox is
   #   built with `Runner.build`, which calls `new` without arguments.
   # - A String names a class that is registered under its full name, as
   #   every `MXC::Sandbox` and `Runner` subclass is when it is defined
@@ -158,9 +160,15 @@ module CrystalLLM
       end
 
       # A sandbox whose runs may load the libraries *binaries* link. This one
-      # grants nothing more.
-      def with_libraries_of(*binaries : String) : Runner
+      # grants nothing more. A runner that can grant them overrides this
+      # form, which code execution calls with the libraries of its Ruby.
+      def with_libraries_of(binaries : Array(String)) : Runner
         self
+      end
+
+      # :ditto:
+      def with_libraries_of(*binaries : String) : Runner
+        with_libraries_of(binaries.to_a)
       end
 
       # Returns the paths every run can read, or nil when it does not say.
@@ -219,7 +227,7 @@ module CrystalLLM
     def self.resolve(value : Value, backend : String | Symbol = CrystalLLM.config.sandbox_backend) : Runner?
       case value
       in Nil    then nil
-      in String then resolve(constant(value), backend: backend)
+      in String then resolve_class(constant(value), backend)
       in CrystalLLM::MXC::Sandbox, CrystalLLM::MXC::Sandbox.class
         Sandbox::MXC.new(value, backend: backend_name(backend))
       in Runner       then value
@@ -227,8 +235,24 @@ module CrystalLLM
       end
     end
 
+    # The class a String names, resolved without calling `resolve` again:
+    # the compiler can lose the MXC runner from the type of a `resolve` that
+    # calls itself.
+    private def self.resolve_class(klass : Runner.class | CrystalLLM::MXC::Sandbox.class,
+                                   backend : String | Symbol) : Runner
+      if klass.is_a?(CrystalLLM::MXC::Sandbox.class)
+        Sandbox::MXC.new(klass, backend: backend_name(backend))
+      else
+        klass.build
+      end
+    end
+
     # :ditto:
     def self.resolve(value, backend : String | Symbol = CrystalLLM.config.sandbox_backend) : Runner?
+      # An MXC::Sandbox class held in a union with its subclasses can reach
+      # this overload, which its restriction above does not match.
+      return resolve_class(value, backend) if value.is_a?(CrystalLLM::MXC::Sandbox.class)
+
       raise ConfigurationError.new(
         "A sandbox is an MXC::Sandbox class or an object answering supported? and run, got #{value.inspect}")
     end

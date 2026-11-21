@@ -11,12 +11,17 @@ module CrystalLLM
   # or `#fetch` for dynamic names or names that conflict with existing
   # methods, such as `#model`.
   #
+  # A judge class returns its own subclass, `<JudgeClass>::Judgment`, with
+  # a typed reader per question its class body declares, so
+  # `Urgency.judge(input).urgent.probability` reads as in ruby_llm.
+  #
   # Divergences from ruby_llm:
   # - Answer names are Strings, and an answer is the union `Answer`, to be
-  #   narrowed with `.as` or `case`.
-  # - A reader is resolved when it is called: a name with no answer raises
-  #   KeyError (ruby_llm: NoMethodError), and `responds_to?` does not know
-  #   the names.
+  #   narrowed with `.as` or `case`, except through a judge class's typed
+  #   readers.
+  # - An untyped reader is resolved when it is called: a name with no
+  #   answer raises KeyError (ruby_llm: NoMethodError), and `responds_to?`
+  #   does not know the names.
   class Judgment
     # One typed answer.
     alias Answer = Probability | Choice | Score
@@ -42,6 +47,19 @@ module CrystalLLM
                    @raw : Transport::Response | JSON::Any | Nil = nil, @model_info : Model? = nil)
       @answers = answers.to_h { |name, answer| {name.to_s, answer.as(Answer)} }
       @tokens = tokens || Tokens.new
+    end
+
+    # Copies *judgment*, accounting included, so a judge class can return
+    # it as its own `Judgment` subclass with typed readers.
+    #
+    # :nodoc:
+    def initialize(judgment : Judgment)
+      @answers = judgment.answers
+      @model = judgment.model
+      @raw = judgment.raw
+      @tokens = judgment.@tokens
+      @model_info = judgment.@model_info
+      self.crystal_llm_usage_entries = judgment.crystal_llm_usage_entries
     end
 
     # Returns the named answer, accepting a String or Symbol, or nil if

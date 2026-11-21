@@ -32,6 +32,18 @@ describe CrystalLLM::Transport::JsonResponse do
     response_for(%([{"id":"gpt-5.6-luna"}])).body[0]["id"].should eq("gpt-5.6-luna")
   end
 
+  it "parses a completed response's body in place with on_complete" do
+    env = TransportSpec.env
+    env.status = 200
+    headers = HTTP::Headers.new
+    headers["Content-Type"] = "application/json"
+    env.response_headers = headers
+    env.body = JSON::Any.new(%({"content":"Hello"}))
+    CrystalLLM::Transport::JsonResponse.new(SpecApp.new { |done, _| done.response }).on_complete(env)
+
+    env.body.should eq(JSON.parse(%({"content":"Hello"})))
+  end
+
   it "returns JSON null for an empty response" do
     response_for("").body.raw.should be_nil
   end

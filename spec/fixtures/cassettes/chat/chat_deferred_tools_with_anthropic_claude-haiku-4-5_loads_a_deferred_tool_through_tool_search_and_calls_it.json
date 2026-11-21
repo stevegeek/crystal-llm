@@ -1,0 +1,16 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.anthropic.com/v1/messages",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"claude-haiku-4-5-20251001\",\"id\":\"msg_011Ch9vqjichrqMNgDsqhbpy\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"I'll search for tools that can help you get the current weather in Berlin.\"},{\"type\":\"server_tool_use\",\"id\":\"srvtoolu_01XnX7nGtH32p5peqjn3PGTr\",\"name\":\"tool_search_tool_bm25\",\"input\":{\"query\":\"weather Berlin current\",\"limit\":5}},{\"type\":\"tool_search_tool_result\",\"tool_use_id\":\"srvtoolu_01XnX7nGtH32p5peqjn3PGTr\",\"content\":{\"type\":\"tool_search_tool_search_result\",\"tool_references\":[{\"type\":\"tool_reference\",\"tool_name\":\"weather_lookup\"},{\"type\":\"tool_reference\",\"tool_name\":\"stock_price\"}]}},{\"type\":\"text\",\"text\":\"Great! I found a weather lookup tool. Let me get the current weather for Berlin.\"},{\"type\":\"tool_use\",\"id\":\"toolu_01EEZzDAeucNdG7VBveU2Daq\",\"name\":\"weather_lookup\",\"input\":{\"city\":\"Berlin\"},\"caller\":{\"type\":\"direct\"}}],\"container\":null,\"stop_reason\":\"tool_use\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":1678,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":167,\"service_tier\":\"standard\",\"inference_geo\":\"not_available\",\"speed\":\"standard\",\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0}},\"diagnostics\":null}"
+  },
+  {
+    "method": "post",
+    "uri": "https://api.anthropic.com/v1/messages",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"claude-haiku-4-5-20251001\",\"id\":\"msg_011Ch9vqr76vSGyxtYSCms9K\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"The current weather in Berlin is **sunny with a temperature of 22°C** (approximately 72°F). It's a nice day!\"}],\"container\":null,\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":1067,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":33,\"service_tier\":\"standard\",\"inference_geo\":\"not_available\",\"speed\":\"standard\"},\"diagnostics\":null}"
+  }
+]

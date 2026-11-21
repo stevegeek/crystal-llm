@@ -1,7 +1,6 @@
 # ported from spec/ruby_llm/protocols/anthropic/batches_spec.rb @ ruby_llm 2.2.3
 #
 # Where ruby_llm stubs HTTP, the requests here go to a server on 127.0.0.1.
-# The example that submits a Chat waits for Chat.
 require "../anthropic_helper"
 
 private def j(text : String) : JSON::Any
@@ -203,6 +202,21 @@ describe CrystalLLM::Protocols::Anthropic::Batches do
         {"custom_id": "0", "payload": {"messages": []}, "headers": {"anthropic-beta": "one,two"}},
         {"custom_id": "1", "payload": {"messages": []}, "headers": {"Anthropic-Beta": "two,three"}},
         {"custom_id": "2", "payload": {"messages": []}, "headers": {"x-other": "1"}}])).should eq("one,two,three")
+    end
+
+    it "carries a chat beta from with_headers into the batch request" do
+      AnthropicSpec.with_server(IN_PROGRESS) do |provider, received|
+        CrystalLLM::Provider.register(:anthropic, CrystalLLM::Providers::Anthropic)
+        CrystalLLM.config.anthropic_api_key = "test-key"
+        CrystalLLM.config.anthropic_api_base = provider.api_base
+        chat = CrystalLLM.chat(model: "claude-haiku-4-5", provider: :anthropic)
+          .with_headers({"Anthropic-Beta" => "mine"}).ask_later("Hi")
+
+        CrystalLLM.batch(chat)
+
+        received.map(&.resource).should eq(["/v1/messages/batches"])
+        received.first.headers["anthropic-beta"]?.should eq("mine")
+      end
     end
 
     it "sends no beta a plain batch does not need" do

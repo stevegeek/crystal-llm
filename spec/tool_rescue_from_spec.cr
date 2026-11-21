@@ -1,9 +1,14 @@
 require "./spec_helper"
 require "./support/tool_helpers"
 
-# ruby_llm specifies Tool.rescue_from through a chat, the one place the
-# handlers run. Until Chat is ported these run the tool the way a chat does,
-# with `ToolRunner`.
+# ported from spec/ruby_llm/tool_rescue_from_spec.rb @ ruby_llm 2.2.3: the
+# examples that need no chat, and the Tool-level forms of those that run the
+# tool through one. ruby_llm specifies Tool.rescue_from through a chat, the
+# one place the handlers run; spec/chat_tool_rescue_from_spec.cr has those
+# examples as upstream runs them. Here `ToolRunner` runs the tool the way a
+# chat does, so each check sits next to the tool without a provider in
+# between. "tells whether a tool class has handlers" and
+# "#rescue_with_handler" cover Crystal-only API.
 module ToolRescueSpec
   class Failing < CrystalLLM::Tool
     def self.tool_name : String

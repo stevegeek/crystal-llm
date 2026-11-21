@@ -152,6 +152,14 @@ describe CrystalLLM::ToolCall::Collection do
     collection.to_json.should eq(%({"call_a":{"id":"call_a","name":"first","arguments":{}}}))
   end
 
+  it "returns the JSON-shaped Hash of its calls by ID as as_json" do
+    collection = CrystalLLM::ToolCall::Collection.new({"call_a" => first_call})
+
+    collection.as_json.should eq({"call_a" => JSON::Any.new(first_call.to_h)})
+    collection.as_json.to_json.should eq(collection.to_json)
+    CrystalLLM::ToolCall::Collection.new({0 => first_call}).as_json.keys.should eq(["0"])
+  end
+
   it "prints one short line" do
     collection = CrystalLLM::ToolCall::Collection.new({"call_b" => second_call, "call_a" => first_call})
 

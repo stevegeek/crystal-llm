@@ -1,13 +1,15 @@
 require "./spec_helper"
 require "./support/chat_helpers"
 require "./support/openai_provider"
+require "./support/recorded_chat"
 
 # ported from spec/ruby_llm/chat_streaming_spec.rb @ ruby_llm 2.2.3. The live
 # examples that loop over CHAT_MODELS run once against the fake provider, and
-# the error examples also against OpenAI on a local server.
+# the error examples also against OpenAI on a local server. "Gemini token
+# accounting" streams the response upstream recorded for it
+# (spec/fixtures/cassettes/chat) from a local server.
 # Not ported: the "Faraday version 1" / "Faraday version 2" split of the error
-# examples (there is no Faraday; both collapse into one example), and "Gemini
-# token accounting" (needs the Gemini provider).
+# examples (there is no Faraday; both collapse into one example).
 module ChatStreamingSpec
   # What a failed stream answers with: the error as a bare body with a failed
   # status (a chunk), or as an `error` event of a stream that started fine.
@@ -155,6 +157,23 @@ describe CrystalLLM::Chat do
             end
           end
         end
+      end
+    end
+  end
+
+  describe "Gemini token accounting" do
+    it "correctly sums candidatesTokenCount and thoughtsTokenCount in streaming" do
+      RecordedChat.with_provider("gemini",
+        "chat_gemini_token_accounting_correctly_sums_candidatestokencount_and_thoughtstokencount_in_streaming") do
+        chat = CrystalLLM.chat(model: "gemini-2.5-flash", provider: :gemini)
+
+        chunks = [] of CrystalLLM::Chunk
+        response = chat.ask("What is 2+2? Think step by step.") do |chunk|
+          chunks << chunk
+        end
+
+        final_chunk = chunks.last
+        response.tokens.output.should eq(final_chunk.tokens.output) if final_chunk.tokens.output
       end
     end
   end

@@ -1,0 +1,16 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.mistral.ai/v1/chat/completions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"id\":\"bb22c08f40fb446d8c49c1f1827780f2\",\"created\":1794984460,\"model\":\"mistral-small-latest\",\"usage\":{\"prompt_tokens\":31,\"total_tokens\":97,\"completion_tokens\":66,\"prompt_tokens_details\":{\"cached_tokens\":0},\"completion_tokens_details\":{\"reasoning_tokens\":60},\"service_tier\":\"standard\"},\"object\":\"chat.completion\",\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"tool_calls\":null,\"content\":[{\"type\":\"thinking\",\"thinking\":[{\"type\":\"text\",\"text\":\"The user is asking for the product of 12 multiplied by 12. I know that 12 times 12 is a basic multiplication fact. Let me calculate it:\\n\\n12 * 12 = 144\\n\\nSo, the answer is 144.\"}],\"closed\":true},{\"type\":\"text\",\"text\":\"144\"}]}}]}"
+  },
+  {
+    "method": "post",
+    "uri": "https://api.mistral.ai/v1/chat/completions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"id\":\"46b5140b6bc645d9ba8ee4ecf1da3638\",\"created\":1794984460,\"model\":\"mistral-small-latest\",\"usage\":{\"prompt_tokens\":113,\"total_tokens\":176,\"completion_tokens\":63,\"prompt_tokens_details\":{\"cached_tokens\":0},\"completion_tokens_details\":{\"reasoning_tokens\":57},\"service_tier\":\"standard\"},\"object\":\"chat.completion\",\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"tool_calls\":null,\"content\":[{\"type\":\"thinking\",\"thinking\":[{\"type\":\"text\",\"text\":\"The user wants me to add 10 to the previous result, which was 144. So, I need to calculate 144 + 10.\\n\\n144 + 10 = 154\\n\\nThe answer is 154.\"}],\"closed\":true},{\"type\":\"text\",\"text\":\"154\"}]}}]}"
+  }
+]

@@ -133,16 +133,20 @@ module CrystalLLM
 
       # A skill name the chat does not have, or the file a call asks for,
       # is a model's argument, so it is content.
-      #
-      # TODO(2.0 port): needs Skill — when `payload["tool"]` is a
-      # `Skill::Loader` and `loader.skill?(name)` holds for the call's
-      # "skill" argument, ruby_llm returns `{"gen_ai.skill.name" => name,
-      # "gen_ai.skill.resource.name" => Skill::Loader.resource_name(name,
-      # arguments["file"])}` (the resource only with *content*, nil values
-      # left out). Until Skill is ported no tool is a loader, so the result
-      # is always empty, as ruby_llm's is for any other tool.
       def self.skill(payload : Payload, *, content : Bool) : Hash(String, String)
-        {} of String => String
+        skill = {} of String => String
+        loader = payload["tool"]?
+        arguments = payload["tool_arguments"]?
+        return skill unless loader.is_a?(Skill::Loader) && arguments.is_a?(Hash(String, JSON::Any))
+
+        name = arguments["skill"]?.try { |value| value.as_s? || value.to_s } || ""
+        return skill unless loader.skill?(name)
+
+        skill["gen_ai.skill.name"] = name
+        if content && (resource = Skill::Loader.resource_name(name, arguments["file"]?))
+          skill["gen_ai.skill.resource.name"] = resource
+        end
+        skill
       end
 
       def self.agent(payload : Payload) : AttributeMap

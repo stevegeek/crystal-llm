@@ -3,7 +3,6 @@
 # In ruby_llm a Faraday adapter (net_http by default) performs the request at
 # the bottom of the middleware stack. This is its Crystal counterpart, built
 # on the standard library's `HTTP::Client`.
-require "base64"
 require "http/client"
 require "openssl"
 require "socket"
@@ -27,11 +26,11 @@ module CrystalLLM
     # Like Faraday's default adapter, it opens a connection per request:
     # nothing is pooled, so a connection is never shared between fibers.
     #
-    # Divergences from Faraday:
-    # - `http_proxy` supports proxies reached over plain HTTP, with or
-    #   without credentials. Any other proxy scheme, `socks5://` included,
-    #   raises ArgumentError.
-    # - A streamed body arrives as `Bytes` in pieces of at most `READ_SIZE`.
+    # `http_proxy` may name an HTTP, HTTPS, SOCKS5, or SOCKS5h proxy; see
+    # `Proxy`. Any other scheme raises ArgumentError.
+    #
+    # Divergence from Faraday: a streamed body arrives as `Bytes` in pieces
+    # of at most `READ_SIZE`.
     class Adapter < Middleware
       READ_SIZE = 16_384
 
@@ -66,31 +65,36 @@ module CrystalLLM
       # Secures *socket* with TLS, giving the handshake *timeout* seconds.
       def self.secure(socket : TCPSocket, context : OpenSSL::SSL::Context::Client, hostname : String?,
                       timeout : Time::Span?) : OpenSSL::SSL::Socket::Client
-        socket.read_timeout = timeout
-        socket.write_timeout = timeout
-        OpenSSL::SSL::Socket::Client.new(socket, context: context, sync_close: true, hostname: hostname)
+        secure(socket, socket, context, hostname, timeout)
+      end
+
+      # Secures *io*, a stream over *tcp* such as a proxy tunnel, with TLS,
+      # giving the handshake *timeout* seconds.
+      def self.secure(io : IO, tcp : TCPSocket, context : OpenSSL::SSL::Context::Client, hostname : String?,
+                      timeout : Time::Span?) : OpenSSL::SSL::Socket::Client
+        tcp.read_timeout = timeout
+        tcp.write_timeout = timeout
+        OpenSSL::SSL::Socket::Client.new(io, context: context, sync_close: true, hostname: hostname)
       rescue error : IO::TimeoutError
-        socket.close
+        io.close rescue nil
         raise OpenTimeoutError.new("TLS handshake timed out", error)
       rescue error
-        socket.close
+        io.close rescue nil
         raise error
       end
 
       @context : OpenSSL::SSL::Context::Client? = nil
       @context_lock = Mutex.new
 
+      @proxy : Proxy?
+
       def initialize(@options : Options = Options.new)
-        if proxy = @options.proxy
-          scheme = URI.parse(proxy).scheme
-          unless scheme.nil? || scheme == "http"
-            raise ArgumentError.new("Unsupported proxy scheme #{scheme.inspect}: only HTTP proxies are supported")
-          end
-        end
+        @proxy = @options.proxy.presence.try { |proxy| Proxy.parse(proxy) }
       end
 
       def call(env : Env) : Response
         Adapter.guard_external_network!(env.url)
+        @proxy.try(&.guard_external_network!)
         timeout = env.request.timeout || @options.timeout
         read_timeout = span(@options.read_timeout || timeout)
         socket, tcp = open(env.url, span(@options.connect_timeout || timeout))
@@ -166,44 +170,19 @@ module CrystalLLM
         tls = url.scheme == "https"
         port = url.port || default_port(url)
 
-        tcp = if proxy = proxy_uri
-                tunnel(proxy, host, port, tls, timeout)
-              else
-                Adapter.connect_tcp(host, port, timeout)
-              end
-        return {tcp, tcp} unless tls
-
         ssl = @options.ssl
-        hostname = ssl.nil? || ssl.verify_hostname? ? host.rchop('.') : nil
-        {Adapter.secure(tcp, tls_context, hostname, timeout), tcp}
-      end
+        verify_hostname = ssl.nil? || ssl.verify_hostname?
 
-      # Connects to the proxy. A TLS destination is reached through a CONNECT
-      # tunnel; a plain one is asked for by its full URL.
-      private def tunnel(proxy : URI, host : String, port : Int32, tls : Bool, timeout : Time::Span?) : TCPSocket
-        proxy_host = proxy.hostname || raise ArgumentError.new("http_proxy has no host")
-        socket = Adapter.connect_tcp(proxy_host, proxy.port || 80, timeout)
-        return socket unless tls
-
-        begin
-          socket.read_timeout = timeout
-          socket.write_timeout = timeout
-          socket << "CONNECT #{host}:#{port} HTTP/1.1\r\nHost: #{host}:#{port}\r\n"
-          proxy_authorization.try { |value| socket << "Proxy-Authorization: #{value}\r\n" }
-          socket << "\r\n"
-          socket.flush
-          answer = HTTP::Client::Response.from_io(socket, ignore_body: true)
-          unless answer.success?
-            raise IO::Error.new("Proxy refused the tunnel to #{host}:#{port} with status #{answer.status_code}")
-          end
-          socket
-        rescue error : IO::TimeoutError
-          socket.close
-          raise OpenTimeoutError.new("Proxy tunnel to #{host}:#{port} timed out while opening", error)
-        rescue error
-          socket.close
-          raise error
+        if proxy = @proxy
+          # A plain request goes to an HTTP proxy by its full URL.
+          io, tcp = proxy.open(host, port, tunnel: tls || proxy.socks?, timeout: timeout,
+            verify_hostname: verify_hostname) { tls_context }
+        else
+          io = tcp = Adapter.connect_tcp(host, port, timeout)
         end
+        return {io, tcp} unless tls
+
+        {Adapter.secure(io, tcp, tls_context, verify_hostname ? host.rchop('.') : nil, timeout), tcp}
       end
 
       # Built once: loading the trusted certificates is the costly part of
@@ -214,20 +193,13 @@ module CrystalLLM
         end
       end
 
-      private def proxy_uri : URI?
-        @options.proxy.try { |proxy| URI.parse(proxy.includes?("://") ? proxy : "http://#{proxy}") }
-      end
-
       private def proxied_plainly?(url : URI) : Bool
-        !@options.proxy.nil? && url.scheme != "https"
+        proxy = @proxy
+        !proxy.nil? && proxy.http? && url.scheme != "https"
       end
 
       private def proxy_authorization : String?
-        proxy = proxy_uri
-        return unless proxy && (user = proxy.user)
-
-        credentials = "#{URI.decode_www_form(user)}:#{URI.decode_www_form(proxy.password || "")}"
-        "Basic #{Base64.strict_encode(credentials)}"
+        @proxy.try(&.authorization)
       end
 
       private def resource(url : URI) : String

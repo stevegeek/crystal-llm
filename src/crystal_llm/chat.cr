@@ -223,11 +223,12 @@ module CrystalLLM
     # Whether `with_citations` asked the provider for citations.
     getter citations : Bool
 
-    # TODO(2.0 port): needs CodeExecution — `code_execution`, the options set
-    # with `with_code_execution`, false when explicitly disabled, or nil.
+    # The code execution options set with `with_code_execution`, false
+    # when explicitly disabled, or nil when not configured.
+    getter code_execution : CodeExecution::Options | Bool | Nil = nil
 
-    # TODO(2.0 port): needs Skill — `skills`, the Skill objects given with
-    # `with_skills`, empty without skills.
+    # The Skill objects given with `with_skills`, empty without skills.
+    getter skills : Array(Skill) = [] of Skill
 
     # The Context this chat sends requests through, or nil for the global
     # configuration.
@@ -263,6 +264,8 @@ module CrystalLLM
     @message_queue : Queue?
     @file_references : FileReferences? = nil
     @file_tools = [] of Tool
+    @code_execution_tool : CodeExecution? = nil
+    @skill_loader : Skill::Loader? = nil
 
     # Returns the `choice`, `calls`, `concurrency`, `workers`, and `rounds`
     # set with `with_tool_options`, with nil for anything left at the
@@ -322,6 +325,7 @@ module CrystalLLM
       @run = Run.new
       @tool_call_state = ToolCallState.new
       @message_queue = nil
+      @skill_loader = build_skill_loader
       apply_tool_concurrency(nil)
     end
 
@@ -364,7 +368,11 @@ module CrystalLLM
       @provider_options = Support::Utils.deep_dup(@provider_options)
       @fallbacks = @fallbacks.dup
       @callbacks = @callbacks.dup
+      @skills = @skills.dup
+      @skill_loader = build_skill_loader
       @tool_search_tool = nil
+      options = @code_execution
+      with_code_execution(options) if options.is_a?(CodeExecution::Options)
       if references = @file_references
         with_file_store(references.store, inline_limit: references.inline_limit, tools: references.tools)
       end
@@ -393,22 +401,26 @@ module CrystalLLM
     #
     # An MCP::Prompt given as *message* adds its messages instead, and takes
     # no attachments.
+    @[Raises]
     def ask(message : String | MCP::Prompt | Nil = nil, *, with attachments = nil) : Message
       ask_and_complete(message, attachments, nil)
     end
 
     # :ditto:
+    @[Raises]
     def ask(message : String | MCP::Prompt | Nil = nil, *, with attachments = nil,
             &block : CrystalLLM::Chunk ->) : Message
       ask_and_complete(message, attachments, block)
     end
 
     # :ditto:
+    @[Raises]
     def say(message : String | MCP::Prompt | Nil = nil, *, with attachments = nil) : Message
       ask_and_complete(message, attachments, nil)
     end
 
     # :ditto:
+    @[Raises]
     def say(message : String | MCP::Prompt | Nil = nil, *, with attachments = nil,
             &block : CrystalLLM::Chunk ->) : Message
       ask_and_complete(message, attachments, block)
@@ -428,6 +440,7 @@ module CrystalLLM
     # Raises PendingToolCallsError while the last response has unanswered
     # tool calls: finish the round first, recording `approve` or `decline`
     # decisions for calls that require approval.
+    @[Raises]
     def ask_later(message : String | MCP::Prompt | Nil = nil, *, with attachments = nil) : self
       owned do
         rescued_chat do
@@ -449,11 +462,13 @@ module CrystalLLM
     # configured with `with_fallbacks`. A given block receives streamed
     # Chunk objects. Tool calls in the response are not executed; that is
     # `run_tools`.
+    @[Raises]
     def generate : Message
       generate_response(nil)
     end
 
     # :ditto:
+    @[Raises]
     def generate(&block : CrystalLLM::Chunk ->) : Message
       generate_response(block)
     end
@@ -467,6 +482,7 @@ module CrystalLLM
     # and undecided calls stay pending. Does nothing when no tool calls
     # are pending. The chat is then ready for the next `generate`, or the
     # next batch round. Returns `self`.
+    @[Raises]
     def run_tools : self
       owned do
         rescued_chat do
@@ -495,11 +511,13 @@ module CrystalLLM
     # Unless tool calls are pending, every message in the queue (see
     # `queue`) joins the conversation before the model is asked, whether it
     # steers or not.
+    @[Raises]
     def step : Message?
       take_step(nil)
     end
 
     # :ditto:
+    @[Raises]
     def step(&block : CrystalLLM::Chunk ->) : Message?
       take_step(block)
     end
@@ -527,11 +545,13 @@ module CrystalLLM
     # an unanswered chat, such as one after `ask_later`, a retry, or a pause
     # for an approval, continues that turn: only messages that steer join.
     # See `queue`.
+    @[Raises]
     def complete : Message?
       complete_turn(nil)
     end
 
     # :ditto:
+    @[Raises]
     def complete(&block : CrystalLLM::Chunk ->) : Message?
       complete_turn(block)
     end
@@ -566,6 +586,7 @@ module CrystalLLM
     # queued message steers the turn. Messages queued with `steer: false`
     # don't count, so the chat is complete while they wait for the next
     # `complete`.
+    @[Raises]
     def complete? : Bool
       settled?(true)
     end
@@ -694,8 +715,12 @@ module CrystalLLM
     #
     #     chat.approve(tool_call, remember: true)
     #
-    # Approving a call that already has a result remembers nothing. Raises
-    # ArgumentError for a Question that is not an approval.
+    # Approving a call that already has a result remembers nothing.
+    #
+    # A `run_code` call that asks for another sandbox is approved one call
+    # at a time: passing `remember: true` for it raises ArgumentError, and
+    # the approval never applies to another call. Raises ArgumentError for
+    # a Question that is not an approval.
     def approve(question : Question | ToolCall | String, *, remember : Bool = false) : self
       call = Question.decided_call(question, "answer")
       raise ArgumentError.new("This approval has no tool call.") if call.nil?
@@ -952,11 +977,14 @@ module CrystalLLM
     # but not MCP tools only the UI of an MCP App may call; see
     # `MCP::Tool#visibility`.
     #
-    # TODO(2.0 port): needs CodeExecution, Skill — ruby_llm also adds the
-    # built-in tools `run_code` and `load_skill`.
+    # With `with_code_execution`, the `run_code` tool is there too, and with
+    # `with_skills`, the `load_skill` tool.
     def tools : Hash(String, Tool)
       offered = @tools.reject { |_, tool| hidden_from_model?(tool) }
-      built_in = @file_tools.dup
+      built_in = [] of Tool
+      @code_execution_tool.try { |tool| built_in << tool }
+      @skill_loader.try { |loader| built_in << loader if skills.any? }
+      built_in.concat(@file_tools)
       tool_search_tool.try { |tool| built_in << tool }
       (built_in + mcp.reachable_tools).each do |tool|
         next if hidden_from_model?(tool)
@@ -1364,12 +1392,117 @@ module CrystalLLM
       self
     end
 
-    # TODO(2.0 port): needs CodeExecution —
-    # `with_code_execution(enabled = true, **options)` gives the model the
-    # `run_code` tool, which runs code in a Sandbox (ported: `Sandbox`).
+    # Lets the model run code in a Sandbox. The model gets one tool,
+    # `run_code`, that runs Ruby, Python, JavaScript, or a shell script in a
+    # fresh run directory, with read-only copies of the conversation's
+    # files, and returns the output and every file the code writes there as
+    # attachments on the tool result. With `with_file_store`, runs work with
+    # the chat's files instead: with `FileStore::Directory`, in the store's
+    # folder, where attachments are at their own paths. With other stores,
+    # runs still have read-only copies of the conversation's files in
+    # `attachments/`, copy in the other files the model names, and what the
+    # code writes is saved back. The options are:
+    #
+    # *sandbox*: the sandbox every call runs in, or a Proc returning it.
+    # Default: `Configuration#sandbox`.
+    #
+    # *escalate_to*: sandboxes the model may ask for, one call at a time,
+    # as an Array named after their classes (WorkspaceSandbox is
+    # `workspace`) or a Hash of names to sandboxes. Each call that asks
+    # waits for `approve`.
+    #
+    # *languages*: the languages the model may use, from `:ruby`,
+    # `:python`, `:javascript`, and `:shell`. Default: Ruby and shell, plus
+    # Python and JavaScript when their packages are declared.
+    #
+    # *gems*, *python*, *npm*: gems, Python packages, and npm packages
+    # (without their install scripts) installed once and available to every
+    # run of their language.
+    #
+    # *gem_home*, *virtualenv*, *node_modules*: a GEM_HOME, a Python
+    # virtualenv, or a `node_modules` directory with packages already
+    # installed, used instead of *gems*, *python*, or *npm*.
+    #
+    # *mounts*: directories mounted read-only in each run directory, keyed
+    # by their path there, or a Proc called before each run that returns
+    # them.
+    #
+    # Accepts keywords or an options Hash. Pass `false` to disable it.
+    # Passing nil raises ArgumentError. Returns `self`.
+    #
+    #     chat.with_code_execution
+    #     chat.with_code_execution(gems: %w[prawn], python: %w[pandas matplotlib])
+    #     chat.with_code_execution(sandbox: ReadOnlySandbox, escalate_to: [WorkspaceSandbox, OnlineSandbox])
+    #     chat.with_code_execution(mounts: {"templates" => "app/templates/reports"})
+    #     chat.with_code_execution(false)
+    #
+    # Raises ConfigurationError when no sandbox is configured. Code never
+    # runs outside a sandbox. To run code on the provider's servers
+    # instead, use `with_provider_tools(:code_execution)`.
+    #
+    # Divergence from ruby_llm: `code_execution` returns the options as a
+    # `CodeExecution::Options`, which `with_code_execution` also takes.
+    def with_code_execution(enabled = true, **options) : self
+      apply_code_execution(CodeExecution.options(enabled, **options))
+    end
 
-    # TODO(2.0 port): needs Skill — `with_skills(*skills)` gives the model
-    # skills and their `load_skill` tool.
+    private def apply_code_execution(options : CodeExecution::Options | Bool) : self
+      @code_execution_tool = options.is_a?(CodeExecution::Options) ? build_code_execution_tool(options) : nil
+      @code_execution = options
+      self
+    end
+
+    private def build_code_execution_tool(options : CodeExecution::Options) : CodeExecution
+      written = ->(file : StoredFile) { @callbacks.after_file_write.each(&.call(file)); nil }
+      CodeExecution.new(
+        sandbox: options.sandbox,
+        attachments: -> { messages.flat_map(&.attachments) },
+        file_store: -> { file_store },
+        attached_files: -> { @file_references.try(&.attached_files(messages)) || [] of StoredFile },
+        written: written,
+        skills: -> { skills.to_h { |skill| {Skill::Loader.mount_path(skill), skill.path} } },
+        chat: self,
+        config: -> { @config },
+        package_cache_dir: @config.package_cache_dir,
+        approval: ->(tool_call : ToolCall) { escalation_approved?(tool_call) },
+        escalate_to: options.escalate_to || CodeExecution::Escalations.new,
+        mounts: options.mounts || CodeExecution::Mounts.new,
+        languages: options.languages,
+        gems: options.gems || [] of String,
+        python: options.python || [] of String,
+        npm: options.npm || [] of String,
+        gem_home: options.gem_home,
+        virtualenv: options.virtualenv,
+        node_modules: options.node_modules)
+    end
+
+    # Gives the model skills: folders of instructions, scripts, and files
+    # in the open Agent Skills format. Called bare or with `true`, adds
+    # every skill directly under `Skill.roots`, `app/skills` by default.
+    # Symbols name folders under the roots, and Strings and `Path`s are
+    # paths to skill folders. Pass `false` to remove every skill. Passing
+    # nil raises ArgumentError. Returns `self`.
+    #
+    #     chat.with_skills
+    #     chat.with_skills(:invoices, :reports)
+    #     chat.with_skills(:invoices, "vendor/skills/pdf")
+    #     chat.with_skills(false)
+    #
+    # Every request lists each skill's name and description, and the model
+    # loads a skill's instructions and files with its `load_skill` tool.
+    #
+    # Raises SkillNotFoundError for a missing skill, InvalidSkillError for
+    # a `SKILL.md` that breaks the specification, and ArgumentError when
+    # two skills share a name.
+    #
+    # With `with_code_execution`, each skill folder is mounted read-only in
+    # every run at `skills/<name>/`, so the model can run the skill's
+    # scripts.
+    def with_skills(*skills) : self
+      selection = Skill.selection(skills)
+      @skills = selection == false ? [] of Skill : Skill.merge(@skills, Skill.resolve(selection))
+      self
+    end
 
     # Gives the chat files the model works with through tools, so a file
     # reaches the model only when it asks for it:
@@ -1382,6 +1515,12 @@ module CrystalLLM
     #   `results/`, and the model gets its start and the file's path.
     # * `write_file` and `edit_file` change only a file the model read, as
     #   it is now, so the model never writes over a change it hasn't seen.
+    # * With `with_code_execution`, code runs in the store's folder when it
+    #   has one, such as `FileStore::Directory`, changing the files in
+    #   place. With other stores, each run has read-only copies of the
+    #   attachments in `attachments/`, copies in the files the model names
+    #   to change or read, and what the code writes is saved back to the
+    #   store.
     #
     # *store* is a folder path, for a `FileStore::Directory`, `:memory`, for
     # a new `FileStore::Memory`, or a FileStore. Without it, the chat gets a
@@ -1411,11 +1550,6 @@ module CrystalLLM
     # Text files are read as text; register converters, such as the OCR
     # converter for PDFs and images, in `Configuration#file_converters` to
     # read more.
-    #
-    # TODO(2.0 port): needs CodeExecution — with `with_code_execution`,
-    # ruby_llm runs code in the store's folder when it has one
-    # (`FileStore#local_root`), and otherwise gives each run copies of the
-    # attachments and the files the model names.
     def with_file_store(store : FileReferences::StoreArgument? = :memory, *,
                         inline_limit : Int | Bool = FileReferences::INLINE_LIMIT,
                         tools = FileStore::Tools::DEFAULT) : self
@@ -1642,10 +1776,8 @@ module CrystalLLM
 
     # Registers a callback that receives each StoredFile the conversation
     # writes to the chat's FileStore (see `with_file_store`): attachments as
-    # they are kept, long tool results, and the files tools write.
-    #
-    # TODO(2.0 port): needs CodeExecution — ruby_llm also reports the files
-    # code writes.
+    # they are kept, long tool results, the files tools write, and the files
+    # code run with `with_code_execution` writes or changes.
     def after_file_write(&block : StoredFile ->) : self
       @callbacks.after_file_write << block
       self
@@ -1733,6 +1865,7 @@ module CrystalLLM
     # Provider tools, provider options, compaction, and `before_request`
     # hooks are not included. Raises Error when the provider has no token
     # counting endpoint.
+    @[Raises]
     def count_tokens(message : String? = nil) : Int64
       owned do
         rescued do
@@ -1768,6 +1901,7 @@ module CrystalLLM
     # reported usage and runs the normal message callbacks. Raises Error
     # when the provider has no manual compaction endpoint, and
     # PendingToolCallsError until pending tool calls have been answered.
+    @[Raises]
     def compact : Message
       owned do
         rescued do
@@ -2758,15 +2892,28 @@ module CrystalLLM
     # For a request, a system note names the MCP servers that cannot be
     # reached (`with_mcp_outages`).
     #
-    # TODO(2.0 port): needs CodeExecution, Skill — ruby_llm also passes the
-    # list through `CodeExecution.for_model` and the listing of the chat's
-    # skills (a system message before the first other message).
+    # With skills, the listing of the chat's skills is a system message
+    # before the first other message, and the files `run_code` returned
+    # reach the model as `CodeExecution.for_model` shows them.
     private def preprocessed_messages(list : Array(Message) = messages) : Array(Message)
       list = request_history(list)
       list = @file_references.try(&.view(list)) || list
       list = context_budget_for_model.try(&.fit(list)) || list
+      list = CodeExecution.for_model(with_skill_listing(list))
       @provider.preprocess_messages(list, model: @model, protocol: @protocol,
         unsupported_attachment: unsupported_attachment_handler)
+    end
+
+    private def with_skill_listing(list : Array(Message)) : Array(Message)
+      loader = @skill_loader
+      return list if skills.empty? || loader.nil?
+
+      index = list.index { |message| message.role != "system" } || list.size
+      list.dup.insert(index, Message.new(role: :system, content: loader.listing))
+    end
+
+    private def build_skill_loader : Skill::Loader
+      Skill::Loader.new(skills: -> { @skills }, code_execution: -> { !@code_execution_tool.nil? })
     end
 
     private def context_budget_for_model : ContextBudget?
@@ -2787,10 +2934,9 @@ module CrystalLLM
     end
 
     # The callbacks run first, then the chat's files describe the
-    # attachment (`FileReferences#describe`).
-    #
-    # TODO(2.0 port): needs CodeExecution — with code execution ruby_llm
-    # describes what none of them replaced (`CodeExecution.describer(messages)`).
+    # attachment (`FileReferences#describe`), and with code execution, what
+    # none of them replaced is described where code finds it
+    # (`CodeExecution.describer`).
     private def unsupported_attachment_handler : Protocol::UnsupportedAttachmentHandler?
       callbacks = @callbacks.unsupported_attachment
       if references = @file_references
@@ -2798,8 +2944,9 @@ module CrystalLLM
           references.describe(attachment, @config).as(Attachment?)
         }]
       end
-      return if callbacks.empty?
+      return if callbacks.empty? && !@code_execution
 
+      describe = attachment_describer
       Protocol::UnsupportedAttachmentHandler.new do |attachment|
         unless @attachment_replacements[attachment]?
           replacement = nil.as(Attachment?)
@@ -2809,8 +2956,14 @@ module CrystalLLM
           end
           @attachment_replacements[attachment] = replacement
         end
-        @attachment_replacements[attachment]?
+        @attachment_replacements[attachment]? || describe.call(attachment)
       end
+    end
+
+    private def attachment_describer : Proc(Attachment, Attachment?)
+      return ->(_attachment : Attachment) { nil.as(Attachment?) } unless @code_execution
+
+      CodeExecution.describer(messages)
     end
 
     # A process that dies mid-round leaves a blank assistant placeholder,
@@ -3193,14 +3346,14 @@ module CrystalLLM
       self
     end
 
-    # TODO(2.0 port): needs CodeExecution — a `run_code` call that asks for
-    # another sandbox is approved one call at a time, so a remembered
-    # approval never applies to it (`return if tool.is_a?(CodeExecution)`).
+    # A `run_code` call that asks for another sandbox is approved one call
+    # at a time, so a remembered approval never applies to it.
     private def approval_decision(tool : Tool?, tool_call : ToolCall) : Bool?
       return false if tool_call.malformed_arguments?
 
       decision = tool_call_approval(tool, tool_call)
       return decision unless decision.nil?
+      return if tool.is_a?(CodeExecution)
 
       remembered_tool?(tool_call) ? true : nil
     end
@@ -3229,9 +3382,13 @@ module CrystalLLM
       nil
     end
 
-    # TODO(2.0 port): needs CodeExecution — `escalation_approved?(tool_call)`
-    # spends the one approval a `run_code` call's escalation has
-    # (`@tool_call_state.escalation_spent?` / `spend_escalation`).
+    # Spends the one approval a `run_code` call's escalation has.
+    private def escalation_approved?(tool_call : ToolCall?) : Bool
+      return false if tool_call.nil? || @tool_call_state.escalation_spent?(tool_call)
+
+      @tool_call_state.spend_escalation(tool_call)
+      tool_call_approval(nil, tool_call) == true
+    end
 
     private def tool_call_approval(tool : Tool?, tool_call : ToolCall) : Bool?
       if resolver = tool.try(&.approval_resolver)

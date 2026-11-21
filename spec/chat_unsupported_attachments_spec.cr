@@ -14,8 +14,7 @@ require "./support/chat_helpers"
 # through Anthropic") runs against a local server.
 # Not ported: "requires a replacement attachment rather than interpreting a
 # string as a path" (a block that returns a String does not compile: the
-# callback is an `Attachment -> Attachment?`), and "allows the same callback
-# through an agent" (needs Agent).
+# callback is an `Attachment -> Attachment?`).
 module ChatUnsupportedAttachmentsSpec
   # The fake wire format, refusing Office documents and listing the text of
   # every file it sends.
@@ -101,6 +100,9 @@ module ChatUnsupportedAttachmentsSpec
   def self.reset : Nil
     @@document = nil
     @@replacement = nil
+  end
+
+  class PlainAgent < CrystalLLM::Agent
   end
 
   def self.image : CrystalLLM::Attachment
@@ -211,6 +213,14 @@ describe CrystalLLM::Chat do
     chat.convert_unsupported_attachments { raise "Extraction failed" }
 
     expect_raises(Exception, "Extraction failed") { chat.render }
+  end
+
+  it "allows the same callback through an agent" do
+    chat = ChatUnsupportedAttachmentsSpec.chat
+    agent = ChatUnsupportedAttachmentsSpec::PlainAgent.new(chat: chat)
+    agent.convert_unsupported_attachments { ChatUnsupportedAttachmentsSpec.replacement }.should be(chat)
+
+    agent.render.to_json.should contain("Extracted report")
   end
 
   it "converts images in tool results when the protocol accepts images only in user messages" do

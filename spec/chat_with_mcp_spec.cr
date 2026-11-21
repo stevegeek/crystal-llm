@@ -15,8 +15,9 @@ require "./support/mcp_helpers"
 #
 # Not ported: "names a tool choice class that is not a tool by its class
 # name" (a tool choice is a String, Symbol, Tool, or Tool class, so another
-# class is a compile error), and "connects deferred servers declared on an
-# agent" and "connects servers declared on an agent" (Agent is not ported).
+# class is a compile error). The agents declare OpenAI's Responses API where
+# ruby_llm's use an Anthropic model; the one given its server at run time
+# takes it through `mcp` called on the class, and its server input is typed.
 module ChatWithMCPSpec
   class_property closes = [] of CrystalLLM::MCP
   class_property listings = 0
@@ -249,6 +250,16 @@ module ChatWithMCPSpec
     CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
     CrystalLLM.config.openai_api_key = "test-key"
     CrystalLLM.chat(model: "gpt-5.4", provider: :openai, assume_model_exists: true)
+  end
+
+  class DeferredServerAgent < CrystalLLM::Agent
+    model "gpt-5.4", provider: :openai, assume_model_exists: true
+  end
+
+  class ServerAgent < CrystalLLM::Agent
+    model "gpt-5.4", provider: :openai, assume_model_exists: true
+    inputs server : CrystalLLM::MCP
+    mcp { server }
   end
 
   def self.rendered(chat : CrystalLLM::Chat) : Hash(String, JSON::Any)
@@ -928,6 +939,19 @@ describe CrystalLLM::Chat do
     ensure
       files.try(&.close)
     end
+
+    it "connects deferred servers declared on an agent" do
+      files = ChatWithMCPSpec::Files.new
+      ChatWithMCPSpec.responses_chat
+      agent = ChatWithMCPSpec::DeferredServerAgent
+      agent.mcp(files, defer: true)
+
+      deferred = agent.chat.deferred_tools.keys
+      deferred.should contain("echo")
+      deferred.should contain("add")
+    ensure
+      files.try(&.close)
+    end
   end
 
   it "disconnects servers with nil" do
@@ -937,5 +961,14 @@ describe CrystalLLM::Chat do
       chat.mcp.empty?.should be_true
       chat.tools.should be_empty
     end
+  end
+
+  it "connects servers declared on an agent" do
+    files = ChatWithMCPSpec::Files.new
+    ChatWithMCPSpec.responses_chat
+
+    ChatWithMCPSpec::ServerAgent.chat(server: files).mcp.files.should be(files)
+  ensure
+    files.try(&.close)
   end
 end

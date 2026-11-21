@@ -107,6 +107,11 @@ module CrystalLLM
         @attributes.dup
       end
 
+      # :ditto:
+      def to_hash : Hash(String, JSON::Any)
+        to_h
+      end
+
       # Returns true for a Segment or Hash holding the same fields.
       def ==(other : Segment) : Bool
         to_h == other.to_h

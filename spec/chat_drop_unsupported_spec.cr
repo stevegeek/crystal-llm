@@ -9,9 +9,8 @@ require "./support/openai_provider"
 # drop_unsupported: true)" examples run on the fake provider ("fake-1",
 # "fake-2", "fake-3") where ruby_llm uses three OpenAI models on Chat
 # Completions; the fake wire format sends the temperature as given. A dropped
-# parameter is a String where ruby_llm gives a Symbol. Not ported: "takes the
-# option from an Agent macro, without fallback models" (Agent is not ported
-# yet).
+# parameter is a String where ruby_llm gives a Symbol. The agent declares
+# "scripted-1" where ruby_llm's runs on the default model.
 module ChatDropUnsupportedSpec
   alias Outcome = CrystalLLM::Message | Exception
 
@@ -60,6 +59,12 @@ module ChatDropUnsupportedSpec
 
   def self.chat : CrystalLLM::Chat
     ChatSpec.scripted_chat
+  end
+
+  class DroppingAgent < CrystalLLM::Agent
+    model "scripted-1"
+    temperature 0.2
+    fallbacks drop_unsupported: true
   end
 
   PRIMARY = "fake-1"
@@ -298,6 +303,15 @@ describe CrystalLLM::Chat do
       expect_raises(CrystalLLM::UnsupportedParameterError) { chat.ask("Hi") }
       sent.size.should eq(2)
       chat.temperature.should eq(0.2)
+    end
+
+    it "takes the option from an Agent macro, without fallback models" do
+      sent = ChatDropUnsupportedSpec.respond_with(ChatDropUnsupportedSpec.unsupported("temperature"),
+        ChatDropUnsupportedSpec.answer)
+      agent = ChatDropUnsupportedSpec::DroppingAgent.new
+
+      agent.ask("Hi").content.should eq("done")
+      sent.map(&.temperature).should eq([0.2, nil])
     end
 
     it "raises without the option, so nothing is dropped silently" do

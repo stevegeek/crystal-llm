@@ -93,6 +93,26 @@ class JudgeSpecDeferredOptions < JudgeSpecTriage
   end
 end
 
+JudgeSpecAllTypesBody = {
+  model:   MODEL,
+  answers: {
+    urgent:      {type: "noul", noul: 0.9},
+    department:  {type: "choice", choice: "billing", probabilities: {billing: 0.9, other: 0.1}, confidence: 0.8},
+    frustration: {type: "score", score: 0.25, confidence: 0.5, probabilities: {"0": 0.75, "1": 0.25},
+                  legend: {"0": {description: "Calm"}, "1": %w[Angry Hostile]}},
+  },
+  usage: {input_tokens: 200, output_tokens: 30},
+}
+
+class JudgeSpecReaders < JudgeSpecTriage
+  score "model", "Which model?", %w[Small Large]
+  choice "needs review", "Review?", {yes: "Yes", no: "No"}
+end
+
+class JudgeSpecRedeclared < JudgeSpecTriage
+  choice :urgent, "How urgent?", {now: "Now", later: "Later"}
+end
+
 private def configure(base : String) : Nil
   CrystalLLM::Provider.register(:typesafe, CrystalLLM::Providers::TypeSafe)
   CompatSpec.configure do |config|
@@ -565,6 +585,83 @@ describe CrystalLLM::Judge do
         frustration.levels.should eq([JSON.parse(%({"description": "Calm"})), JSON.parse(%(["Angry", "Hostile"]))])
         frustration.probabilities.should eq({0 => 0.75, 1 => 0.25})
         frustration.confidence.should eq(0.5)
+      end
+    end
+  end
+
+  describe "typed readers" do
+    it "reads each declared question with its answer type" do
+      with_typesafe(JudgeSpecAllTypesBody) do
+        result = JudgeSpecAllTypes.judge("Help")
+
+        typeof(result.urgent).should eq(CrystalLLM::Probability)
+        typeof(result.department).should eq(CrystalLLM::Choice)
+        typeof(result.frustration).should eq(CrystalLLM::Score)
+        result.urgent.probability.should eq(0.9)
+        result.department.choice.should eq("billing")
+        result.frustration.score.should eq(0.25)
+      end
+    end
+
+    it "returns the judge's Judgment subclass with its accounting" do
+      with_typesafe do
+        result = JudgeSpecTriage.judge("Please help today.")
+
+        result.should be_a(JudgeSpecTriage::Judgment)
+        result.should be_a(CrystalLLM::Judgment)
+        result.model.should eq(MODEL)
+        result.tokens.input.should eq(100)
+        result.crystal_llm_usage_entries.first.operation.should eq("judgment")
+      end
+      body = {model: MODEL, answers: {team: {type: "choice", choice: "billing", confidence: 0.8,
+                                             probabilities: {billing: 1.0}}},
+              usage: {input_tokens: 1, output_tokens: 1}}
+      with_typesafe(body) do
+        typed = JudgeSpecTyped.new(teams: %w[billing], tier: "pro").judge("Help")
+
+        typed.should be_a(JudgeSpecTyped::Judgment)
+        typed.team.choice.should eq("billing")
+      end
+    end
+
+    it "inherits the parent's readers and lets a subclass retype a question" do
+      {{ JudgeSpecChild::Judgment.superclass }}.should eq(JudgeSpecTriage::Judgment)
+      {{ JudgeSpecTriage::Judgment.superclass }}.should eq(CrystalLLM::Judge::Judgment)
+      {{ CrystalLLM::Judge::Judgment.superclass }}.should eq(CrystalLLM::Judgment)
+      body = {model: MODEL, answers: {urgent: {type: "choice", choice: "now", confidence: 0.8,
+                                               probabilities: {now: 0.8, later: 0.2}}},
+              usage: {input_tokens: 1, output_tokens: 1}}
+      with_typesafe(body) do
+        JudgeSpecRedeclared.judge("Help").urgent.choice.should eq("now")
+      end
+    end
+
+    it "keeps conflicting and non-identifier names on the untyped readers" do
+      body = {model: MODEL, answers: {urgent: {type: "noul", noul: 0.9},
+                                      model: {type: "score", score: 1.0, confidence: 0.5,
+                                              probabilities: {"0": 0.0, "1": 1.0},
+                                              legend: {"0": "Small", "1": "Large"}},
+                                      "needs review": {type: "choice", choice: "yes", confidence: 0.6,
+                                                       probabilities: {yes: 0.6, no: 0.4}}},
+              usage: {input_tokens: 1, output_tokens: 1}}
+      with_typesafe(body) do
+        result = JudgeSpecReaders.judge("Help")
+
+        result.model.should eq(MODEL)
+        result["model"].as(CrystalLLM::Score).score.should eq(1.0)
+        result["needs review"].as(CrystalLLM::Choice).choice.should eq("yes")
+        result.urgent.probability.should eq(0.9)
+      end
+    end
+
+    it "keeps untyped readers for questions passed with the call" do
+      body = {model: MODEL, answers: {urgent: {type: "noul", noul: 0.9}, spam: {type: "noul", noul: 0.1}},
+              usage: {input_tokens: 1, output_tokens: 1}}
+      with_typesafe(body) do
+        result = JudgeSpecTriage.judge("Help", questions: {spam: {type: :probability, instructions: "Spam?"}})
+
+        result.spam.as(CrystalLLM::Probability).probability.should eq(0.1)
+        result.urgent.probability.should eq(0.9)
       end
     end
   end

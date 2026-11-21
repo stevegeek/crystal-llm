@@ -85,8 +85,8 @@ module CrystalLLM
 
       # Returns a runner whose commands may load the libraries *binaries*
       # link, such as an interpreter's extensions.
-      def with_libraries_of(*binaries : String) : Runner
-        MXC.new(@policy, backend: @backend, libraries: @libraries + binaries.to_a)
+      def with_libraries_of(binaries : Array(String)) : Runner
+        MXC.new(@policy, backend: @backend, libraries: @libraries + binaries)
       end
 
       def run(command : Array(String), *, timeout : Float64, readable : Array(String), writable : Array(String),

@@ -62,15 +62,16 @@ module CrystalLLM
               \{% raise "#{exception_class} is not an exception class or its name" %}
             \{% end %}
           \{% end %}
+          \{% resolved_classes = exception_classes.map { |exception_class| exception_class.is_a?(Path) ? (exception_class.resolve? || exception_class) : exception_class } %}
           \{% if block %}
             \{% method_name = "__rescue_handler_#{@type.name.gsub(/[^A-Za-z0-9]/, "_").id}_#{RESCUE_HANDLERS.size}" %}
             # :nodoc:
             def \{{ method_name.id }}(\{{ block.args.splat }})
               \{{ block.body }}
             end
-            \{% RESCUE_HANDLERS << {exception_classes, method_name, block.args.size} %}
+            \{% RESCUE_HANDLERS << {resolved_classes, method_name, block.args.size} %}
           \{% else %}
-            \{% RESCUE_HANDLERS << {exception_classes, handler.id.stringify, nil} %}
+            \{% RESCUE_HANDLERS << {resolved_classes, handler.id.stringify, nil} %}
           \{% end %}
         end
 
@@ -80,7 +81,7 @@ module CrystalLLM
         def self.rescue_handler_for(exception : Exception, *, within : Class? = nil) : String?
           \{% begin %}
             \{% for type in [@type.instance] + @type.instance.ancestors %}
-              \{% if type.has_constant?("RESCUE_HANDLERS") %}
+              \{% if !type.module? && type.has_constant?("RESCUE_HANDLERS") %}
                 \{% handlers = type.constant("RESCUE_HANDLERS") %}
                 \{% for offset in 0...handlers.size %}
                   \{% entry = handlers[handlers.size - 1 - offset] %}
@@ -103,7 +104,7 @@ module CrystalLLM
           \{% begin %}
             \{% found = false %}
             \{% for type in [@type.instance] + @type.instance.ancestors %}
-              \{% if type.has_constant?("RESCUE_HANDLERS") && !type.constant("RESCUE_HANDLERS").empty? %}
+              \{% if !type.module? && type.has_constant?("RESCUE_HANDLERS") && !type.constant("RESCUE_HANDLERS").empty? %}
                 \{% found = true %}
               \{% end %}
             \{% end %}
@@ -117,7 +118,7 @@ module CrystalLLM
       def rescue_with_handler(exception : Exception)
         {% begin %}
           {% for type in [@type] + @type.ancestors %}
-            {% if type.has_constant?("RESCUE_HANDLERS") %}
+            {% if !type.module? && type.has_constant?("RESCUE_HANDLERS") %}
               {% handlers = type.constant("RESCUE_HANDLERS") %}
               {% for offset in 0...handlers.size %}
                 {% entry = handlers[handlers.size - 1 - offset] %}
@@ -125,7 +126,7 @@ module CrystalLLM
                 {% if arity == nil %}
                   {% method = nil %}
                   {% for owner in [@type] + @type.ancestors %}
-                    {% method = method || owner.methods.find { |candidate| candidate.name == entry[1] } %}
+                    {% method = method || ((!owner.module? || owner.type_vars.empty?) && owner.methods.find { |candidate| candidate.name == entry[1] }) %}
                   {% end %}
                   {% raise "rescue_from: #{@type} has no handler method named #{entry[1].id}" unless method %}
                   {% arity = method.args.size %}

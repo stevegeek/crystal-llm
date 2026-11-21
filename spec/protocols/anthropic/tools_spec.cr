@@ -1,11 +1,32 @@
 # ported from spec/ruby_llm/protocols/anthropic/tools_spec.rb and
 # tools_tool_search_spec.rb @ ruby_llm 2.2.3
-#
-# The two examples of tools_tool_search_spec.rb that render through a Chat
-# wait for it; the payload they describe is rendered here by the protocol.
 require "../anthropic_helper"
 
 private alias Tools = CrystalLLM::Protocols::Anthropic::Tools
+
+private class WeatherLookupTool < CrystalLLM::Tool
+  description "Looks up the current weather for a city."
+  defer
+  parameter :city, description: "City name"
+
+  def execute(city : String)
+    "weather in #{city}"
+  end
+end
+
+private class CurrentTimeTool < CrystalLLM::Tool
+  description "Returns the current time."
+
+  def execute
+    "now"
+  end
+end
+
+private def anthropic_chat : CrystalLLM::Chat
+  CrystalLLM::Provider.register(:anthropic, CrystalLLM::Providers::Anthropic)
+  CrystalLLM.config.anthropic_api_key = "test"
+  CrystalLLM::Chat.new(model: "claude-haiku-4-5", provider: :anthropic)
+end
 
 private def j(text : String) : JSON::Any
   AnthropicSpec.j(text)
@@ -300,29 +321,6 @@ describe CrystalLLM::Protocols::Anthropic::Tools do
       tools.last.should eq(JSON::Any.new(Tools::NATIVE_TOOL_SEARCH))
       tools.count { |tool| tool["type"]? == "tool_search_tool_bm25_20251119" }.should eq(1)
     end
-
-    it "renders deferred tools and the BM25 primitive into a request" do
-      weather = AnthropicSpec.tool("weather_lookup", "Looks up the current weather for a city.", deferred: true)
-      current = AnthropicSpec.tool("current_time", "Returns the current time.")
-
-      tools = protocol.render([AnthropicSpec.user("hi")], tools: AnthropicSpec.tools(weather, current),
-        temperature: nil)["tools"].as_a
-
-      tools.find! { |tool| tool["name"] == "weather_lookup" }["defer_loading"].should eq(true)
-      tools.find! { |tool| tool["name"] == "current_time" }.as_h.has_key?("defer_loading").should be_false
-      tools.count { |tool| tool["type"]? == "tool_search_tool_bm25_20251119" }.should eq(1)
-    end
-
-    it "uses a configured search tool instead of adding the BM25 primitive" do
-      weather = AnthropicSpec.tool("weather_lookup", deferred: true)
-      regex = CrystalLLM::Tools::ProviderTools.normalize(
-        [j(%({"type": "tool_search_tool_regex_20251119", "name": "tool_search_tool_regex"})).as_h])
-
-      tools = protocol.render([AnthropicSpec.user("hi")], tools: AnthropicSpec.tools(weather), temperature: nil,
-        provider_tools: regex)["tools"].as_a
-
-      tools.compact_map(&.["type"]?.try(&.as_s)).should eq(%w[tool_search_tool_regex_20251119])
-    end
   end
 
   describe ".tool_search_block?" do
@@ -381,6 +379,33 @@ describe CrystalLLM::Protocols::Anthropic::Tools do
       types(replayed(searched_message, %([{"name": "a", "defer_loading": true}]))).should contain(
         "tool_search_tool_result")
       types(replayed(searched_message, regex)).should contain("tool_search_tool_result")
+    end
+  end
+
+  describe "end-to-end request payload via Chat#render" do
+    it "sends defer_loading: true on deferred tools and appends the BM25 primitive" do
+      chat = anthropic_chat
+      chat.with_tools(WeatherLookupTool)
+      chat.with_tools(CurrentTimeTool)
+      chat.ask_later("hi")
+
+      tools = chat.render["tools"].as_a
+      weather = tools.find! { |tool| tool["name"]? == "weather_lookup" }
+      current = tools.find! { |tool| tool["name"]? == "current_time" }
+
+      weather["defer_loading"].should eq(true)
+      current.as_h.has_key?("defer_loading").should be_false
+      tools.count { |tool| tool["type"]? == "tool_search_tool_bm25_20251119" }.should eq(1)
+    end
+
+    it "uses a configured search tool instead of adding the BM25 primitive" do
+      chat = anthropic_chat
+      chat.with_tools(WeatherLookupTool, CurrentTimeTool)
+      chat.with_provider_tools(j(%({"type": "tool_search_tool_regex_20251119", "name": "tool_search_tool_regex"})).as_h)
+      chat.ask_later("hi")
+
+      types = chat.render["tools"].as_a.compact_map(&.["type"]?.try(&.as_s))
+      types.should eq(%w[tool_search_tool_regex_20251119])
     end
   end
 

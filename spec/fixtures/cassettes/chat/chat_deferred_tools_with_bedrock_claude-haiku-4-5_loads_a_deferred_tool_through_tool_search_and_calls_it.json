@@ -1,0 +1,16 @@
+[
+  {
+    "method": "post",
+    "uri": "https://bedrock-runtime.<AWS_REGION>.amazonaws.com/model/us.anthropic.claude-haiku-4-5-20251001-v1:0/invoke",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"anthropic.claude-haiku-4-5-20251001-v1:0\",\"id\":\"msg_bdrk_3qs7rs6ypg5bnacdhwm3wlkyte4yzo6wjjaqf3wbokmhir2xvcoq\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"I'll search for tools that can provide weather information.\"},{\"type\":\"server_tool_use\",\"id\":\"srvtoolu_bdrk_01PwoQaZ2K8fL5ZKLE4dePz8\",\"name\":\"tool_search_tool_bm25\",\"input\":{\"query\":\"weather Berlin current\",\"limit\":5}},{\"type\":\"tool_search_tool_result\",\"tool_use_id\":\"srvtoolu_bdrk_01PwoQaZ2K8fL5ZKLE4dePz8\",\"content\":{\"type\":\"tool_search_tool_search_result\",\"tool_references\":[{\"type\":\"tool_reference\",\"tool_name\":\"weather_lookup\"},{\"type\":\"tool_reference\",\"tool_name\":\"stock_price\"}]}},{\"type\":\"text\",\"text\":\"Great! I found a weather lookup tool. Let me use it to get the current weather in Berlin.\"},{\"type\":\"tool_use\",\"id\":\"toolu_bdrk_011ehkjzXGfspFWMHjkzozXC\",\"name\":\"weather_lookup\",\"input\":{\"city\":\"Berlin\"}}],\"container\":null,\"stop_reason\":\"tool_use\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":1673,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":165,\"server_tool_use\":{\"web_search_requests\":0},\"service_tier\":\"standard\"}}"
+  },
+  {
+    "method": "post",
+    "uri": "https://bedrock-runtime.<AWS_REGION>.amazonaws.com/model/us.anthropic.claude-haiku-4-5-20251001-v1:0/invoke",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"anthropic.claude-haiku-4-5-20251001-v1:0\",\"id\":\"msg_bdrk_bilaylgzx2gkqt3ejih3l4djfcosackt655qzs7426w4xjjl5n2q\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"The weather in Berlin right now is **sunny and 22°C** (approximately 72°F).\"}],\"container\":null,\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":1065,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":25,\"service_tier\":\"standard\"}}"
+  }
+]

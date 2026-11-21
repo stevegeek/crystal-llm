@@ -105,6 +105,27 @@ module CrystalLLM
       class Unavailable < Exception
       end
 
+      ADDRESS_FILTER_NEEDED = "Landlock runs the workload in the host's network " \
+                              "namespace and cannot tell one address from another, so it can either deny the network " \
+                              "or allow all of it, the host's loopback included. Use network.egress.default='deny', " \
+                              "allow everything (network.egress.default='allow' with network.ingress.default='allow' " \
+                              "and network.ingress.hostLoopback='allow'), or use the Bubblewrap backend."
+
+      # Refuses the network postures Landlock cannot hold (the SDK's
+      # landlock/common/network.rs): the workload shares the host's network
+      # namespace, so it gets either no network or all of it, and a
+      # sandbox's network (*network*, or an allow-list *proxy*) always keeps
+      # the host's loopback and inbound connections closed.
+      def self.check_network!(*, network : Bool, proxy : Bool) : Nil
+        if proxy
+          refuse("Landlock: runtimeConfig.networkProxy is not supported. Proxy-only egress needs " \
+                 "every address but the proxy closed. #{ADDRESS_FILTER_NEEDED}")
+        elsif network
+          refuse("Landlock: network.egress.default='allow' with inbound connections or the host's " \
+                 "loopback denied is not supported. #{ADDRESS_FILTER_NEEDED}")
+        end
+      end
+
       # The kernel's Landlock ABI.
       record Abi, kernel : Int32 do
         def effective : Int32

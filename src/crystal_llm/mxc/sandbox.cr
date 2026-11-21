@@ -443,8 +443,8 @@ module CrystalLLM
         outcome = Native.run(command_line(arguments), request, on_chunk)
         StartupFailure.check!(outcome.failure, outcome.stderr)
         Result.new(stdout: outcome.stdout, stderr: outcome.stderr, exit_code: outcome.exit_code,
-          timed_out: outcome.timed_out, warnings: outcome.warnings, backend: resolved_backend(outcome),
-          limit_exceeded: outcome.limit_exceeded)
+          timed_out: outcome.timed_out, warnings: outcome.warnings, blocked: outcome.blocked,
+          backend: resolved_backend(outcome), limit_exceeded: outcome.limit_exceeded)
       end
 
       # Returns true when this host can run this sandbox.

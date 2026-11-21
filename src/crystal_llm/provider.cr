@@ -113,9 +113,30 @@ module CrystalLLM
 
     @connection : Transport::Connection? = nil
 
+    # Answers chat requests in place of the provider, for
+    # `crystal_llm/test_helper`, which installs one with
+    # `Provider.interceptor=`. While it is `#active?`, `Provider#initialize`
+    # skips the configuration check, and `Provider#complete` returns what
+    # its `#complete` returns (ruby_llm prepends a module to `Provider`).
+    #
+    # :nodoc:
+    abstract class Interceptor
+      abstract def active? : Bool
+
+      # Returns the reply to a chat request, or nil to let the provider
+      # answer it.
+      abstract def complete(provider : Provider, model : Model, on_chunk : Protocol::ChunkHandler?) : Message?
+    end
+
+    # Each subclass has its own copy of a Crystal class variable, so this
+    # one is only read and written as `Provider.interceptor`.
+    #
+    # :nodoc:
+    class_property interceptor : Interceptor? = nil
+
     # :nodoc:
     def initialize(@config : Configuration)
-      ensure_configured!
+      ensure_configured! unless Provider.interceptor.try(&.active?)
       connection
     end
 
@@ -236,6 +257,8 @@ module CrystalLLM
                  provider_tools : Array(Tools::ProviderTools::Entry) = [] of Tools::ProviderTools::Entry,
                  compaction : Protocol::Payload? = nil, end_user : String? = nil,
                  on_chunk : Protocol::ChunkHandler? = nil) : Message
+      Provider.interceptor.try(&.complete(self, model, on_chunk)).try { |reply| return reply }
+
       protocol_class = resolve_protocol(protocol, model, Request.new(tools: tools, schema: schema,
         thinking: thinking, tool_prefs: tool_prefs, citations: citations, provider_tools: provider_tools,
         messages: messages))

@@ -1,5 +1,6 @@
 require "./spec_helper"
 require "./support/chat_helpers"
+require "./support/fake_sandbox"
 
 # ported from spec/ruby_llm/tool_rescue_from_spec.rb @ ruby_llm 2.2.3: the
 # examples that run the tool through a chat (spec/tool_rescue_from_spec.cr
@@ -17,8 +18,10 @@ require "./support/chat_helpers"
 # "prefers the MCP class handler to the MCP::Tool one" of "MCP tools"
 # (handlers are declared at compile time, so one on MCP::Tool would apply to
 # every MCP tool of the suite, where ruby_llm restores them after the
-# example), and the "code execution" group (CodeExecution is not ported
-# yet).
+# example), and, for the same reason, "runs a handler declared on
+# CodeExecution" and "runs a handler declared on Tool after CodeExecution is
+# defined" of "code execution" (a handler on CodeExecution or Tool would
+# apply to every run_code call of the suite).
 module ChatToolRescueFromSpec
   class Failing < CrystalLLM::Tool
     def self.tool_name : String
@@ -505,6 +508,19 @@ describe CrystalLLM::Tool do
       tool = ChatToolRescueFromSpec::SwallowingLaptop.new(owner: "Ada").tools.first
 
       expect_raises(CrystalLLM::MCP::Error, /Asleep/) { tool.call({} of String => JSON::Any) }
+    end
+  end
+
+  describe "code execution" do
+    it "raises without a handler, as before" do
+      call = CrystalLLM::ToolCall.new(id: "call_0", name: "run_code",
+        arguments: {"language" => JSON::Any.new("ruby"), "code" => JSON::Any.new("puts 1")})
+      ChatSpec.script(CrystalLLM::Message.new(role: :assistant, content: "", tool_calls: [call]),
+        ChatToolRescueFromSpec.answer)
+      broken = FakeSandbox.new(handler: ->(_run : FakeSandbox::Run) { raise "the sandbox broke" })
+      chat = CrystalLLM.context { |config| config.sandbox = broken }.chat(model: "scripted-1").with_code_execution
+
+      expect_raises(Exception, "the sandbox broke") { chat.ask("Run it") }
     end
   end
 end

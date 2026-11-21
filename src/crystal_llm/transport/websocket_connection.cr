@@ -23,6 +23,9 @@ module CrystalLLM
     #   the socket is still opened here, so that the connect, the TLS
     #   handshake, and the opening handshake are held to the timeouts.
     # - A text message is a String and a binary message is `Bytes`.
+    # - `http_proxy` is honoured, where ruby_llm raises ArgumentError for
+    #   it: the connection goes through a CONNECT tunnel of an HTTP or HTTPS
+    #   proxy, or through a SOCKS5 proxy, as `Proxy` describes.
     # - `MAX_FRAME_BYTES` bounds a whole message rather than a frame, and is
     #   checked once the message has arrived: `HTTP::WebSocket` has no limit
     #   of its own to set.
@@ -79,6 +82,7 @@ module CrystalLLM
       @headers : HTTP::Headers
       @timeout : Time::Span
       @connect_timeout : Time::Span
+      @proxy : Proxy?
       @socket : TCPSocket? = nil
       @wire : Wire? = nil
       @websocket : HTTP::WebSocket? = nil
@@ -102,13 +106,13 @@ module CrystalLLM
         if @uri.user || @uri.password || @uri.fragment
           raise ArgumentError.new("WebSocket URL must not contain credentials or a fragment")
         end
-        raise ArgumentError.new("WebSocket connections do not support HTTP proxies") if config.http_proxy
         raise ArgumentError.new("WebSocket connections do not support TLS options") if config.ssl
 
         @headers = HTTP::Headers.new
         headers.each do |name, value|
           @headers[name] = value if value
         end
+        @proxy = config.http_proxy.presence.try { |proxy| Proxy.parse(proxy) }
         @timeout = config.request_timeout.seconds
         @connect_timeout = (config.connect_timeout || config.request_timeout).seconds
         @write_lock = Mutex.new
@@ -116,6 +120,7 @@ module CrystalLLM
 
       def connect : self
         Adapter.guard_external_network!(@uri)
+        @proxy.try(&.guard_external_network!)
         deadline = Time.instant + @timeout
         wire = open_socket(deadline)
         @wire = wire
@@ -238,21 +243,28 @@ module CrystalLLM
         port = @uri.port || (@uri.scheme == "wss" ? 443 : 80)
         host = @uri.hostname || raise ArgumentError.new("WebSocket URL has no host")
         opened_by = {Time.instant + @connect_timeout, deadline}.min
-        socket = connect_socket(host, port, opened_by)
+        io, socket = connect_socket(host, port, opened_by)
         @socket = socket
-        return Wire.new(socket) unless @uri.scheme == "wss"
+        return Wire.new(io) unless @uri.scheme == "wss"
 
-        Wire.new(secure_socket(socket, host, opened_by))
+        Wire.new(secure_socket(io, socket, host, opened_by))
       end
 
-      private def connect_socket(host : String, port : Int32, opened_by : Time::Instant) : TCPSocket
-        Adapter.connect_tcp(host, port, remaining(opened_by))
+      # Returns the stream to talk through and the TCP socket under it:
+      # the same socket, or one to the proxy that tunnels to *host*.
+      private def connect_socket(host : String, port : Int32, opened_by : Time::Instant) : {IO, TCPSocket}
+        if proxy = @proxy
+          proxy.open(host, port, tunnel: true, timeout: remaining(opened_by)) { OpenSSL::SSL::Context::Client.new }
+        else
+          socket = Adapter.connect_tcp(host, port, remaining(opened_by))
+          {socket, socket}
+        end
       rescue error : OpenTimeoutError
         raise Error.new("WebSocket operation timed out", cause: error)
       end
 
-      private def secure_socket(socket : TCPSocket, host : String, deadline : Time::Instant) : IO
-        Adapter.secure(socket, OpenSSL::SSL::Context::Client.new, host, remaining(deadline))
+      private def secure_socket(io : IO, socket : TCPSocket, host : String, deadline : Time::Instant) : IO
+        Adapter.secure(io, socket, OpenSSL::SSL::Context::Client.new, host, remaining(deadline))
       rescue error : OpenTimeoutError
         raise Error.new("WebSocket operation timed out", cause: error)
       end

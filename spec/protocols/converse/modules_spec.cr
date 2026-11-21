@@ -1,8 +1,8 @@
 # ported from spec/ruby_llm/protocols/converse/{media,reasoning,request_shapes}_spec.rb @ ruby_llm 2.2.3
 #
-# Not ported: request_shapes "describes a refused conversation without its
-# contents", which drives a chat through the shared secret-chat helpers of
-# the chat specs.
+# request_shapes "describes a refused conversation without its contents"
+# drives a chat through the secret conversation of the chat request-shape
+# specs, refused by a server on 127.0.0.1.
 require "../../spec_helper"
 require "../../support/bedrock_provider"
 
@@ -168,7 +168,110 @@ describe CrystalLLM::Protocols::Converse::Reasoning do
   end
 end
 
+private SECRET_IMAGE = File.expand_path("../../fixtures/ruby.png", __DIR__)
+
+private class SecretLookup < CrystalLLM::Tool
+  description "Looks things up"
+  parameter :query, description: "What to look up"
+
+  def name : String
+    "lookup"
+  end
+
+  def execute(query : String)
+    query
+  end
+end
+
+# A Bedrock chat whose every value is a secret, as the chat request-shape
+# specs build it.
+private def secret_chat(model : String) : CrystalLLM::Chat
+  chat = CrystalLLM.chat(model: model, provider: :bedrock).with_instructions("secret instructions")
+    .with_tools(SecretLookup)
+  entry = CrystalLLM::Accounting::Usage::Entry.new(operation: :chat, provider: "bedrock", model: model,
+    status: :succeeded)
+  call = CrystalLLM::ToolCall.new(id: "secret-call-1", name: "lookup",
+    arguments: {"query" => JSON::Any.new("secret argument")}, thought_signature: "secret-call-signature")
+  [
+    CrystalLLM::Message.new(role: :user, content: "secret question", attachments: [SECRET_IMAGE]),
+    CrystalLLM::Message.new(role: :assistant, content: nil, tool_calls: {"secret-call-1" => call},
+      usage_entries: [entry], model: model,
+      thinking: CrystalLLM::Thinking.build(text: "secret thought", signature: "secret-signature")),
+    CrystalLLM::Message.new(role: :tool, content: "secret result", tool_call_id: "secret-call-1"),
+    CrystalLLM::Message.new(role: :assistant, content: "secret answer", usage_entries: [entry], model: model,
+      thinking: CrystalLLM::Thinking.build(text: "secret plan", signature: "secret-signature")),
+    CrystalLLM::Message.new(role: :user, content: "secret follow-up"),
+  ].each { |message| chat.add_message(message) }
+  chat
+end
+
+# Runs a server that refuses every request, with Bedrock pointed at it.
+# Bedrock takes its endpoint when a chat builds it, so the chat is built in
+# the block.
+private def refusing(& : ->) : Nil
+  refusal = {error: {code: 400, message: "Request contains an invalid argument.", status: "INVALID_ARGUMENT"}}.to_json
+  BedrockSpec.with_server(BedrockSpec.json_handler(refusal, 400)) do |base, _requests|
+    CrystalLLM.config.bedrock_api_base = base
+    yield
+  end
+end
+
+# The request shape of the error that refuses *chat*'s next request.
+private def refused_request_shape(chat : CrystalLLM::Chat) : CrystalLLM::RequestShape?
+  chat.complete
+  nil
+rescue error : CrystalLLM::BadRequestError
+  error.request_shape
+end
+
+# Everything a shape can print: its text, its Hash, and the inspection of
+# the shape and everything in it.
+private def everything_shown(shape : CrystalLLM::RequestShape) : String
+  pieces = [shape.inspect] + shape.turns.map(&.inspect) + shape.instructions.map(&.inspect) +
+           shape.turns.flat_map(&.parts).map(&.inspect) + shape.tool_rounds.map(&.inspect) +
+           shape.problems.map(&.inspect) + shape.problems.map(&.to_s)
+  ([shape.to_s, shape.to_h.to_json] + pieces).join("\n")
+end
+
+private def expect_no_secrets(shape : CrystalLLM::RequestShape) : Nil
+  shown = everything_shown(shape)
+
+  shown.should_not match(/secret|example\.com/i)
+  shown.should_not contain(Base64.strict_encode(File.read(SECRET_IMAGE))[0, 32])
+end
+
 describe CrystalLLM::Protocols::Converse::RequestShapes do
+  it "describes a refused conversation without its contents" do
+    BedrockSpec.register
+    CrystalLLM.config.bedrock_api_key = "key"
+    CrystalLLM.config.bedrock_secret_key = "secret"
+    CrystalLLM.config.bedrock_region = "us-east-1"
+    CrystalLLM.config.max_retries = 0
+    chat = nil
+    shape = nil
+    refusing do
+      chat = secret_chat("amazon.nova-2-lite-v1:0")
+      shape = refused_request_shape(chat.not_nil!)
+    end
+    chat = chat.not_nil!
+    shape = shape.not_nil!
+
+    shape.to_s.should eq(<<-SHAPE)
+      bedrock, #{chat.model.id}, model call 1 of the turn
+      payload keys: messages, system, inferenceConfig, toolConfig
+      instructions: text (19 chars)
+      #0 user: text (15 chars), image/png (#{File.size(SECRET_IMAGE)} bytes)
+      #1 assistant: thinking (14 chars), signed, call lookup (args 27 chars)
+      #2 user: result lookup (13 chars)
+      #3 assistant: thinking (11 chars), signed, text (13 chars)
+      #4 user: text (16 chars)
+      tools: lookup
+      tool round at #1: 1 call, 1 result, paired
+      no problems found
+      SHAPE
+    expect_no_secrets(shape)
+  end
+
   it "finds messages that do not alternate and reasoning without its signature" do
     shape = shape_of(%({"messages": [
       {"role": "assistant", "content": [{"reasoningContent": {"reasoningText": {"text": "secret"}}}]},

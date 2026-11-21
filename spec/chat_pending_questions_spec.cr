@@ -3,12 +3,11 @@ require "./support/chat_helpers"
 
 # ported from spec/ruby_llm/chat_pending_questions_spec.rb @ ruby_llm 2.2.3.
 # ruby_llm stubs `provider.complete`; these examples script the provider
-# instead. Not ported: "is delegated by agents" (Agent is not ported yet),
-# and "keeps the first decision when two threads answer and decline one
+# instead. Not ported: "keeps the first decision when two threads answer and decline one
 # approval at once" and "keeps both answers when two threads answer the
 # questions of one call at once", which hold one thread inside a stubbed
 # method (`and_wrap_original`); Crystal has no method stubs. "says no with
-# decline alone" checks Chat and Question (Agent is not ported yet). The
+# decline alone" checks instances, as Crystal has no `method_defined?`. The
 # `ActionController::Parameters` form is a Hash here, without the field
 # it would not permit (see Question).
 module ChatPendingQuestionsSpec
@@ -96,6 +95,9 @@ module ChatPendingQuestionsSpec
       end
       raise CrystalLLM::InputRequiredError.new(name, questions)
     end
+  end
+
+  class PlainAgent < CrystalLLM::Agent
   end
 
   def self.calls(*names : String) : CrystalLLM::Message
@@ -298,6 +300,7 @@ describe CrystalLLM::Chat do
     ChatSpec.script
     ChatPendingQuestionsSpec.chat.responds_to?(:deny).should be_false
     CrystalLLM::Question.new("ask_0", {} of String => JSON::Any).responds_to?(:deny).should be_false
+    ChatPendingQuestionsSpec::PlainAgent.new(chat: ChatPendingQuestionsSpec.chat).responds_to?(:deny).should be_false
   end
 
   it "remembers an approval for the rest of the chat" do
@@ -456,5 +459,14 @@ describe CrystalLLM::Chat do
 
     chat.pending_questions.should eq([] of CrystalLLM::Question)
     (chat.waiting? && (chat.pending_questions.any? || chat.pending_tasks.any?(&.input_required?))).should be_false
+  end
+
+  it "is delegated by agents" do
+    ChatSpec.script
+    chat = ChatPendingQuestionsSpec.chat
+    response = ChatPendingQuestionsSpec.ask_for(chat, "issue_refund")
+
+    ChatPendingQuestionsSpec::PlainAgent.new(chat: chat).pending_questions.map(&.id)
+      .should eq([response.tool_calls.first.id])
   end
 end

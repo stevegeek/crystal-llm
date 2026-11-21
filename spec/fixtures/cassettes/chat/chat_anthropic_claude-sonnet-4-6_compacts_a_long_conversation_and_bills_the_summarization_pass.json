@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.anthropic.com/v1/messages",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"claude-sonnet-4-6\",\"id\":\"msg_011Ch9vnEJDzPRrd4oh64o8a\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"compaction\",\"content\":\"The user asked me to identify which animal jumps in their notes. The notes consisted entirely of the repeated sentence \\\"The quick brown fox jumps over the lazy dog.\\\" I answered: \\\"The fox jumps.\\\" The task is complete - no further action needed.\"},{\"type\":\"text\",\"text\":\"Based on your notes, **the fox** jumps (over the lazy dog).\"}],\"container\":null,\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":154,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"iterations\":[{\"input_tokens\":99195,\"output_tokens\":70,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"type\":\"compaction\"},{\"input_tokens\":154,\"output_tokens\":20,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"type\":\"message\"}],\"output_tokens\":20,\"service_tier\":\"standard\",\"inference_geo\":\"<GOOGLE_CLOUD_LOCATION>\",\"speed\":\"standard\"},\"diagnostics\":null,\"context_management\":{\"applied_edits\":[]}}"
+  }
+]

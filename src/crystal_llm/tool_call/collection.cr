@@ -17,8 +17,9 @@ module CrystalLLM
     #   when the provider sends none.
     # - `[]` returns nil for a missing ID, like ruby_llm, and `[]?` does the
     #   same for code that prefers Crystal's spelling.
-    # - `to_json` writes each call's `to_h`, keyed by the key as a String.
-    #   `as_json` (an Active Support hook) is not ported.
+    # - `to_json` writes each call's `to_h`, keyed by the key as a String,
+    #   and `as_json` returns that JSON-shaped Hash (ruby_llm: Active
+    #   Support's `as_json` of the calls, or `to_h` without Active Support).
     class Collection
       include Enumerable(ToolCall)
       include Support::Inspectable
@@ -205,6 +206,12 @@ module CrystalLLM
         json.object do
           @calls.each { |key, call| json.field(key.to_s) { call.to_h.to_json(json) } }
         end
+      end
+
+      # Returns the JSON-shaped form of the calls: each call's `to_h`, keyed
+      # by ID as a String, as `to_json` writes them.
+      def as_json : Hash(String, JSON::Any)
+        @calls.to_h { |key, call| {key.to_s, JSON::Any.new(call.to_h)} }
       end
 
       private def normalize_key(id : String | Int | Nil) : Key

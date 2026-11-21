@@ -76,7 +76,8 @@ module CrystalLLM
                     Hash(String, JSON::Any) | Tokens | Cost | Model | Accounting::Usage::Owner | Exception |
                     Message | Array(Message) | ToolCall | ToolCall::Collection | Embedding | Moderation | Image |
                     Array(Image) | Video | VideoJob | Speech | Transcription | OCR | Rerank | Judgment | Tokenization |
-                    Tool | ToolResult | Chat | Thinking::Config | Array(Hash(String, JSON::Any))
+                    Tool | ToolResult | Chat | Thinking::Config | Array(Hash(String, JSON::Any)) |
+                    Time | Evaluation::Trial | Evaluation::Report
 
       # An event payload. The block given to `instrument` may add to it.
       alias Payload = Hash(String, Value)

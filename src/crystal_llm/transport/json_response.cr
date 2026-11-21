@@ -23,7 +23,9 @@ module CrystalLLM
         response
       end
 
-      private def on_complete(env : Env) : Nil
+      # Parses the body of the completed response in *env*, as Faraday's
+      # `on_complete` hook does upstream.
+      def on_complete(env : Env) : Nil
         body = env.body.as_s?
         return unless body && json_response?(env) && !env.request.raw_body?
 

@@ -3,8 +3,9 @@ require "./support/chat_helpers"
 
 # ported from spec/ruby_llm/chat_tool_calls_cap_spec.rb @ ruby_llm 2.2.3
 # Not ported: "refuses 1.5" and "refuses true" (`calls:` takes a String,
-# Symbol, or Int, so these are compile errors in Crystal); "on an agent"
-# (waits on Agent).
+# Symbol, or Int, so these are compile errors in Crystal). The agent runs on
+# "scripted-1" where ruby_llm's runs on an Anthropic model, and is a
+# top-level private class, as ruby_llm names it with `stub_const`.
 module ChatToolCallsCapSpec
   class_property executions = [] of String
 
@@ -96,6 +97,12 @@ module ChatToolCallsCapSpec
     items.size.should eq(1)
     items.first
   end
+end
+
+private class CappedAgent < CrystalLLM::Agent
+  model "scripted-1"
+  tools ChatToolCallsCapSpec::Lookup
+  tool_options calls: 2
 end
 
 describe CrystalLLM::Chat do
@@ -443,6 +450,33 @@ describe CrystalLLM::Chat do
       chat.complete
 
       events.size.should eq(1)
+    end
+  end
+
+  describe "on an agent" do
+    it "takes the cap through the macro" do
+      ChatSpec.script(ChatToolCallsCapSpec.calls("lookup", "lookup", "lookup"), ChatToolCallsCapSpec.answer)
+      agent = CappedAgent.new
+      agent.tool_options[:calls].should eq(2)
+
+      agent.ask("Go")
+
+      ChatToolCallsCapSpec.executions.size.should eq(2)
+      ChatToolCallsCapSpec.results(agent.chat).last.should eq(ChatToolCallsCapSpec.capped_error(2))
+    end
+
+    it "names the agent in the event" do
+      ChatSpec.script(ChatToolCallsCapSpec.calls("lookup", "lookup", "lookup"), ChatToolCallsCapSpec.answer)
+      events = ChatToolCallsCapSpec.recorded_events("tool_calls_capped.crystal_llm")
+      agent = CappedAgent.new
+
+      agent.ask("Go")
+
+      event = ChatToolCallsCapSpec.sole(events)
+      event["agent_name"].should eq("CappedAgent")
+      event["requested"].should eq(3)
+      event["allowed"].should eq(2)
+      event["capped"].should eq(1)
     end
   end
 end

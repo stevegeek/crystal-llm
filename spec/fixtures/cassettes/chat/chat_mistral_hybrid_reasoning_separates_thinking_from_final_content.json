@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.mistral.ai/v1/chat/completions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"id\":\"c4905e0b71ae4b74b4f18dd6be83d838\",\"created\":1794984459,\"model\":\"mistral-small-latest\",\"usage\":{\"prompt_tokens\":31,\"total_tokens\":66,\"completion_tokens\":35,\"prompt_tokens_details\":{\"cached_tokens\":0},\"completion_tokens_details\":{\"reasoning_tokens\":29},\"service_tier\":\"standard\"},\"object\":\"chat.completion\",\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"tool_calls\":null,\"content\":[{\"type\":\"thinking\",\"thinking\":[{\"type\":\"text\",\"text\":\"12 multiplied by 12 is a basic multiplication problem. I know that 12 times 12 equals 144.\"}],\"closed\":true},{\"type\":\"text\",\"text\":\"144\"}]}}]}"
+  }
+]

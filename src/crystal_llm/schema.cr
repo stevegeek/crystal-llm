@@ -40,9 +40,14 @@ module CrystalLLM
   #   Schema instance.
   # - Names are Strings in the document, and may be given as Symbols or
   #   Strings. Schema fragments are `Hash(String, JSON::Any)`.
-  # - Values declared as Procs, which the gem resolves for each instance when
-  #   it renders, are not ported: there is no `instance_exec` to resolve them
-  #   with.
+  # - Values declared as Procs resolve for each instance when it renders,
+  #   as in the gem, anywhere a value is taken (`enum: -> { statuses }`,
+  #   `description -> { ... }`, inside an Array or Hash). There is no
+  #   `instance_exec`: a Proc takes no argument or the schema instance, typed
+  #   as its class (`->(schema : TicketSchema) { schema.statuses }`). A Proc
+  #   that returns a Proc does not compile. Until it renders, the schema
+  #   holds a placeholder (`{"$crystal_llm.deferred": n}`) where the value
+  #   goes, and the Procs a program declares are kept for its lifetime.
   class Schema
     # A schema fragment.
     alias Node = Hash(String, JSON::Any)
@@ -103,6 +108,86 @@ module CrystalLLM
     #
     # :nodoc:
     TYPE_METHODS = %w[string number integer boolean null object array tuple any_of one_of all_of none_of]
+
+    # --- Runtime values (schematist's JsonOutput#resolve_runtime_values) -----
+
+    # Converts DSL values to JSON, holding a Proc's place until the schema
+    # renders, and resolves those places for a schema instance.
+    #
+    # :nodoc:
+    module Values
+      extend self
+
+      MARKER = "$crystal_llm.deferred"
+
+      @@resolvers = [] of Proc(Schema, JSON::Any)
+      @@lock = Mutex.new
+
+      def object(**options) : Node
+        node = Node.new
+        options.each { |key, value| node[key.to_s] = any(value) }
+        node
+      end
+
+      def any(value : Proc(*T, R)) : JSON::Any forall T, R
+        {% if T.size == 0 %}
+          defer(->(_schema : Schema) { Support::JSONValue.any(value.call) })
+        {% elsif T.size == 1 %}
+          defer(->(schema : Schema) { Support::JSONValue.any(value.call(schema.as({{ T[0] }}))) })
+        {% else %}
+          {% raise "A schema Proc takes no argument or the schema, got #{T.size} arguments" %}
+        {% end %}
+      end
+
+      private def defer(resolver : Proc(Schema, JSON::Any)) : JSON::Any
+        index = @@lock.synchronize do
+          @@resolvers << resolver
+          @@resolvers.size - 1
+        end
+        JSON::Any.new(Node{MARKER => JSON::Any.new(index.to_i64)})
+      end
+
+      def any(value : Array | Tuple) : JSON::Any
+        list = [] of JSON::Any
+        value.each { |item| list << any(item) }
+        JSON::Any.new(list)
+      end
+
+      def any(value : Hash | NamedTuple) : JSON::Any
+        node = Node.new
+        value.each { |key, item| node[key.to_s] = any(item) }
+        JSON::Any.new(node)
+      end
+
+      def any(value : JSON::Any | String | Bool | Number | Symbol | Nil) : JSON::Any
+        Support::JSONValue.any(value)
+      end
+
+      # Whether *value* holds the place of a Proc.
+      def deferred?(value : JSON::Any) : Bool
+        value.as_h?.try { |node| node.size == 1 && node[MARKER]?.try(&.as_i64?) } ? true : false
+      end
+
+      # Replaces every Proc's place in *value* with what the Proc returns
+      # for *schema*.
+      def resolve(value : JSON::Any, schema : Schema) : JSON::Any
+        if deferred?(value)
+          index = value.as_h[MARKER].as_i64
+          @@lock.synchronize { @@resolvers[index] }.call(schema)
+        elsif node = value.as_h?
+          JSON::Any.new(resolve(node, schema))
+        elsif list = value.as_a?
+          JSON::Any.new(list.map { |item| resolve(item, schema) })
+        else
+          value
+        end
+      end
+
+      # :ditto:
+      def resolve(node : Node, schema : Schema) : Node
+        node.transform_values { |item| resolve(item, schema) }
+      end
+    end
 
     # --- Schema builders (schematist's DSL::SchemaBuilders) -------------------
 
@@ -255,8 +340,11 @@ module CrystalLLM
 
       private def inline_schema(definition : Definition, description : String?) : Node
         schema = object_node(definition)
-        description ||= definition.annotations["description"]?.try(&.as_s?)
-        schema["description"] = JSON::Any.new(description) if description
+        if description
+          schema["description"] = JSON::Any.new(description)
+        elsif (noted = definition.annotations["description"]?) && (noted.as_s? || Values.deferred?(noted))
+          schema["description"] = noted
+        end
         merge_schema_keywords(schema, definition)
       end
 
@@ -403,53 +491,53 @@ module CrystalLLM
     module Types
       {% for type in PRIMITIVE_TYPES %}
         def {{ type.id }}(name : String | Symbol | Nil = nil, *, required : Bool = true, requires = nil, **options) : Nil
-          emit(name, Builders.{{ type.id }}_schema(Support::JSONValue.object(**options)), required, requires)
+          emit(name, Builders.{{ type.id }}_schema(Values.object(**options)), required, requires)
         end
 
         def {{ type.id }}(name : String | Symbol | Nil = nil, *, required : Bool = true, requires = nil, **options, &) : Nil
           block = Block.new
           with block yield block
-          emit(name, Builders.{{ type.id }}_schema(Support::JSONValue.object(**options), block), required, requires)
+          emit(name, Builders.{{ type.id }}_schema(Values.object(**options), block), required, requires)
         end
       {% end %}
 
       def object(name : String | Symbol | Nil = nil, *, of = nil, reference = nil, required : Bool = true,
                  requires = nil, **options) : Nil
-        emit(name, Builders.object_schema(Support::JSONValue.object(**options), of || reference, nil), required, requires)
+        emit(name, Builders.object_schema(Values.object(**options), of || reference, nil), required, requires)
       end
 
       def object(name : String | Symbol | Nil = nil, *, of = nil, reference = nil, required : Bool = true,
                  requires = nil, **options, &) : Nil
         nested = Definition.new
         returned = with nested yield nested
-        schema = Builders.object_schema(Support::JSONValue.object(**options), of || reference, nested, returned)
+        schema = Builders.object_schema(Values.object(**options), of || reference, nested, returned)
         emit(name, schema, required, requires)
       end
 
       def array(name : String | Symbol | Nil = nil, *, of = nil, required : Bool = true, requires = nil,
                 **options) : Nil
-        emit(name, Builders.array_schema(Support::JSONValue.object(**options), of, nil), required, requires)
+        emit(name, Builders.array_schema(Values.object(**options), of, nil), required, requires)
       end
 
       def array(name : String | Symbol | Nil = nil, *, of = nil, required : Bool = true, requires = nil,
                 **options, &) : Nil
         block = Block.new
         with block yield block
-        emit(name, Builders.array_schema(Support::JSONValue.object(**options), of, block), required, requires)
+        emit(name, Builders.array_schema(Values.object(**options), of, block), required, requires)
       end
 
       def tuple(name : String | Symbol | Nil = nil, *, of = nil, required : Bool = true, requires = nil,
                 **options, &) : Nil
         block = Block.new
         with block yield block
-        emit(name, Builders.tuple_schema(Support::JSONValue.object(**options), of, block), required, requires)
+        emit(name, Builders.tuple_schema(Values.object(**options), of, block), required, requires)
       end
 
       {% for type in %w[any_of one_of all_of none_of] %}
         def {{ type.id }}(name : String | Symbol | Nil = nil, *, required : Bool = true, requires = nil, **options, &) : Nil
           block = Block.new
           with block yield block
-          emit(name, Builders.{{ type.id }}_schema(Support::JSONValue.object(**options), block), required, requires)
+          emit(name, Builders.{{ type.id }}_schema(Values.object(**options), block), required, requires)
         end
       {% end %}
     end
@@ -488,7 +576,7 @@ module CrystalLLM
 
       # Adds a schema fragment verbatim.
       def raw(schema) : Nil
-        @schemas << Support::JSONValue.any(schema)
+        @schemas << Values.any(schema)
       end
 
       # Describes the content of a string that carries encoded data.
@@ -505,7 +593,7 @@ module CrystalLLM
                                anchor: "$anchor", comment: "$comment", dynamic_anchor: "$dynamicAnchor",
                                dynamic_ref: "$dynamicRef", vocabulary: "$vocabulary"} %}
         def {{ name.id }}(value) : Nil
-          @keywords[{{ keyword }}] = Support::JSONValue.any(value)
+          @keywords[{{ keyword }}] = Values.any(value)
         end
       {% end %}
 
@@ -544,7 +632,7 @@ module CrystalLLM
                                deprecated: "deprecated", read_only: "readOnly", write_only: "writeOnly"} %}
         # Sets the annotation, or returns it without an argument.
         def {{ name.id }}(value) : JSON::Any
-          @annotations[{{ keyword }}] = Support::JSONValue.any(value)
+          @annotations[{{ keyword }}] = Values.any(value)
         end
 
         # :ditto:
@@ -557,7 +645,7 @@ module CrystalLLM
                                dynamic_ref: "$dynamicRef", vocabulary: "$vocabulary"} %}
         # Sets the core keyword, or returns it without an argument.
         def {{ name.id }}(value) : JSON::Any
-          @core_keywords[{{ keyword }}] = Support::JSONValue.any(value)
+          @core_keywords[{{ keyword }}] = Values.any(value)
         end
 
         # :ditto:
@@ -571,7 +659,7 @@ module CrystalLLM
                                unevaluated_items: "unevaluatedItems"} %}
         # Sets the object keyword, or returns it without an argument.
         def {{ name.id }}(value) : JSON::Any
-          @object_keywords[{{ keyword }}] = Support::JSONValue.any(value)
+          @object_keywords[{{ keyword }}] = Values.any(value)
         end
 
         # :ditto:
@@ -595,7 +683,7 @@ module CrystalLLM
       # Whether properties beyond the declared ones are allowed: false unless
       # set, true, or a schema they must match.
       def additional_properties(value) : JSON::Any
-        @additional_properties = Support::JSONValue.any(value)
+        @additional_properties = Values.any(value)
       end
 
       # :ditto:
@@ -612,12 +700,12 @@ module CrystalLLM
       # DSL does not cover: as the property *name*, or as what this
       # definition is when given the fragment alone.
       def raw(name : String | Symbol, schema, *, required : Bool = true, requires = nil) : Nil
-        emit(name, Support::JSONValue.any(schema).as_h, required, requires)
+        emit(name, Values.any(schema).as_h, required, requires)
       end
 
       # :ditto:
       def raw(schema : Hash | NamedTuple) : Nil
-        self_schema(Support::JSONValue.any(schema).as_h)
+        self_schema(Values.any(schema).as_h)
         nil
       end
 
@@ -688,7 +776,7 @@ module CrystalLLM
       # Applies the block's constraints when the document matches *condition*,
       # a schema: `given({required: %w[tax_id]}) { ... }`.
       def given(condition : Hash | NamedTuple, &) : Nil
-        add_condition(Support::JSONValue.any(condition).as_h) { |context| with context yield context }
+        add_condition(Values.any(condition).as_h) { |context| with context yield context }
       end
 
       private def add_condition(if_schema : Node, &) : Nil
@@ -704,7 +792,7 @@ module CrystalLLM
 
       # :nodoc:
       def self.coerce_condition(value : Array) : Node
-        Node{"enum" => Support::JSONValue.any(value)}
+        Node{"enum" => Values.any(value)}
       end
 
       # :nodoc:
@@ -714,12 +802,12 @@ module CrystalLLM
 
       # :nodoc:
       def self.coerce_condition(value : Hash | NamedTuple) : Node
-        Support::JSONValue.any(value).as_h
+        Values.any(value).as_h
       end
 
       # :nodoc:
       def self.coerce_condition(value) : Node
-        Node{"const" => Support::JSONValue.any(value)}
+        Node{"const" => Values.any(value)}
       end
 
       # Raises ValidationError when the definitions refer to each other in a
@@ -804,8 +892,8 @@ module CrystalLLM
       def self.constraint(key : String, value) : JSON::Any
         case key
         when "type"      then JSON::Any.new(value.to_s)
-        when "not_value" then JSON::Any.new(Node{"const" => Support::JSONValue.any(value)})
-        else                  Support::JSONValue.any(value)
+        when "not_value" then JSON::Any.new(Node{"const" => Values.any(value)})
+        else                  Values.any(value)
         end
       end
 
@@ -1089,7 +1177,7 @@ module CrystalLLM
       elsif class_description
         header["description"] = class_description
       end
-      header.merge(document)
+      Values.resolve(header.merge(document), self)
     end
 
     def to_json(*_arguments) : String

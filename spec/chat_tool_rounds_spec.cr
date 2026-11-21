@@ -4,8 +4,8 @@ require "./support/chat_helpers"
 # ported from spec/ruby_llm/chat_tool_rounds_spec.rb @ ruby_llm 2.2.3
 # Not ported: "refuses 1.5", "refuses \"25\"", "refuses :many", "refuses true"
 # and "names rounds among the valid options" (`rounds:` takes an Int and the
-# options are keyword arguments, so these are compile errors in Crystal);
-# "on an agent" (waits on Agent).
+# options are keyword arguments, so these are compile errors in Crystal).
+# The agent runs on "scripted-1" where ruby_llm's runs on an Anthropic model.
 module ChatToolRoundsSpec
   class_property counter = 0
 
@@ -55,6 +55,12 @@ module ChatToolRoundsSpec
 
   def self.answer : CrystalLLM::Message
     CrystalLLM::Message.new(role: :assistant, content: "done", input_tokens: 1, output_tokens: 1)
+  end
+
+  class RoundsAgent < CrystalLLM::Agent
+    model "scripted-1"
+    tools Lookup
+    tool_options rounds: 2
   end
 
   # Scripts twelve rounds of lookups: the loop must stop before it runs out.
@@ -278,6 +284,16 @@ describe CrystalLLM::Chat do
       chat.with_instructions("Be terse", append: true)
 
       chat.complete.try(&.role).should eq("assistant")
+    end
+  end
+
+  describe "on an agent" do
+    it "takes rounds through the macro" do
+      ChatToolRoundsSpec.looping
+      agent = ChatToolRoundsSpec::RoundsAgent.new
+      agent.tool_options[:rounds].should eq(2)
+
+      expect_raises(CrystalLLM::ToolRoundLimitError) { agent.ask("Go") }
     end
   end
 end

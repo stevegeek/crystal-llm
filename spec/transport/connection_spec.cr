@@ -378,9 +378,9 @@ describe CrystalLLM::Transport::Connection do
 
     it "refuses a proxy it cannot speak to" do
       config = TransportSpec.config
-      config.http_proxy = "socks5://127.0.0.1:1080"
+      config.http_proxy = "socks4://127.0.0.1:1080"
 
-      expect_raises(ArgumentError, /only HTTP proxies are supported/) do
+      expect_raises(ArgumentError, /Unsupported proxy scheme "socks4"/) do
         Connection.new(SpecTransportProvider.new(config), config)
       end
     end

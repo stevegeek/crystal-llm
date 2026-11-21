@@ -3,6 +3,11 @@ require "./support/fake_operations"
 
 # ruby_llm's embedding specs run against live providers. Here the same
 # behaviour is driven through the fake operations provider.
+#
+# "#vector" ports spec/ruby_llm/embedding_vector_spec.rb @ ruby_llm 2.2.3.
+# Not ported from it: "counts a row the provider left empty" and "returns
+# the encoded string of a single text": `#vectors` is typed
+# `Vector | Array(Vector)`, so it cannot hold a nil row or an encoded String.
 describe CrystalLLM::Embedding do
   model = "text-embedding-3-small"
 

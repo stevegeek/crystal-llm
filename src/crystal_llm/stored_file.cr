@@ -90,6 +90,12 @@ module CrystalLLM
       false
     end
 
+    # The same as `==`, as ruby_llm's `eql?` alias. Crystal's Hash and Set
+    # compare keys with `==` and `#hash`.
+    def eql?(other) : Bool
+      self == other
+    end
+
     # :nodoc:
     def hash(hasher)
       {path, byte_size, content_type, digest}.hash(hasher)

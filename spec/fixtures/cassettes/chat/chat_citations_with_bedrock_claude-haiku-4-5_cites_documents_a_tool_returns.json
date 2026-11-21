@@ -1,0 +1,16 @@
+[
+  {
+    "method": "post",
+    "uri": "https://bedrock-runtime.<AWS_REGION>.amazonaws.com/model/us.anthropic.claude-haiku-4-5-20251001-v1:0/invoke",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"anthropic.claude-haiku-4-5-20251001-v1:0\",\"id\":\"msg_bdrk_p7a664wp5y6vbk7r64pjelbtdqbczhp4bqv57uybym7gpygt7brq\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_bdrk_01BxKQZvBB6dSAXTFxo8Gboy\",\"name\":\"ruby_fact_sheet\",\"input\":{}}],\"container\":null,\"stop_reason\":\"tool_use\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":577,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":39,\"service_tier\":\"standard\"}}"
+  },
+  {
+    "method": "post",
+    "uri": "https://bedrock-runtime.<AWS_REGION>.amazonaws.com/model/us.anthropic.claude-haiku-4-5-20251001-v1:0/invoke",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"anthropic.claude-haiku-4-5-20251001-v1:0\",\"id\":\"msg_bdrk_bdvziq77ihpwp66bzwaleks7z245cb42kpttehhirypwv4ns7txa\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"citations\":[{\"type\":\"char_location\",\"cited_text\":\"The Ruby programming language was created by Yukihiro Matsumoto in 1993. \",\"document_index\":0,\"document_title\":\"facts.txt\",\"start_char_index\":0,\"end_char_index\":73}],\"type\":\"text\",\"text\":\"Ruby was created by Yukihiro Matsumoto in 1993.\"}],\"container\":null,\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":1309,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":36,\"service_tier\":\"standard\"}}"
+  }
+]

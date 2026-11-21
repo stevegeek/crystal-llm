@@ -100,9 +100,9 @@ describe CrystalLLM::MXC::Sandbox do
     CrystalLLM::MXC::Sandbox.new.resources.should be_nil
   end
 
-  it "refuses network access and process limits, which do not run here" do
-    error = expect_raises(CrystalLLM::MXC::UnsupportedError, /Network access is not supported/) do
-      CrystalLLM::MXC::Sandbox.new(network: true).run("true")
+  it "refuses network access on Landlock and process limits, which do not run here" do
+    error = expect_raises(CrystalLLM::MXC::UnsupportedError, /Network access is not supported on Landlock/) do
+      CrystalLLM::MXC::Sandbox.new(network: true, backend: :landlock).run("true")
     end
     error.remediation.not_nil!.should contain("network: false")
     expect_raises(CrystalLLM::MXC::UnsupportedError, /Host allow-lists are not supported on Landlock/) do
@@ -111,9 +111,7 @@ describe CrystalLLM::MXC::Sandbox do
     expect_raises(CrystalLLM::MXC::UnsupportedError, /Process limits are not supported/) do
       CrystalLLM::MXC::Sandbox.new(limits: {processes: 4}).run("true")
     end
-    CrystalLLM::MXC::Sandbox.new(network: true).supported?.should be_false
-    CrystalLLM::MXC.supports?(:network).should be_false
-    CrystalLLM::MXC.supports?(:network_policy).should be_false
+    CrystalLLM::MXC::Sandbox.new(network: true, backend: :landlock).supported?.should be_false
     CrystalLLM::MXC.supports?(:process_limit).should be_false
   end
 end

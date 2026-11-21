@@ -19,6 +19,12 @@ module CrystalLLM
     #   (`count_tokens`, or no Message for an operation that returns one) the
     #   exception is raised again.
     #
+    # Chat's operations are marked `@[Raises]`. They recurse through tools,
+    # sub-agents, and handlers back into the chat, and Crystal 1.21 compiles
+    # a method that raises only through a call still being compiled as one
+    # that cannot raise, depending on compile order. A `begin` around a call
+    # to it then has no landing pad, so neither `rescue` nor `ensure` runs.
+    #
     # :nodoc:
     module Rescuable
       OPERATIONS = %w[ask say ask_later complete generate run_tools step count_tokens compact]

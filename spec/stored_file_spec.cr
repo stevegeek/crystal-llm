@@ -33,6 +33,9 @@ describe CrystalLLM::StoredFile do
     file.hash.should eq(same.hash)
     file.should_not eq(file(byte_size: 11))
     (file == file.to_h).should be_false
+    file.eql?(same).should be_true
+    file.eql?(file(byte_size: 11)).should be_false
+    file.eql?(file.to_h).should be_false
   end
 
   it "hands back who wrote it and when" do

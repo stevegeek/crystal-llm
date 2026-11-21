@@ -1,0 +1,16 @@
+[
+  {
+    "method": "post",
+    "uri": "https://bedrock-runtime.<AWS_REGION>.amazonaws.com/model/us.amazon.nova-2-lite-v1:0/converse",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"metrics\":{\"latencyMs\":2566},\"output\":{\"message\":{\"content\":[{\"toolUse\":{\"input\":{\"snippet\":\"print(123456789 * 987654321)\"},\"name\":\"nova_code_interpreter\",\"toolUseId\":\"tooluse_-eclt9bz7MR1DGk0-PC1Pg\",\"type\":\"server_tool_use\"}},{\"toolResult\":{\"content\":[{\"json\":{\"stdOut\":\"121932631112635269\",\"stdErr\":\"\",\"exitCode\":0,\"isError\":false}}],\"status\":\"success\",\"toolUseId\":\"tooluse_-eclt9bz7MR1DGk0-PC1Pg\",\"type\":\"nova_code_interpreter_result\"}},{\"text\":\"121932631112635269\"}],\"role\":\"assistant\"}},\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":970,\"outputTokens\":45,\"serverToolUsage\":{},\"totalTokens\":1015}}"
+  },
+  {
+    "method": "post",
+    "uri": "https://bedrock-runtime.<AWS_REGION>.amazonaws.com/model/us.amazon.nova-2-lite-v1:0/converse",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"metrics\":{\"latencyMs\":1379},\"output\":{\"message\":{\"content\":[{\"text\":\"The product of \\\\(123456789 \\\\times 987654321\\\\) is **121,932,631,112,635,269**.\\n\\n**Explanation without running code:**\\n\\nMultiplying these two large numbers manually or by mental arithmetic is quite tedious, but we can verify the result logically.\\n\\n1. Both numbers are close to \\\\(10^9\\\\).  \\n   - \\\\(123456789 \\\\approx 1.23456789 \\\\times 10^8\\\\)  \\n   - \\\\(987654321 \\\\approx 9.87654321 \\\\times 10^8\\\\)\\n\\n2. Multiplying the approximate values:  \\n   \\\\((1.23456789 \\\\times 10^8) \\\\times (9.87654321 \\\\times 10^8) = 12.1932631112635269 \\\\times 10^{16}\\\\).  \\n   Moving the decimal gives \\\\(121,932,631,112,635,269\\\\).\\n\\nThus, the product is **121,932,631,112,635,269**.\"}],\"role\":\"assistant\"}},\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":990,\"outputTokens\":208,\"serverToolUsage\":{},\"totalTokens\":1198}}"
+  }
+]

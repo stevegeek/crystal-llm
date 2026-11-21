@@ -1,6 +1,7 @@
 # Crystal-only: the Bubblewrap backend of the MXC SDK that the mxc gem 0.4.1
 # binds (backends/bubblewrap/common/{bwrap_command,bwrap_version}.rs in
-# crmne/microsoft-mxc at d7ba62b), for sandboxes without network access.
+# crmne/microsoft-mxc at d7ba62b). The private network of a sandbox with
+# network access is in proxy_network.cr.
 module CrystalLLM
   module MXC
     # Builds and probes the `bwrap` command a sandbox runs in.
@@ -31,10 +32,16 @@ module CrystalLLM
       # *readonly*, *readwrite*, and *denied* paths (absolute and expanded),
       # *env*, and *directory*. *denied_files* are the denied paths that are
       # files, which are hidden behind /dev/null instead of an empty tmpfs.
+      # With *external_userns* the sandbox joins the user namespace of its
+      # network supervisor (`--userns`, added by ProxyNetwork) instead of
+      # creating one; with *proxy_url* the command's proxy variables point
+      # at it, and the ones *env* sets are dropped.
       def self.arguments(script : String, *, readonly : Array(String), readwrite : Array(String),
                          denied : Array(String), denied_files : Set(String), env : Array({String, String}),
-                         directory : String?, as_pid_1 : Bool, status_fd : Int32?) : Array(String)
-        args = %w[--unshare-user --unshare-pid --unshare-ipc --unshare-uts --die-with-parent]
+                         directory : String?, as_pid_1 : Bool, status_fd : Int32?, external_userns : Bool = false,
+                         proxy_url : String? = nil) : Array(String)
+        args = external_userns ? [] of String : ["--unshare-user"]
+        args.concat(%w[--unshare-pid --unshare-ipc --unshare-uts --die-with-parent])
         args << "--as-pid-1" if as_pid_1
         args << "--unshare-net"
         BASELINE_RO_BIND_PATHS.each { |path| args.push("--ro-bind-try", path, path) }
@@ -51,7 +58,12 @@ module CrystalLLM
         args.push("--chdir", directory) if directory
         args.push("--json-status-fd", status_fd.to_s) if status_fd
         args << "--clearenv"
-        env.each { |name, value| args.push("--setenv", name, value) }
+        env.each do |name, value|
+          next if proxy_url && ProxyNetwork::PROXY_ENV_KEYS.any? { |key| key.compare(name, case_insensitive: true) == 0 }
+
+          args.push("--setenv", name, value)
+        end
+        ProxyNetwork::PROXY_SET_KEYS.each { |key| args.push("--setenv", key, proxy_url) } if proxy_url
         args.push("--", "sh", "-c", script)
       end
 
