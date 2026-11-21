@@ -23,10 +23,10 @@ complete the tree is in transition:
 - `spec/` holds only specs whose subject is at 2.2.3. Everything else waits in
   `spec_legacy/`; a spec moves back when its subject is ported. The re-port is
   done when `spec_legacy/` is empty.
-- `src/crystal_llm/forward_declarations.cr` is temporary: it declares the least
-  of each type that ported code names and a later stage ports (Context,
-  Chat). The real file replaces its declaration: delete the declaration in
-  the same change.
+- A type that ported code names before its own stage is declared in the least
+  form ported code needs, and the real file replaces that declaration in the
+  same change. (`forward_declarations.cr` did this for Context and Chat until
+  their stage; it is gone.)
 - `# TODO(2.0 port): needs <Type> — <what ruby_llm does>` marks every place that
   waits on an unported type. `grep -rn "TODO(2.0 port)" src` lists them.
 - The shard version stays `1.16.0` until the public surface matches 2.2.3.
@@ -46,6 +46,10 @@ and `request_shape` + `request_shape/*`. ruby_llm 2.x deleted `Content` and
 Tools are ported as well: `tool`, `tools/search`, `question`,
 `input_required_error`, `support/rescuable`, the `chat/tool_*` files, and
 `schema` (see "Tools, questions, and schemas").
+
+So are Chat and what stands on it: `chat` + `chat/*`, `context`, `prompt` +
+`prompt/context`, `workflow`, and the module-level `chat`, `context`,
+`count_tokens`, `render_prompt`, `workflow`, and `providers` (see "Chat").
 
 ### Conventions the 2.x port adds
 
@@ -480,6 +484,150 @@ built on another one follows:
 - `annotation` is a Crystal keyword: wire data of that name is read into a
   variable called something else.
 
+**The Anthropic Messages family** (`protocols/anthropic` + `anthropic/*`,
+`providers/anthropic`) is ported. `spec/protocols/anthropic_helper.cr`
+(`AnthropicSpec`) is its spec helper. A host that serves Claude on this wire
+format (Bedrock InvokeModel and Mantle, Vertex AI, MiniMax) subclasses
+`Protocols::Anthropic`, as upstream:
+
+- Inside it, `Chat`, `Media`, `Models`, `Tools`, `Streaming`, `Batches`,
+  `Files`, and `RequestShapes` are its mixins; constants such as
+  `BETA_HEADER` resolve through them, `Chat::BETA_HEADER` in full.
+- The seams a host overrides are public: `completion_url`, `stream_url`,
+  `count_tokens_url`, `render_payload`, `parse_count_tokens_response`,
+  `parse_response_model_id`, `parse_model_id`, `thinking_block_binding?`,
+  `count_tokens`, `stream_response`, `stream_events`; private:
+  `sync_response`, `post_count_tokens`, `beta_headers`,
+  `provider_file_references?`.
+  Betas are folded with `canonical_beta_headers`, `add_beta`, and
+  `join_betas` (Headers in, Headers out).
+- `Media` and `Tools` are also called on the module
+  (`Media.render_content`), as ruby_llm's `module_function` allows; a host
+  that renders its own attachments overrides `append_formatted_content`.
+- Whether thinking off is `between_tools` is asked of the provider class:
+  `def self.between_tools_off?(model_id : String) : Bool`.
+- Stream state (the rebuilt content blocks) lives on the protocol and is
+  reset at `message_start`, as upstream.
+
+**OpenRouter and xAI** (`providers/{openrouter,xai}` + their directories,
+`protocols/{openrouter,xai}/*`) are ported, each with a Chat Completions and a
+Responses dialect; `spec/support/{openrouter,xai}_provider.cr` are their spec
+helpers.
+
+- A protocol registered with `batches:` is `<Provider>::<Name>WithBatches`
+  (`Providers::XAI::ChatCompletionsWithBatches`): a spec that calls the batch
+  helpers subclasses that one.
+- xAI's streaming transcription (`protocols/xai/streaming_transcription`)
+  speaks a WebSocket that greets with `transcript.created` before it takes
+  audio; its spec runs its own local server for that.
+
+**Mistral and Azure** (`providers/{mistral,azure}` + their directories,
+`protocols/{mistral,azure}/*`) are ported; `spec/support/{mistral,azure}_provider.cr`
+are their spec helpers.
+
+- Mistral's Conversations content parses into a `Protocols::Mistral::Content::Parsed`
+  (ruby_llm: a Hash of `text`, `thinking`, `attachments`, `citations`).
+- `Providers::Azure#azure_base_parts` is a `BaseParts` record whose mode is a
+  String ("chat_endpoint", "deployment_base", "openai_v1_base",
+  "resource_base"). `azure_deployments` is a `Hash(String, String)?`.
+- Azure AI Speech fast transcription takes one `language:` and one `prompt:`,
+  as every protocol does; candidate locales and more phrases go in
+  `provider_options: {locales: [...], phraseList: {phrases: [...]}}`.
+- Azure's Cohere protocol keeps the batch operations of `Protocols::Cohere`
+  (Crystal cannot undefine them): they raise as on a protocol without
+  batches, and `batches?` is false.
+
+**The Gemini family** (`protocols/gemini` + `gemini/*`, `protocols/interactions`
++ `interactions/*`, `providers/gemini`) is ported; `spec/support/gemini_provider.cr`
+(`GeminiSpec`) and `spec/protocols/interactions_helper.cr` (`InteractionsSpec`)
+are its spec helpers. Vertex AI reuses these protocols:
+
+- Inside `Protocols::Gemini`, `Chat`, `Embeddings`, `Images`, `Models`,
+  `Speech`, `Tools`, `Transcription`, and `Videos` are its mixins: write
+  `CrystalLLM::Speech` and the like in full.
+- The pieces a host overrides are separate methods, as upstream:
+  `completion_url`, `stream_url`, `count_tokens_url`, `images_url` (with the
+  private `image_model_id` and `image_endpoint_action`), `video_url`,
+  `video_job_url`, `generated_video`, `embedding_url`, `caches_url`,
+  `cache_name`, `cache_model_name`, `transcription_url`. The provider-file
+  upload threshold is 7 MB for a provider whose slug is `vertexai`.
+  `Gemini::Batches` and `Gemini::Files` are the Gemini API's own: a host with
+  other batch and file APIs registers its own modules instead.
+- Do not subclass `Providers::Gemini` in a spec: the provider becomes a
+  virtual type and the compiler fails when the Gemini specs build together.
+  Subclass `CrystalLLM::Provider` and register the protocol you need.
+- `parse_count_tokens_response` returns `Int64`, as the seam does: a body
+  without `totalTokens` raises where ruby_llm returns nil.
+- The Files API waits through the private `processing_poll_interval` and
+  `processing_timeout`, which a spec overrides so it never sleeps.
+
+**Vertex AI** (`providers/vertexai` + `vertexai/*`, `protocols/vertexai/*`) is
+ported; `spec/support/vertexai_provider.cr` (`VertexSpec`) is its spec helper.
+
+- Each publisher speaks its own protocol, nested in the provider as upstream:
+  `VertexAI::Gemini < Protocols::Gemini`, `VertexAI::Anthropic <
+  Protocols::Anthropic`, `VertexAI::Mistral` and `VertexAI::ChatCompletions <
+  Protocols::ChatCompletions`, and the Google services under
+  `Protocols::VertexAI` (batch prediction, embedding batches, Cloud Storage
+  files, Vertex AI Search ranking, Cloud Text-to-Speech, hosted research). A
+  protocol reaches the provider's `model_path`, `location_path`, and
+  connections through `@provider.as(Providers::VertexAI)`.
+- Google credentials: `providers/vertexai/google_auth.cr` (Crystal-only)
+  supplies what the googleauth gem does: service account keys (a JWT signed
+  with the `jwt` shard), gcloud user credentials, and the metadata server, found
+  in googleauth's Application Default Credentials order. Other credential
+  kinds (workload identity federation, impersonation) raise
+  ConfigurationError. Every attempt is signed when it is sent
+  (`signed_connection`), so a retry carries a fresh token.
+- Cloud Storage is spoken through its JSON API (google-cloud-storage has no
+  Crystal counterpart): an upload's `provider_options` are fields of the
+  object resource.
+- Names that say `ruby_llm` upstream say `crystal_llm` here: the batch job's
+  display name and labels (`crystal_llm_batch_id`,
+  `crystal_llm_request_count`) and the `crystal_llm_batches/` and
+  `crystal_llm_uploads/` folders.
+- Specs: `VertexSpec.with_server(handler) { |provider, requests, base| }`
+  serves the OAuth token exchange at `/token` (the key's `token_uri`) and
+  leaves those requests out; `VertexSpec::Router` answers by method and path,
+  and `VertexSpec::Storage` plays Cloud Storage. The hosts no option
+  configures (Cloud Text-to-Speech, Cloud Storage, a regional Vertex AI host)
+  go to the local server through `VertexSpec.hosts`, the stand-in for the host
+  stubs ruby_llm gives WebMock.
+
+**Bedrock** (`providers/bedrock` + `bedrock/*`, `protocols/converse` +
+`converse/*`, `protocols/invoke_model` + `invoke_model/*`, `protocols/bedrock/*`)
+is ported; `spec/support/bedrock_provider.cr` (`BedrockSpec`) is its spec helper.
+
+- SigV4 is upstream's own implementation (`Bedrock::Auth`, on `openssl/hmac`);
+  the `awscr-signer` shard the 1.16.0 port used is no longer needed by any
+  ported code. `bedrock_credential_provider` is a
+  `Bedrock::CredentialProvider` (an abstract `credentials : Credentials`).
+  Every attempt is signed when it is sent (`signed_connection`), and the time
+  comes from `Bedrock::Auth.clock`.
+- `Bedrock::Connection` drops the leading slash of a path, as upstream, and
+  carries the base URL's query over to each request, as Faraday does.
+- Streams are AWS event stream frames, decoded by the Crystal-only
+  `Protocols::Bedrock::EventStream::Decoder` (the aws-eventstream gem's part
+  that Bedrock uses); `EventStream#stream_events` takes the JSON body as a
+  String. S3 is spoken through the Crystal-only `Protocols::Bedrock::S3Client`
+  (PutObject, HeadObject, GetObject, ListObjectsV2), standing in for
+  aws-sdk-s3.
+- Protocols reach the provider's Bedrock-only members by casting
+  `@provider.as(Providers::Bedrock)` (an ivar, which is a virtual type: a
+  cast of the constructor's argument fails to compile when another provider
+  builds every protocol). The Mantle protocols get their connection from an
+  `initialize` the `Mantle` module defines in the including class (`macro
+  included`), since a module's `initialize` gives a class no constructor.
+- Names that say `ruby_llm` upstream say `crystal_llm` here: the job names
+  (`crystal-llm-...`, `crystal-llm-embed-...`), the embedding record ids
+  (`cllm-...`), and the `crystal_llm_batches/` and `crystal_llm_uploads/`
+  folders.
+- Specs: `BedrockSpec.frame`, `.event`, `.chunk_event`, and `.exception` build
+  event stream frames; `BedrockSpec::S3` plays S3 under `/s3` of a local
+  server (`BedrockSpec.with_s3`, which points `S3Client.default_endpoint` at
+  it); `BedrockSpec.expected_signature` recomputes a signature the way an AWS
+  signer does.
+
 ### Standalone operations and their results
 
 Ported: `accounting/operation`, `embedding`, `embedding_request`, `moderation`,
@@ -523,8 +671,9 @@ forward to the class-level ones (`Embedding.embed`, ...).
   ... }` or `Batch::Result.new(index:, failure_status: batch_failure(...))`.
   `Configuration#batch_store` is a `Batch::Store`; a persistence record that
   stands for a chat includes `Batch::ChatRecord`.
-- **Until `chat.rb` is ported**, `forward_declarations.cr` declares the `Chat`
-  that Batch and Fallback name, with the members Batch reads.
+- Batch stages real chats (`Chat#render`, `#complete?`, `#add_completion`,
+  `#add_usage_entry`); the ids of a batch answer's tool calls are derived from
+  `[provider, batch id, index]`, the index an integer as in ruby_llm.
 - **Specs** drive the entry points through `spec/support/fake_operations.cr`:
   `FakeOps.with_server(replies) { |requests| CrystalLLM.embed("Hi", model:
   "embed-1", provider: :fakeops) }` speaks every operation, and
@@ -627,8 +776,10 @@ CrystalLLM::Schema.build { string :city }         # at run time (schematist's Sc
   the schema itself: no `{name, description, schema}` envelope and no `strict`
   key, which the 1.16.0 port emitted). `Tool::SchemaDefinition` strips
   `$schema` and `title` for tool parameters, as upstream.
-- `with_schema` (Chat) should take what upstream takes: a `Hash(String,
-  JSON::Any)`, a `Schema` class or instance, or anything with `to_json_schema`.
+- `Chat#with_schema` takes what upstream takes: a Hash or NamedTuple, a
+  `Schema` class or instance, or anything with `to_json_schema` (a class is
+  instantiated first); and, Crystal-only, a `JSON::Serializable` type (see
+  "Chat").
 - Not ported from schematist: values given as Procs that are resolved for each
   instance, and the deprecation warning of `object reference:` (it is accepted
   as `of:`).
@@ -672,6 +823,128 @@ from the chat, which is ported after them:
 - `Chat::ToolCallState` keys by `ToolCall#id`; inputs are `Hash(String,
   JSON::Any)`, decline notes `JSON::Any`, and a remembered identity is
   `{namespace, name}`. `dup` copies it for a copy of the chat.
+
+### Chat (`chat`, `chat/*`, `context`, `prompt`, `workflow`)
+
+Ported: `chat`, `chat/agent_run`, `context_budget`, `message_queue`,
+`ownership`, `rescuable`, `run`, the part of `chat/file_references` that stands
+alone (`FileReferences.spilled_path`, behind `Message#spilled_path`), `context`,
+`prompt` + `prompt/context`, `workflow`, `Configuration#context_budget`, and
+the Crystal-only `chat/typed_schema`.
+
+**Building and asking.** `Chat.new(model:, provider:, protocol:,
+assume_model_exists:, context:)` takes keywords only (`CrystalLLM.chat(...)`
+and `context.chat(...)` forward them). The loop is upstream's: `ask` / `say`
+(`ask_later` + `complete`), `ask_later`, `generate`, `run_tools`, `step`,
+`complete`, `complete?`, `waiting?`, and the queue (`queue`,
+`queued_messages`, `withdraw`, `join_queued_messages`). A streaming block is an
+overload of each: `chat.ask("Hi") { |chunk| ... }`; inside, the block travels
+as `on_chunk : Protocol::ChunkHandler`, so the persistence-facing
+`continue_turn(steering_only:, on_chunk:)` takes it as a keyword.
+
+**Values.** Every Symbol upstream keeps is a String: tool keys (`tools`,
+`deferred_tools`), roles, the tool choice (`"auto"`, `"none"`,
+`"required"`, or a tool's key), `tool_options[:calls]` (`"one"`, `"many"`,
+or the Integer cap), and the concurrency mode (`"fibers"`). Option Hashes are
+`Hash(String, JSON::Any)`: `provider_options`, `schema`, `caching`,
+`compaction`, `context_budget`, `thinking`, and `tool_prefs` (`{"choice",
+"calls"}`); the setters take a NamedTuple, a Hash, or keywords.
+
+- **Tool choice** is a String, as ruby_llm's is a Symbol, so a tool named
+  "auto", "none", or "required" cannot be told from the mode there either. A
+  Tool class given as the choice names the registered tool of that class or a
+  subclass, else `[namespace, tool_name]` joined.
+- **`with_caching`** keeps an options Hash, `false`, or nil: no argument or
+  `true` is `{}` (the provider's default), keywords or a Hash become String
+  keys, a `Time::Span` ttl is its seconds, a CachedContent is `{"id" =>
+  name}`, and nil raises ArgumentError. ruby_llm's String form
+  (`with_caching("cachedContents/...")`) is `with_caching(id: "...")`.
+- **`with_tool_options`** takes keywords; an omitted one is left alone and nil
+  resets it. An unknown option does not compile (ruby_llm raises).
+- **`with_fallbacks(*models, on:, drop_unsupported:)`**: `on` is an exception
+  class or an Array of them. Dropped parameters are named by Strings, so a name
+  among the chat's own settings (`temperature`, `max_output_tokens`,
+  `thinking`, `citations`) is that setting when the chat set it, and a provider
+  option otherwise.
+- **Concurrency** is fibers only (`concurrency: true` or `:fibers`).
+- **Callbacks** receive their arguments as block parameters, the `around_*`
+  ones included: `around_tool_call { |tool_call, run| run.call }` and
+  `around_join { |queued, join| join.call }` (`Chat::Join#call(**attributes)`).
+  `after_tool_result` receives a `Tool::Content`.
+- **Tool call ids**: `Chat::ToolCallIds.new(namespace:)` keeps the parts as JSON
+  values, so `["openai", "batch_1", 0]` hashes to ruby_llm's id.
+- **What a paused call comes to** is `Chat::PAUSED` (a `Chat::Paused`), and
+  running a call gives a `Chat::ToolOutcome` (`ToolResult | Paused`).
+- **Instrumentation**: `Support::Instrumentation::Value` gained Chat,
+  ToolResult, `Thinking::Config`, and `Array(Hash(String, JSON::Any))`.
+
+**The prepended modules.** ruby_llm prepends `AgentRun`, `Rescuable`, and
+`Ownership`, which wrap each operation with `define_method`. Here they are
+included, and each operation runs inside `owned { rescued { agent_run { ...
+} } }` itself (the same nesting: ownership outermost). A `rescue_from`
+handler's value stands in for the operation's only when it has the
+operation's type (a Message for `ask` and `generate`, the chat for `ask_later`
+and `run_tools`); otherwise the exception is raised again.
+
+**Seams for Agent.** `agent_class=` (a class extending
+`Chat::AgentRun::AgentClass`: `name`, `description`), `running_agent { }`,
+`rescuer=` (a `Chat::Rescuable::Rescuer`), `rescuing_with(agent) { }`, and
+`agent_callback_receivers`. The agent run marker is a FiberLocal; fibers a run
+spawns carry it with `Support::FiberStorage`.
+
+**Seams for persistence.** `run=` (a `Chat::Run` subclass: `record_usage`,
+`record_progress`, `chat_id`, `cache_key`, `owner`, `cancellation_requested?`,
+`interrupted_by?`), `message_queue=` (a `Chat::Queue` subclass; the in-memory
+one is built on first use), `tool_call_state=` (a `Chat::ToolCallState`
+subclass), `messages=` (Messages, attribute Hashes, NamedTuples, or records
+with `to_llm`, mixed), `usage_entries=`, `add_message`, `prepare_message(&taken)`,
+`add_completion(response, record_usage:)`, `add_usage_entry`,
+`take_queued_messages(steering_only:)`, `run_around_join(queued) {
+|attributes| }`, `raise_if_pending_tool_calls!`, `close_unfinished_tool_calls`,
+`continue_turn`, and the callbacks. Messages point back with
+`Message::Conversation`.
+
+**Not ported yet**, each marked `TODO(2.0 port)` where Chat touches it: MCP
+(`with_mcp`, `mcp`, MCP prompts in `ask`, outage notes, `check_requested_tool_choice`),
+CodeExecution and Sandbox (`with_code_execution`, `code_execution`, escalation
+approvals), Skill (`with_skills`, `skills`, the skill listing), FileStore
+(`with_file_store`, `file_store`, the request view, spilling, and describing
+attachments), and Task (`pending_tasks`, resuming and cancelling tasks).
+
+**Crystal-only: typed structured output.** `with_schema(T)` for a type that
+includes `JSON::Serializable` derives the schema from its instance variables
+(nilable ones optional, `@[JSON::Field(key:)]` honoured, nested types and
+arrays described), and `ask_as(message, T)` asks and returns `T.from_json` of
+the answer, raising SchemaResponseError for an answer without content.
+
+**Context** forwards every entry point with `context: self`, each with the
+signature of its module-level counterpart; `mcp` and `judge` wait on MCP and
+Judge.
+
+**Prompt** renders compile-time ECR templates (`<name>.txt.ecr` under the
+roots) where ruby_llm reads ERB at run time. `Prompt.render` and
+`CrystalLLM.render_prompt` are macros taking a String literal; `render
+"partial"` inside a template is a macro too, resolved next to the current
+template as upstream. A missing file still raises PromptNotFoundError when
+rendered. Roots: `app/prompts` (relative to where the compiler runs) first,
+then those added at the top level with `Prompt.add_root "path"` (ruby_llm's
+`Prompt.roots << path`). Locals are local variables of the template when their
+names are valid Crystal locals, and all are in `local_assigns` (a NamedTuple:
+read an optional one with `local_assigns[:name]?`). The template's context is
+the top-level `CrystalLLMPromptContext`, so its constants resolve as the
+application's. There are no Prompt instances; `Prompt.path(name)` gives the
+resolved path.
+
+**Workflow**: the context is a Payload with String keys (`"workflow_id"`, ...),
+metadata is JSON, and a missing block does not compile. Child fibers inherit
+the workflow through `Support::FiberStorage`.
+
+**Specs** drive chats through `spec/support/chat_helpers.cr`:
+`ChatSpec.with_server(replies) { |requests| CrystalLLM.chat(model: "fake-1") }`
+talks to the FakeLLM server (models fake-1..3 in the registry, priced), and
+`ChatSpec.script(replies)` + `ChatSpec.scripted_chat` answer `complete` from a
+script (Messages, exceptions, or Procs given the `ChatSpec::Call`), as
+ruby_llm's specs stub `provider.complete`.
 
 ## Versioning policy
 

@@ -136,6 +136,7 @@ module CrystalLLM
 
           Message.new(
             **parse_completion_usage(data.as_h),
+            reported_cost: usage_reported_cost(data["usage"]?),
             role: "assistant",
             content: content,
             citations: parse_citations(data, output, content),
@@ -392,6 +393,13 @@ module CrystalLLM
         # :ditto:
         def parse_usage(usage : JSON::Any?) : Usage
           Chat.parse_usage(usage)
+        end
+
+        # The cost *usage* reports, for a dialect whose `reported_cost` reads
+        # one. ruby_llm's dialects merge it into what `parse_usage` returns;
+        # here it travels beside it, so `Usage` keeps one shape.
+        def usage_reported_cost(usage : JSON::Any?) : Float64?
+          reported_cost(usage.try(&.as_h?) || {} of String => JSON::Any)
         end
 
         # Searches are billed by tool_usage, not by the web_search_call items

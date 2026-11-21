@@ -1,10 +1,7 @@
 require "../spec_helper"
 require "../../src/crystal_llm/providers/openai"
-require "../../src/crystal_llm/providers/anthropic"
 require "../../src/crystal_llm/providers/gemini"
 require "../../src/crystal_llm/providers/bedrock"
-require "../../src/crystal_llm/providers/vertexai"
-require "../../src/crystal_llm/providers/deepseek"
 require "../../src/crystal_llm/providers/xai"
 
 # Covers the ATTACHMENT/MULTIMODAL media formatting for the big-3 providers —
@@ -44,12 +41,6 @@ private def expected_pdf_b64 : String
   Base64.strict_encode(PDF_MAGIC)
 end
 
-private def deepseek_provider : CrystalLLM::Providers::DeepSeek
-  config = CrystalLLM::Configuration.new
-  config.deepseek_api_key = "test"
-  CrystalLLM::Providers::DeepSeek.new(config)
-end
-
 private def xai_provider : CrystalLLM::Providers::XAI
   config = CrystalLLM::Configuration.new
   config.xai_api_key = "test"
@@ -79,32 +70,6 @@ describe "attachment media formatting" do
 
     it "keeps bare text working (no regression)" do
       CrystalLLM::Providers::OpenAI::Media.format_content("hi").as_s.should eq("hi")
-    end
-  end
-
-  describe CrystalLLM::Providers::Anthropic::Media do
-    it "emits a base64 image source block" do
-      result = CrystalLLM::Providers::Anthropic::Media.format_content(png_content)
-      blocks = result.as_a
-      blocks.size.should eq(2)
-
-      blocks[0].as_h["type"].as_s.should eq("text")
-      blocks[0].as_h["text"].as_s.should eq("look at this")
-
-      image = blocks[1].as_h
-      image["type"].as_s.should eq("image")
-      source = image["source"].as_h
-      source["type"].as_s.should eq("base64")
-      source["media_type"].as_s.should eq("image/png")
-      source["data"].as_s.should eq(expected_b64)
-    end
-
-    it "keeps bare text working (no regression)" do
-      result = CrystalLLM::Providers::Anthropic::Media.format_content("hi")
-      blocks = result.as_a
-      blocks.size.should eq(1)
-      blocks[0].as_h["type"].as_s.should eq("text")
-      blocks[0].as_h["text"].as_s.should eq("hi")
     end
   end
 
@@ -175,46 +140,6 @@ describe "attachment media formatting" do
       blocks.size.should eq(2)
       blocks[0].as_h["text"].as_s.should eq("look at this")
       blocks[1].as_h["image"].as_h["format"].as_s.should eq("png")
-    end
-  end
-
-  describe CrystalLLM::Providers::VertexAI::Media do
-    it "emits an inline_data image part (Gemini wire shape)" do
-      parts = CrystalLLM::Providers::VertexAI::Media.format_content(png_content)
-      parts.size.should eq(2)
-
-      parts[0].as_h["text"].as_s.should eq("look at this")
-      inline = parts[1].as_h["inline_data"].as_h
-      inline["mime_type"].as_s.should eq("image/png")
-      inline["data"].as_s.should eq(expected_b64)
-    end
-
-    it "no longer raises on a Content carrying an attachment" do
-      parts = CrystalLLM::Providers::VertexAI::Media.format_content(pdf_content)
-      parts[1].as_h["inline_data"].as_h["mime_type"].as_s.should eq("application/pdf")
-    end
-
-    it "keeps bare text working (no regression)" do
-      parts = CrystalLLM::Providers::VertexAI::Media.format_content("hi")
-      parts[0].as_h["text"].as_s.should eq("hi")
-    end
-  end
-
-  describe CrystalLLM::Providers::DeepSeek do
-    it "raises UnsupportedAttachmentError for an image attachment (text-only)" do
-      expect_raises(CrystalLLM::UnsupportedAttachmentError) do
-        deepseek_provider.format_content(png_content)
-      end
-    end
-
-    it "raises UnsupportedAttachmentError for a pdf attachment" do
-      expect_raises(CrystalLLM::UnsupportedAttachmentError) do
-        deepseek_provider.format_content(pdf_content)
-      end
-    end
-
-    it "passes plain text content through" do
-      deepseek_provider.format_content("hello").as_s.should eq("hello")
     end
   end
 

@@ -1,113 +1,201 @@
-# ported from lib/ruby_llm/providers/openrouter*.rb @ ruby_llm 1.16.0
-#
-# OpenRouter chat provider: text chat + tools + streaming + models.
-# OpenRouter is an OpenAI-compatible aggregator, so this subclasses
-# `CrystalLLM::Providers::OpenAI` and overrides only what differs:
-#   - api_base / headers / configuration (openrouter_api_key, openrouter_api_base)
-#   - render_payload: OpenRouter uses a `reasoning` object (not OpenAI's
-#     `reasoning_effort` string) for thinking config (see openrouter/chat.cr).
-#   - models_url + parse_list_models_response: OpenRouter's `/models` returns a far
-#     richer per-model record (architecture modalities, pricing, supported_parameters)
-#     than OpenAI's, with provider-supplied capabilities derived from each model's
-#     `supported_parameters` (a private models.cr helper — see openrouter/models.cr).
-#     The provider's `capabilities` class is inherited from OpenAI (ruby_llm's
-#     OpenRouter likewise ships no Capabilities class).
-# Everything else (completion_url, format_messages, format_role, parse_completion_response,
-# token accounting, tool (de)serialization, build_chunk, parse_error) is inherited
-# unchanged from OpenAI — the wire shapes are identical.
-#
-# DEFERRED (per task scope — CHAT path only): the OpenRouter::Images mixin
-# (paint/render_image/parse_image) is NOT ported; embeddings/moderation/transcription
-# are inherited-but-unported from OpenAI; rich attachment media formatting is deferred
-# with OpenAI's media.cr. Thinking text/signature *extraction* into Message/Chunk is
-# deferred (Message#thinking deferred — same as OpenAI); reasoning_tokens ARE wired.
-# OpenRouter's `parse_error` "raw metadata" enrichment is also deferred (Provider's
-# base parse_error + OpenAI's behavior cover the common case); see chat.cr note.
+# ported from lib/ruby_llm/providers/openrouter.rb @ ruby_llm 2.2.3
 require "json"
-require "./openai"
+require "../protocols/chat_completions"
+require "../protocols/system_one"
+require "../protocols/openrouter/transcription"
+require "../protocols/openrouter/responses"
+require "../protocols/openrouter/files"
+require "../protocols/openrouter/batches"
+
+# The options `register` defines at runtime in ruby_llm.
+class CrystalLLM::Configuration
+  nilable_string_option openrouter_api_key
+  nilable_string_option openrouter_api_base
+  nilable_string_option openrouter_app_url
+  nilable_string_option openrouter_app_name
+  nilable_string_option openrouter_protocol
+end
 
 module CrystalLLM
-  # Reopen Configuration to register OpenRouter's provider options (the Crystal
-  # analog of ruby_llm's `register_provider_options`; see PORTING.md). Each provider
-  # file adds its typed `property`s at compile time (parallel-safe).
-  class Configuration
-    nilable_string_option openrouter_api_key
-    nilable_string_option openrouter_api_base
-  end
-
   module Providers
-    # OpenRouter API integration (chat + tools + streaming + models). Subclass of
-    # OpenAI (OpenAI-compatible wire format); see file header for what differs.
-    class OpenRouter < OpenAI
-      def api_base : String
-        @config.openrouter_api_base || "https://openrouter.ai/api/v1"
-      end
+    # OpenRouter API integration.
+    #
+    # Divergences from ruby_llm:
+    # - Without `openrouter_app_url` and `openrouter_app_name`, requests are
+    #   attributed to this shard instead of to ruby_llm.
+    # - `parse_error` returns a body it cannot interpret as the `JSON::Any`
+    #   it is.
+    class OpenRouter < Provider
+      BAD_GATEWAY = 502
 
-      def headers : Hash(String, String)
-        h = {} of String => String
-        if key = @config.openrouter_api_key
-          h["Authorization"] = "Bearer #{key}"
-        end
-        h
-      end
-
-      def self.configuration_requirements : Array(String)
-        ["openrouter_api_key"]
-      end
-
-      def self.configuration_options : Array(String)
-        %w[openrouter_api_key openrouter_api_base]
-      end
-
-      # OpenRouter wraps the upstream provider's own error inside
-      # `error.metadata.raw` (a JSON-encoded *string*). When present, ruby_llm
-      # appends the inner provider message: "<outer message> - <inner message>".
-      # Mirrors ruby_llm OpenRouter#parse_error / #parse_error_part_message.
-      def parse_error(response : Crest::Response) : String?
-        body = response.body
-        return nil if body.empty?
-
-        parsed = parse_json(body)
-        return body if parsed.nil?
-
-        if hash = parsed.as_h?
-          parse_error_part_message(hash)
-        elsif array = parsed.as_a?
-          array.compact_map do |part|
-            part.as_h?.try { |part_hash| parse_error_part_message(part_hash) }
-          end.join(". ")
-        else
-          parsed.as_s?
-        end
-      end
-
-      # Extracts `error.message`, optionally enriched with the nested provider
-      # message decoded from `error.metadata.raw` (itself a JSON-encoded string
-      # holding another `{error: {message}}`).
-      private def parse_error_part_message(part : Hash(String, JSON::Any)) : String?
-        error = part["error"]?.try(&.as_h?)
-        return nil unless error
-        message = error["message"]?.try(&.as_s?)
-
-        raw_any = error.dig?("metadata", "raw")
-        raw = raw_any.try(&.as_s?).try { |raw_str| parse_json(raw_str) }
-        raw_hash = raw.try(&.as_h?)
-        return message unless raw_hash
-
-        raw_message = raw_hash.dig?("error", "message").try(&.as_s?)
-        if raw_message
-          [message, raw_message].compact.join(" - ")
-        else
-          message
-        end
-      end
+      # The app OpenRouter attributes requests to unless configured.
+      DEFAULT_APP_URL  = "https://github.com/stevegeek/crystal-llm"
+      DEFAULT_APP_NAME = "CrystalLLM"
     end
   end
 end
 
+require "./openrouter/media"
 require "./openrouter/chat"
-require "./openrouter/models"
+require "./openrouter/embeddings"
 require "./openrouter/images"
+require "./openrouter/judgments"
+require "./openrouter/models"
+require "./openrouter/speech"
+require "./openrouter/streaming"
+require "./openrouter/videos"
 
-# Register the provider (ruby_llm: `RubyLLM::Provider.register('openrouter', ...)`).
-CrystalLLM::Provider.register("openrouter", CrystalLLM::Providers::OpenRouter)
+module CrystalLLM
+  module Providers
+    class OpenRouter < Provider
+      # OpenRouter's dialect of the Chat Completions API.
+      class ChatCompletions < Protocols::ChatCompletions
+        include Providers::OpenRouter::Chat
+        include Providers::OpenRouter::Embeddings
+        include Providers::OpenRouter::Images
+        include Providers::OpenRouter::Models
+        include Providers::OpenRouter::Speech
+        include Providers::OpenRouter::Streaming
+        include Protocols::ChatCompletions::Rerank
+        include Providers::OpenRouter::Videos
+        include Protocols::OpenRouter::Transcription
+
+        # OpenRouter runs its server tools transparently: results surface as
+        # citations and usage counters rather than discrete content blocks.
+        SERVER_TOOL_ALIASES = begin
+          aliases = CrystalLLM::Tools::ProviderTools::Aliases.new
+          %w[web_search web_fetch datetime image_generation apply_patch shell].each do |name|
+            aliases[name] = Support::JSONValue.object(tool: {type: "openrouter:#{name}"})
+          end
+          aliases["url_context"] = Support::JSONValue.object(tool: {type: "openrouter:web_fetch"})
+          aliases["code_execution"] = Support::JSONValue.object(tool: {type: "openrouter:shell"})
+          aliases
+        end
+
+        def server_tool_aliases : CrystalLLM::Tools::ProviderTools::Aliases?
+          SERVER_TOOL_ALIASES
+        end
+      end
+
+      # OpenRouter's dialect of the System One API for decision models such as Jev and Clef.
+      class SystemOne < Protocols::SystemOne
+        include Providers::OpenRouter::Judgments
+      end
+
+      protocol :chat_completions, OpenRouter::ChatCompletions, batches: Protocols::OpenRouter::Batches
+      protocol :responses, Protocols::OpenRouter::Responses
+      protocol :files, Protocols::OpenRouter::Files
+      protocol :system_one, OpenRouter::SystemOne
+
+      def api_base : String
+        configured_api_base("openrouter_api_base", "https://openrouter.ai/api/v1",
+          endpoints: Protocols::ChatCompletions::ENDPOINT_PATHS)
+      end
+
+      def batch_api_base : String
+        "#{api_base}/batches"
+      end
+
+      def headers : Hash(String, String)
+        {
+          "Authorization"      => "Bearer #{@config.openrouter_api_key}",
+          "HTTP-Referer"       => @config.openrouter_app_url || DEFAULT_APP_URL,
+          "X-OpenRouter-Title" => @config.openrouter_app_name || DEFAULT_APP_NAME,
+        }
+      end
+
+      def account_identity : String?
+        account_digest(api_base, @config.openrouter_api_key)
+      end
+
+      def parse_error(response : Transport::Response) : String | JSON::Any | Nil
+        body = parse_error_body(response)
+        return unless body
+
+        if body.as_h?
+          parse_error_part_message body
+        elsif parts = body.as_a?
+          messages = parts.compact_map { |part| parse_error_part_message(part) }.reject(&.empty?)
+          messages.empty? ? nil : messages.join(". ")
+        else
+          body.as_s? || body
+        end
+      end
+
+      # OpenRouter answers 200 when an upstream provider fails after routing,
+      # with an error object or an empty body. A stream has no body here.
+      def error_status(response : Transport::Response) : Int32?
+        return if response.stream_response?
+
+        body = response.body
+        raw = body.raw
+        return BAD_GATEWAY if raw.nil? || (raw.is_a?(String) && raw.strip.empty?)
+
+        error = parse_error_body(response).try(&.as_h?).try(&.["error"]?).try(&.as_h?)
+        return unless error
+
+        code = error["code"]?.try(&.as_i?)
+        code && code >= 400 ? code : BAD_GATEWAY
+      end
+
+      # :nodoc:
+      def self.models_dev_provider_ids : Array(String)
+        %w[openrouter]
+      end
+
+      def self.configuration_options : Array(String)
+        %w[openrouter_api_key openrouter_api_base openrouter_app_url openrouter_app_name]
+      end
+
+      def self.configuration_requirements : Array(String)
+        %w[openrouter_api_key]
+      end
+
+      private def resolve_protocol(name : String | Symbol | Nil, model : Model?,
+                                   request : Request = Request.new) : Protocol.class
+        if operation = request.operation
+          name ||= operation == "judge" ? "system_one" : "chat_completions"
+        end
+        super
+      end
+
+      private def parse_error_part_message(part : JSON::Any) : String?
+        fields = part.as_h?
+        return error_message(part) unless fields
+
+        error = fields["error"]?
+        message = error_message(error)
+        metadata = error.try(&.as_h?).try(&.["metadata"]?).try(&.as_h?)
+        return message unless metadata
+
+        raw = metadata["raw"]?.try { |value| try_parse_json(value) }.try(&.as_h?)
+        return message unless raw
+
+        raw_message = error_message(raw["error"]?)
+        return [message, raw_message].compact.join(" - ") if raw_message
+
+        message
+      end
+
+      private def error_message(value : JSON::Any?) : String?
+        return nil if value.nil?
+
+        case raw = value.raw
+        when Hash
+          raw["message"]?.try { |message| Support::JSONValue.string?(message) }
+        when Array
+          messages = raw.compact_map { |part| error_message(part) }
+          messages.empty? ? nil : messages.join(". ")
+        when Nil
+          nil
+        when String
+          raw
+        else
+          value.to_json
+        end
+      end
+    end
+  end
+
+  Provider.register :openrouter, Providers::OpenRouter
+end

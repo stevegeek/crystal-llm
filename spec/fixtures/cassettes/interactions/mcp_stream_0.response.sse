@@ -1,0 +1,60 @@
+event: interaction.created
+data: {"interaction":{"object":"interaction","model":"gemini-3.8-flash"},"event_type":"interaction.created"}
+
+event: interaction.status_update
+data: {"status":"in_progress","event_type":"interaction.status_update"}
+
+event: step.start
+data: {"index":0,"step":{"id":"call_10313956591093298610","signature":"","type":"mcp_server_tool_call","name":"microsoft_learn:microsoft_docs_search","server_name":"microsoft_learn"},"event_type":"step.start"}
+
+event: step.delta
+data: {"index":0,"delta":{"signature":"CAISqwQBaRR9ExxQw7ooBnqVxCJ35lBLkDVqwEwmB+9e7I3lsLE4dULUZAYpiZea","type":"mcp_server_tool_call","name":"microsoft_learn:microsoft_docs_search","server_name":"microsoft_learn","arguments":{"query":"Azure Functions overview"}},"event_type":"step.delta"}
+
+event: step.stop
+data: {"index":0,"event_type":"step.stop"}
+
+event: step.start
+data: {"index":1,"step":{"call_id":"call_10313956591093298610","signature":"","type":"mcp_server_tool_result","name":"microsoft_learn:microsoft_docs_search","server_name":"microsoft_learn"},"event_type":"step.start"}
+
+event: step.delta
+data: {"index":1,"delta":{"signature":"CAISzrQFAWkUfRMLUns4Nh8Nf4iCcx3vKQkxYPhNc5D9Glx3ISgefZA8mQqjdy8q","type":"mcp_server_tool_result","name":"microsoft_learn:microsoft_docs_search","server_name":"microsoft_learn","result":{"call_tool_result_json":"{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"results\\\":[{\\\"title\\\":\\\"What is Azure Functions?\\\",\\\"content\\\":\\\"# What is Azure Functions?\\\\nAzure Functions is a serverless solution that allows you to build robust apps while using less code, and with less infrastructure and lower costs. Instead of worrying a","result":"{\"results\":[{\"title\":\"What is Azure Functions?\",\"content\":\"# What is Azure Functions?\\nAzure Functions is a serverless solution that allows you to build robust apps while using less code, and with less infrastructure and lower costs. Instead of worrying about deploying and maintaining servers, you c","structured_content":{"results":[{"content":"# What is Azure Functions?\nAzure Functions is a serverless solution that allows you to build robust apps while using less code, and with less infrastructure and lower costs. Instead of worrying about deploying and maintaining servers, you can use the cloud infrastructure to provide all the up-to-dat","contentUrl":"https://learn.microsoft.com/azure/azure-functions/functions-overview","title":"What is Azure Functions?"},{"content":"# Azure SQL bindings for Azure Functions overview (programming-language-csharp)\n## Samples\nIn addition to the samples for C#, Java, JavaScript, PowerShell, and Python available in the [Azure SQL bindings GitHub repository](https://github.com/Azure/azure-functions-sql-extension/tree/main/samples), mo","contentUrl":"https://learn.microsoft.com/azure/azure-functions/functions-bindings-azure-sql#samples","title":"Azure SQL bindings for Azure Functions overview (programming-language-csharp)"}]}}},"event_type":"step.delta"}
+
+event: step.stop
+data: {"index":1,"event_type":"step.stop"}
+
+event: step.start
+data: {"index":2,"step":{"type":"thought"},"event_type":"step.start"}
+
+event: step.delta
+data: {"index":2,"delta":{"signature":"Ev0ECvoEAWkUfRMnfcmlPDR22ezt9BVzD6lcWSJjM/1L6qcKsEE+WO7bEEZKk43R","type":"thought_signature"},"event_type":"step.delta"}
+
+event: step.stop
+data: {"index":2,"event_type":"step.stop"}
+
+event: step.start
+data: {"index":3,"step":{"type":"model_output"},"event_type":"step.start"}
+
+event: step.delta
+data: {"index":3,"delta":{"text":"According to the official Microsoft documentation:\n\n**[Azure Functions Overview","type":"text"},"event_type":"step.delta"}
+
+event: step.delta
+data: {"index":3,"delta":{"text":"](https://learn.microsoft.com/azure/azure-functions/functions-overview)** describes Azure Functions as a **server","type":"text"},"event_type":"step.delta"}
+
+event: step.delta
+data: {"index":3,"delta":{"text":"less solution** that allows you to build robust apps using less code, with less infrastructure and lower costs. \n\nInstead","type":"text"},"event_type":"step.delta"}
+
+event: step.delta
+data: {"index":3,"delta":{"text":" of managing and maintaining servers, cloud infrastructure handles resource scaling and execution, letting developers focus on writing event-driven code in","type":"text"},"event_type":"step.delta"}
+
+event: step.delta
+data: {"index":3,"delta":{"text":" their preferred programming language.","type":"text"},"event_type":"step.delta"}
+
+event: step.stop
+data: {"index":3,"event_type":"step.stop"}
+
+event: interaction.completed
+data: {"interaction":{"status":"completed","usage":{"total_tokens":23416,"total_input_tokens":65,"input_tokens_by_modality":[{"modality":"text","tokens":65}],"total_cached_tokens":0,"total_output_tokens":112,"total_tool_use_tokens":23108,"tool_use_tokens_by_modality":[{"modality":"text","tokens":23108}],"total_thought_tokens":131,"initial_input_tokens":65},"created":"2026-11-18T06:34:52Z","updated":"2026-11-18T06:34:52Z","service_tier":"standard","object":"interaction","model":"gemini-3.8-flash"},"event_type":"interaction.completed"}
+
+event: done
+data: [DONE]
+

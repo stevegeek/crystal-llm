@@ -22,8 +22,9 @@ module CrystalLLM
             raise Error.new("The provider returned an invalid compaction response", response: response)
           end
 
-          Message.new(**parse_usage(fields["usage"]?), role: "assistant", content: "", model: request_model.id,
-            finish_reason: "stop", raw_content: body, raw: response)
+          Message.new(**parse_usage(fields["usage"]?), reported_cost: usage_reported_cost(fields["usage"]?),
+            role: "assistant", content: "", model: request_model.id, finish_reason: "stop", raw_content: body,
+            raw: response)
         end
       end
     end

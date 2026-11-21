@@ -43,6 +43,28 @@ end
 describe CrystalLLM::Provider do
   it_behaves_like_a_provider FakeLLM::Provider
   it_behaves_like_a_provider CrystalLLM::Providers::OpenAI
+  it_behaves_like_a_provider CrystalLLM::Providers::Anthropic
+  it_behaves_like_a_provider CrystalLLM::Providers::Gemini
+  it_behaves_like_a_provider CrystalLLM::Providers::OpenRouter
+  it_behaves_like_a_provider CrystalLLM::Providers::XAI
+  it_behaves_like_a_provider CrystalLLM::Providers::Cohere
+  it_behaves_like_a_provider CrystalLLM::Providers::Deepgram
+  it_behaves_like_a_provider CrystalLLM::Providers::ElevenLabs
+  it_behaves_like_a_provider CrystalLLM::Providers::Mistral
+  it_behaves_like_a_provider CrystalLLM::Providers::Azure
+  it_behaves_like_a_provider CrystalLLM::Providers::Moonshot
+  it_behaves_like_a_provider CrystalLLM::Providers::ZAI
+  it_behaves_like_a_provider CrystalLLM::Providers::DeepSeek
+  it_behaves_like_a_provider CrystalLLM::Providers::GPUStack
+  it_behaves_like_a_provider CrystalLLM::Providers::Hetzner
+  it_behaves_like_a_provider CrystalLLM::Providers::Ollama
+  it_behaves_like_a_provider CrystalLLM::Providers::OllamaCloud
+  it_behaves_like_a_provider CrystalLLM::Providers::TypeSafe
+  it_behaves_like_a_provider CrystalLLM::Providers::Meta
+  it_behaves_like_a_provider CrystalLLM::Providers::MiniMax
+  it_behaves_like_a_provider CrystalLLM::Providers::Perplexity
+  it_behaves_like_a_provider CrystalLLM::Providers::VertexAI
+  it_behaves_like_a_provider CrystalLLM::Providers::Bedrock
 
   it "keeps every operation in the protocol registry" do
     CrystalLLM::Provider.responds_to?(:batch_protocols).should be_false

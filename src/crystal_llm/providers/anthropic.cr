@@ -1,100 +1,84 @@
-# ported from lib/ruby_llm/providers/anthropic*.rb @ ruby_llm 1.16.0
-#
-# Anthropic Claude API integration (chat + tools + streaming + models). ruby_llm
-# splits Anthropic into many `module_function` mixins (chat/streaming/tools/models/
-# media/content/capabilities) included into one class; the Crystal port mirrors that
-# split across providers/anthropic/*.cr (reopening this class in sections) and ports
-# Capabilities + Media as helper modules.
-#
-# This provider has its OWN wire format (the Messages API), unrelated to OpenAI's
-# chat-completions shape: a top-level `system` array, `max_tokens`, content-block
-# messages, `x-api-key` + `anthropic-version` headers, `v1/messages` endpoint. The
-# OpenAI provider is used only as a STRUCTURAL template (same provider hooks), not a
-# payload template.
-#
-# Scope notes:
-# - Embeddings / image / moderation / transcription provider methods: NOT ported
-#   (Anthropic only ships embeddings as an extra mixin upstream; the others are
-#   absent). Anthropic::Embeddings is intentionally not ported.
-# - Rich attachment media formatting IS ported (see anthropic/media.cr:
-#   format_image / format_pdf / format_text_file + per-attachment dispatch via
-#   Attachment#for_llm). Audio/video/unknown attachments raise
-#   UnsupportedAttachmentError (matching ruby_llm), not a "deferred" stub.
-# - Hard auth: none required beyond the api key (x-api-key); no OAuth/region/STS.
-#
-# Other divergences (documented at each site):
-# - `tool_prefs` (tool_choice / parallel control) IS emitted by render_payload (see
-#   anthropic/chat.cr → `Tools.build_tool_choice(choice, calls)`).
-# - Message#thinking IS wired: parse_completion_response/build_chunk extract thinking
-#   text/signature and attach it via `Thinking.build` (see anthropic/chat.cr,
-#   anthropic/streaming.cr). Token-level thinking_tokens are wired too.
-# - `response.body` is a raw String (Crest); JSON.parse it in-method (ruby_llm's
-#   Faraday json middleware pre-parses).
-# - Symbols-as-runtime-data (:auto/:any/:tool roles) become String/enum (design §11).
+# ported from lib/ruby_llm/providers/anthropic.rb @ ruby_llm 2.2.3
 require "json"
-require "../provider"
-require "../provider_completion"
-require "../configuration"
-require "../message"
-require "../chunk"
-require "../content"
-require "../tool"
-require "../tool_call"
-require "../model/info"
-require "../thinking"
-require "../utils"
+require "./anthropic/capabilities"
+
+# The options `register` defines at runtime in ruby_llm.
+class CrystalLLM::Configuration
+  nilable_string_option anthropic_api_key
+  nilable_string_option anthropic_api_base
+  nilable_string_option anthropic_protocol
+end
 
 module CrystalLLM
-  # Reopen Configuration to register Anthropic's provider options (the Crystal analog
-  # of ruby_llm's `register_provider_options` — each provider file adds typed
-  # `property`s at compile time; see PORTING.md "register_provider_options pattern").
-  # ruby_llm's `configuration_options` is `%i[anthropic_api_key anthropic_api_base]`.
-  class Configuration
-    nilable_string_option anthropic_api_key
-    nilable_string_option anthropic_api_base
-  end
-
   module Providers
-    # Anthropic Claude API integration (chat + tools + streaming).
+    # Anthropic Claude API integration.
     class Anthropic < Provider
-      ANTHROPIC_VERSION = "2023-06-01"
+      private SONNET_55_MODEL_IDS           = %w[claude-sonnet-5-5 anthropic.claude-sonnet-5-5]
+      private CACHE_WRITE_INPUT_MULTIPLIERS = {"1h" => 2.0}
+
+      protocol :anthropic, Protocols::Anthropic, batches: Protocols::Anthropic::Batches
+      protocol :files, Protocols::Anthropic::Files
 
       def api_base : String
-        @config.anthropic_api_base || "https://api.anthropic.com"
+        configured_api_base("anthropic_api_base", "https://api.anthropic.com", endpoints: /\/v1\/messages\z/)
       end
 
       def headers : Hash(String, String)
-        h = {} of String => String
-        if key = @config.anthropic_api_key
-          h["x-api-key"] = key
-        end
-        h["anthropic-version"] = ANTHROPIC_VERSION
-        h
+        {
+          "x-api-key"         => @config.anthropic_api_key,
+          "anthropic-version" => "2023-06-01",
+        }.compact
       end
 
-      def self.capabilities : CrystalLLM::Capabilities.class
-        Capabilities
+      def account_identity : String?
+        account_digest(api_base, @config.anthropic_api_key)
       end
 
-      def self.configuration_requirements : Array(String)
-        ["anthropic_api_key"]
+      # :nodoc:
+      def batch_cost_multiplier(*, model : Model, component : Cost::Component) : Float64?
+        0.5
+      end
+
+      # :nodoc:
+      def self.models_dev_provider_ids : Array(String)
+        %w[anthropic]
+      end
+
+      def self.capabilities : CapabilityAugmenter?
+        Anthropic::Capabilities
+      end
+
+      # Whether turning thinking off on *model_id* leaves it thinking
+      # between tool calls. `Protocols::Anthropic` asks this of whichever
+      # provider serves it.
+      #
+      # :nodoc:
+      def self.between_tools_off?(model_id : String) : Bool
+        SONNET_55_MODEL_IDS.includes?(model_id)
+      end
+
+      # :nodoc:
+      def self.thinking_off_control(model_id : String) : Hash(String, JSON::Any)?
+        {"enabled" => JSON::Any.new(false)} if between_tools_off?(model_id)
+      end
+
+      # models.dev prices the five-minute cache write; Anthropic bills a
+      # one-hour write at twice the input price.
+      #
+      # :nodoc:
+      def self.cache_write_input_multiplier(model_id : String, ttl : String) : Float64?
+        CACHE_WRITE_INPUT_MULTIPLIERS[ttl]?
       end
 
       def self.configuration_options : Array(String)
         %w[anthropic_api_key anthropic_api_base]
       end
+
+      def self.configuration_requirements : Array(String)
+        %w[anthropic_api_key]
+      end
     end
   end
+
+  Provider.register :anthropic, Providers::Anthropic
 end
-
-require "./anthropic/media"
-require "./anthropic/content"
-require "./anthropic/embeddings"
-require "./anthropic/tools"
-require "./anthropic/chat"
-require "./anthropic/streaming"
-require "./anthropic/models"
-require "./anthropic/capabilities"
-
-# Register the provider (ruby_llm: `RubyLLM::Provider.register('anthropic', ...)`).
-CrystalLLM::Provider.register("anthropic", CrystalLLM::Providers::Anthropic)

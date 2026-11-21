@@ -1,60 +1,90 @@
-# ported from lib/ruby_llm/providers/mistral/models.rb @ ruby_llm 1.16.0
-#
-# Mistral's list-models endpoint shares OpenAI's `models` path but maps each row
-# through the richer Mistral capabilities helper (display name / family / modalities
-# / created_at from `release_date_for`).
-#
-# Divergences:
-# - `response.body` is a raw String (Crest); JSON.parse it here.
-# - The `capabilities` argument is typed `CrystalLLM::Capabilities.class`; it is
-#   downcast to the Mistral helper to reach the Mistral-specific class methods
-#   (display name, family, modalities, release_date). This is safe because the
-#   completion pipeline passes `self.class.capabilities`, which for Mistral is
-#   `Mistral::Capabilities`.
-# - `Time.parse(release_date)` -> Model::Info.to_time on the release-date string.
+# ported from lib/ruby_llm/providers/mistral/models.rb @ ruby_llm 2.2.3
 require "json"
-require "../mistral"
 
 module CrystalLLM
   module Providers
-    class Mistral < OpenAI
-      def parse_list_models_response(response : Crest::Response, slug : String,
-                                     capabilities : CrystalLLM::Capabilities.class) : Array(Model::Info)
-        body = response.body
-        return [] of Model::Info if body.empty?
+    class Mistral < Provider
+      # Model information for Mistral
+      module Models
+        # Mistral's capability flags, named as Models::Schema::CAPABILITIES names.
+        CAPABILITY_FLAGS = {
+          "function_calling"             => "function_calling",
+          "reasoning"                    => "reasoning",
+          "fine_tuning"                  => "fine_tuning",
+          "vision"                       => "vision",
+          "ocr"                          => "vision",
+          "moderation"                   => "moderation",
+          "audio_transcription"          => "transcription",
+          "audio_transcription_realtime" => "realtime",
+          "audio_speech"                 => "speech_generation",
+        }
 
-        caps = capabilities.is_a?(Mistral::Capabilities.class) ? capabilities : Mistral::Capabilities
+        EMBEDDING_NAME = /(?:\A|[-_ ])embed(?:ding)?(?:\z|[-_ ])/i
 
-        data = JSON.parse(body)
-        rows = data["data"]?.try(&.as_a?) || [] of JSON::Any
+        def self.models_dev_alias(model_id : String, models_dev_by_key : Hash(String, Model),
+                                  provider_model : Model? = nil) : Model?
+          aliases = Support::JSONValue.strings(provider_model.try(&.metadata["aliases"]?))
+          source = aliases.compact_map { |alias_id| models_dev_by_key["mistral:#{alias_id}"]? }.first?
+          Model.new(source.to_h.merge({"id" => JSON::Any.new(model_id)})) if source
+        end
 
-        rows.compact_map do |row_any|
-          row = row_any.as_h? || next
-          model_id = row["id"]?.try(&.as_s?) || next
+        def models_url : String
+          "models"
+        end
 
-          created_at = nil
-          if release_date = caps.release_date_for(model_id)
-            created_at = Model::Info.to_time(JSON::Any.new(release_date))
+        def parse_list_models_response(response : Transport::Response, slug : String) : Array(Model)
+          json_list(Support::JSONValue.dig?(response.body, "data")).map do |entry|
+            model_data = entry.as_h? || {} of String => JSON::Any
+            model_id = Support::JSONValue.string?(model_data["id"]?).to_s
+            flags = model_data["capabilities"]?.try(&.as_h?) || {} of String => JSON::Any
+
+            Model.build(
+              id: model_id,
+              name: model_id,
+              provider: slug,
+              context_window: Support::JSONValue.integer?(model_data["max_context_length"]?),
+              modalities: modalities_from(flags, model_data),
+              capabilities: capabilities_from(flags),
+              metadata: metadata_from(model_data)
+            )
+          end
+        end
+
+        private def capabilities_from(flags : Hash(String, JSON::Any)) : Array(String)
+          CAPABILITY_FLAGS.compact_map { |flag, capability| capability if Support::JSONValue.truthy?(flags[flag]?) }
+        end
+
+        private def modalities_from(flags : Hash(String, JSON::Any),
+                                    model_data : Hash(String, JSON::Any)) : Model::Modalities
+          return Model::Modalities.new(input: %w[text], output: %w[embeddings]) if embedding_model?(model_data)
+          if Support::JSONValue.truthy?(flags["audio_transcription"]?)
+            return Model::Modalities.new(input: %w[audio], output: %w[text])
           end
 
-          metadata = {
-            "object"   => row["object"]? || JSON::Any.new(nil),
-            "owned_by" => row["owned_by"]? || JSON::Any.new(nil),
-          } of String => JSON::Any
+          input = ["text"]
+          input << "image" if Support::JSONValue.truthy?(flags["vision"]?) || Support::JSONValue.truthy?(flags["ocr"]?)
+          output = ["text"]
+          output << "audio" if Support::JSONValue.truthy?(flags["audio_speech"]?)
+          Model::Modalities.new(input: input, output: output)
+        end
 
-          Model::Info.build(
-            id: model_id,
-            name: caps.format_display_name(model_id),
-            provider: slug,
-            family: caps.model_family(model_id),
-            created_at: created_at,
-            context_window: caps.context_window_for(model_id),
-            max_output_tokens: caps.max_tokens_for(model_id),
-            modalities: Model::Modalities.new(caps.modalities_for(model_id)),
-            capabilities: caps.capabilities_for(model_id),
-            pricing: Model::Pricing.new(caps.pricing_for(model_id)),
-            metadata: metadata
-          )
+        private def embedding_model?(model_data : Hash(String, JSON::Any)) : Bool
+          values = [model_data["id"]?, model_data["description"]?] + json_list(model_data["aliases"]?)
+          values.any? { |value| Support::JSONValue.string?(value).to_s.matches?(EMBEDDING_NAME) }
+        end
+
+        private def metadata_from(model_data : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
+          metadata = {} of String => JSON::Any
+          %w[object owned_by description aliases deprecation deprecation_replacement_model].each do |key|
+            value = model_data[key]?
+            next if value.nil?
+
+            raw = value.raw
+            next if raw.nil? || ((raw.is_a?(String) || raw.is_a?(Array) || raw.is_a?(Hash)) && raw.empty?)
+
+            metadata[key] = value
+          end
+          metadata
         end
       end
     end

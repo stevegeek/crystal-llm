@@ -1,0 +1,1 @@
+{"model":"gemini-3.8-flash","input":[{"type":"user_input","content":[{"type":"text","text":"Use the Microsoft Learn MCP search tool to find the Azure Functions overview. Reply briefly."}]}],"stream":false,"store":false,"system_instruction":"","generation_config":{},"tools":[{"type":"mcp_server","name":"microsoft_learn","url":"https://learn.microsoft.com/api/mcp"}]}

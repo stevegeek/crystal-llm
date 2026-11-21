@@ -70,13 +70,13 @@ module CrystalLLM
       # What an event payload may hold.
       #
       # TODO(2.0 port): extend this union as the types events carry are
-      # ported (Chat, Tool, Provider instances, ...). The results of the
+      # ported (Agent, MCP, Task, ...). Chat, Tool, and the results of the
       # standalone operations are in it.
       alias Value = String | Int32 | Int64 | Float64 | Bool | Nil | JSON::Any | Array(String) |
                     Hash(String, JSON::Any) | Tokens | Cost | Model | Accounting::Usage::Owner | Exception |
                     Message | Array(Message) | ToolCall | ToolCall::Collection | Embedding | Moderation | Image |
                     Array(Image) | Video | VideoJob | Speech | Transcription | OCR | Rerank | Judgment | Tokenization |
-                    Tool
+                    Tool | ToolResult | Chat | Thinking::Config | Array(Hash(String, JSON::Any))
 
       # An event payload. The block given to `instrument` may add to it.
       alias Payload = Hash(String, Value)
@@ -123,7 +123,9 @@ module CrystalLLM
       def self.capture_context(*, config : Configuration? = nil) : Array(Context)
         instrumenter = (config || CrystalLLM.config).instrumenter
         candidates = instrumenter ? (@@subscribers | [instrumenter]) : @@subscribers
-        candidates.compact_map(&.capture_context)
+        contexts = [] of Context
+        candidates.each { |candidate| candidate.capture_context.try { |context| contexts << context } }
+        contexts
       end
 
       # Runs the block inside the contexts `capture_context` returned.

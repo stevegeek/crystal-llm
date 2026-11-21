@@ -239,11 +239,25 @@ module CrystalLLM
     # sequential execution, true or a mode name for concurrent execution.
     option tool_concurrency : Bool | String = false
 
-    # TODO(2.0 port): needs Chat::ContextBudget —
-    # `option(:context_budget, nil) { |budget| Chat::ContextBudget.normalize(budget) }`,
-    # the shares of the context window every chat and agent keeps tool results
-    # within (for example `{ per_result: 0.25, per_request: 0.7 }`), normalized
-    # on assignment.
+    # The shares of the context window every chat and agent keeps tool
+    # results within, as `Chat#with_context_budget` takes them. A chat's or
+    # agent's own budget wins, and nil there turns it off. Default: nil (no
+    # budget). Assigning normalizes it, so an unknown option or a share out
+    # of range raises ArgumentError at once.
+    #
+    #     config.context_budget = {per_result: 0.25, per_request: 0.7}
+    @context_budget : Hash(String, JSON::Any)? = nil
+
+    # :ditto:
+    def context_budget : Hash(String, JSON::Any)?
+      @context_budget
+    end
+
+    # :ditto:
+    def context_budget=(budget : Hash | NamedTuple | Nil) : Hash(String, JSON::Any)?
+      @revision += 1
+      @context_budget = Chat::ContextBudget.normalize(budget)
+    end
 
     # Seconds a persisted chat's run may go without progress, or a tool call
     # it runs may take, before another process treats it as crashed and

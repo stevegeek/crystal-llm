@@ -169,6 +169,7 @@ module CrystalLLM
 
           chunk(
             **parse_usage(response.as_h?.try(&.["usage"]?)),
+            reported_cost: usage_reported_cost(response.as_h?.try(&.["usage"]?)),
             model: Support::JSONValue.string?(response.as_h?.try(&.["model"]?)),
             tool_calls: parse_tool_approvals(output, finish_reason: finish_reason),
             finish_reason: finish_reason,

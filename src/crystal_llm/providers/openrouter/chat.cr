@@ -1,199 +1,252 @@
-# ported from lib/ruby_llm/providers/openrouter/chat.rb @ ruby_llm 1.16.0
-#
-# OpenRouter's chat request surface. The only material divergence from OpenAI's
-# render_payload is the thinking config: OpenRouter takes a `reasoning` *object*
-# (`{effort:, max_tokens:, enabled:}`) rather than OpenAI's flat `reasoning_effort`
-# string. Token accounting, parse_completion_response, format_messages/format_role,
-# and build_chunk are inherited unchanged from OpenAI (identical wire shapes).
-#
-# Divergences from ruby_llm's openrouter/chat.rb:
-# - matches the completion pipeline hook signature, including `tool_prefs`: unlike the
-#   header note this replaces, `tool_prefs` is NOT deferred — `render_payload` (below)
-#   reads it and emits `tool_choice` (`build_tool_choice(choice)`) / `parallel_tool_calls`
-#   (`calls == "many"`) the same way OpenAI does. Returns `Hash(String, JSON::Any)`.
-# - `schema` is a `JSON::Any?` envelope (`{name, schema, strict}`); ruby_llm deep-dups
-#   the schema and deletes a nested `strict` before re-wrapping. The port copies the
-#   schema map and drops a top-level "strict" key the same way.
-# - `build_reasoning` reads a `Thinking::Config` (`.effort`/`.budget`); Crystal's
-#   Config always responds, so the Ruby `respond_to?` guards collapse to nil-checks.
-# - thinking text/signature extraction into the Message IS wired here. OpenRouter's
-#   reasoning shape differs from OpenAI's: a message carries either a `reasoning`
-#   String or a `reasoning_details` array (`reasoning.text`/`reasoning.summary`/
-#   `reasoning.encrypted` entries). `parse_completion_response` itself is NOT
-#   overridden — it's inherited from OpenAI unchanged (see above) and calls the
-#   `extract_thinking_text`/`extract_thinking_signature` hooks polymorphically; THIS
-#   file overrides those two hooks (to read OpenRouter's shape) plus `format_thinking`
-#   (to re-emit `reasoning_details` on outbound assistant messages, via the inherited
-#   OpenAI `format_messages`).
+# ported from lib/ruby_llm/providers/openrouter/chat.rb @ ruby_llm 2.2.3
 require "json"
-require "../openai"
-require "../openrouter"
 
 module CrystalLLM
   module Providers
-    class OpenRouter < OpenAI
-      def render_payload(messages : Array(Message), tools : Hash(String, Tool),
-                         temperature : Float64?, model : Model::Info,
-                         stream : Bool = false, schema : JSON::Any? = nil,
-                         thinking : Thinking::Config? = nil,
-                         tool_prefs : Hash(String, String?)? = nil) : Hash(String, JSON::Any)
-        prefs = tool_prefs || {} of String => String?
-        payload = {
-          "model"    => JSON::Any.new(model.id),
-          "messages" => JSON::Any.new(format_messages(messages)),
-          "stream"   => JSON::Any.new(stream),
-        } of String => JSON::Any
-
-        payload["temperature"] = JSON::Any.new(temperature) unless temperature.nil?
-
-        unless tools.empty?
-          payload["tools"] = JSON::Any.new(tools.map { |_, tool| tool_for(tool) })
-          if choice = prefs["choice"]?
-            payload["tool_choice"] = build_tool_choice(choice)
-          end
-          unless (calls = prefs["calls"]?).nil?
-            payload["parallel_tool_calls"] = JSON::Any.new(calls == "many")
-          end
-        end
-
-        if schema && (schema_hash = schema.as_h?)
-          schema_def = schema_hash["schema"]?
-          json_schema = {
-            "name"   => schema_hash["name"]? || JSON::Any.new(nil),
-            "schema" => strip_strict(schema_def),
-            "strict" => schema_hash["strict"]? || JSON::Any.new(nil),
-          } of String => JSON::Any
-          payload["response_format"] = JSON::Any.new({
-            "type"        => JSON::Any.new("json_schema"),
-            "json_schema" => JSON::Any.new(json_schema),
-          } of String => JSON::Any)
-        end
-
-        if reasoning = build_reasoning(thinking)
-          payload["reasoning"] = reasoning
-        end
-
-        if stream
-          payload["stream_options"] = JSON::Any.new({"include_usage" => JSON::Any.new(true)} of String => JSON::Any)
-        end
-
-        payload
-      end
-
-      # ruby_llm deep-dups the schema and deletes a nested `strict` (so the canonical
-      # strict flag lives only in the json_schema envelope). Mirrors that by copying
-      # the schema map (if it is one) and dropping a top-level "strict" key.
-      private def strip_strict(schema_def : JSON::Any?) : JSON::Any
-        return JSON::Any.new(nil) if schema_def.nil?
-        if h = schema_def.as_h?
-          copy = h.dup
-          copy.delete("strict")
-          return JSON::Any.new(copy)
-        end
-        schema_def
-      end
-
-      # Builds OpenRouter's `reasoning` object from a Thinking::Config, or nil when
-      # thinking is disabled. effort/max_tokens map straight through; an enabled
-      # config with neither falls back to `{enabled: true}`.
-      def build_reasoning(thinking : Thinking::Config?) : JSON::Any?
-        return nil unless thinking && thinking.enabled?
-
-        reasoning = {} of String => JSON::Any
-        if effort = thinking.effort
-          reasoning["effort"] = JSON::Any.new(effort)
-        end
-        if budget = thinking.budget
-          reasoning["max_tokens"] = JSON::Any.new(budget)
-        end
-        reasoning["enabled"] = JSON::Any.new(true) if reasoning.empty?
-        JSON::Any.new(reasoning)
-      end
-
-      # ---- inbound thinking extraction (OpenRouter reasoning shape) ----
+    class OpenRouter < Provider
+      # Chat methods of the OpenRouter API integration.
       #
-      # These override the OpenAI base helpers (which the inherited
-      # `parse_completion_response` calls), so the round-trip reads OpenRouter's
-      # `reasoning` String / `reasoning_details` array rather than OpenAI's
-      # `reasoning_content` keys. ruby_llm: openrouter/chat.rb#extract_thinking_*.
+      # Divergences from ruby_llm:
+      # - The helpers are private methods of the protocol that includes the
+      #   module, with the signatures of the Chat Completions helpers they
+      #   replace.
+      # - A caching policy that is not a Hash of options carries none.
+      module Chat
+        OPENROUTER_INLINE_FILE_THRESHOLD = 50 * 1024 * 1024
+        CACHE_CONTROL_TYPE               = "ephemeral"
+        PROMPT_CACHE_OPTIONS             = %w[ttl]
+        COMPACTION_PLUGIN_ID             = "context-compression"
 
-      # `reasoning` String wins; otherwise join `reasoning.text`/`reasoning.summary`
-      # entries from `reasoning_details`. nil when empty.
-      def extract_thinking_text(message_data : Hash(String, JSON::Any)) : String?
-        if reasoning = message_data["reasoning"]?.try(&.as_s?)
-          return reasoning
+        def apply_end_user(payload : Protocol::Payload, identifier : String) : Protocol::Payload
+          payload.merge({"user" => JSON::Any.new(identifier)})
         end
 
-        details = message_data["reasoning_details"]?.try(&.as_a?)
-        return nil unless details
+        # OpenRouter compacts through its context-compression plugin, which
+        # drops messages from the middle of the conversation once the prompt
+        # would overflow the model's context window. It summarizes nothing
+        # and takes no threshold of its own, so the portable options have
+        # nowhere to go.
+        def apply_compaction(payload : Protocol::Payload, compaction : Protocol::Payload) : Protocol::Payload
+          log_ignored_compaction_options(compaction)
+          plugins = json_list(payload["plugins"]?) + [json_value({id: COMPACTION_PLUGIN_ID})]
+          payload.merge({"plugins" => JSON::Any.new(plugins)})
+        end
 
-        text = String.build do |io|
-          details.each do |detail_any|
-            detail = detail_any.as_h? || next
-            case detail["type"]?.try(&.as_s?)
+        def supported_attachment?(attachment : Attachment) : Bool
+          OpenRouter::Media.supported_attachment?(attachment)
+        end
+
+        def render_payload(messages : Array(Message), *, tools : Protocol::ToolSet, temperature : Float64?,
+                           model : Model, stream : Bool = false, max_output_tokens : Int64? = nil,
+                           schema : Protocol::Payload? = nil, thinking : Thinking::Config? = nil,
+                           citations : Bool = false, caching : Protocol::Caching = nil,
+                           tool_prefs : Protocol::Payload? = nil) : Protocol::Payload
+          payload = super
+          payload.delete("reasoning_effort")
+          strip_schema_strict(payload)
+          if tool_prefs.try(&.["choice"]?).try(&.as_s?) == "none"
+            payload.delete("tools")
+            payload.delete("parallel_tool_calls")
+          end
+
+          reasoning = build_reasoning(thinking)
+          payload["reasoning"] = JSON::Any.new(reasoning) if reasoning
+          payload["cache_control"] = JSON::Any.new(prompt_cache_control(caching)) if caching
+          payload
+        end
+
+        private def log_ignored_compaction_options(compaction : Protocol::Payload) : Nil
+          return if compaction.empty?
+
+          CrystalLLM.logger.debug do
+            "#{@provider.name} compresses context at the model's own limit, dropping #{compaction.to_json}"
+          end
+        end
+
+        private def render_content(
+          content : String?, attachments : Array(Attachment) = [] of Attachment,
+        ) : Protocols::ChatCompletions::Media::Content
+          OpenRouter::Media.render_content(content, attachments)
+        end
+
+        private def strip_schema_strict(payload : Protocol::Payload) : Nil
+          json_schema = Support::JSONValue.dig?(payload, "response_format", "json_schema").try(&.as_h?)
+          schema_def = json_schema.try(&.["schema"]?).try(&.as_h?)
+          return unless json_schema && schema_def
+
+          schema_def = Support::Utils.deep_dup(schema_def)
+          schema_def.delete("strict")
+          json_schema["schema"] = JSON::Any.new(schema_def)
+        end
+
+        private def build_reasoning(thinking : Thinking::Config?) : Protocol::Payload?
+          return nil unless thinking && thinking.enabled?
+
+          reasoning = Protocol::Payload.new
+          thinking.effort.try { |effort| reasoning["effort"] = JSON::Any.new(effort) }
+          thinking.budget.try { |budget| reasoning["max_tokens"] = JSON::Any.new(budget) }
+          add_reasoning_toggle(reasoning, thinking)
+          reasoning["enabled"] = JSON::Any.new(true) if reasoning.empty?
+          reasoning
+        end
+
+        private def add_reasoning_toggle(reasoning : Protocol::Payload, thinking : Thinking::Config) : Nil
+          enabled = thinking.enabled
+          return if enabled.nil?
+
+          reasoning["enabled"] = JSON::Any.new(enabled)
+        end
+
+        private def render_thinking(msg : Message) : Protocol::Payload
+          payload = Protocol::Payload.new
+          return payload unless msg.role == "assistant"
+
+          raw_reasoning = msg.raw_reasoning
+          if raw_reasoning && raw_reasoning.as_a?
+            payload["reasoning_details"] = raw_reasoning
+            return payload
+          end
+
+          thinking = msg.thinking
+          return payload unless thinking && producer_slug(msg) == @provider.slug
+
+          detail = reasoning_detail(thinking)
+          payload["reasoning_details"] = json_value([detail]) if detail
+          payload
+        end
+
+        private def reasoning_detail(thinking : Thinking) : Protocol::Payload?
+          if text = thinking.text
+            compact(json(type: "reasoning.text", text: text, signature: thinking.signature))
+          elsif signature = thinking.signature
+            json(type: "reasoning.encrypted", data: signature)
+          end
+        end
+
+        private def render_message_content(
+          msg : Message, *, caching : Protocol::Caching = nil,
+        ) : Protocols::ChatCompletions::Media::Content
+          content = super
+          return content unless caching != false && msg.cache_until_here?
+
+          inject_cache_control(content, caching: caching, ttl: msg.cache_ttl)
+        end
+
+        private def inject_cache_control(content : Protocols::ChatCompletions::Media::Content, *,
+                                         caching : Protocol::Caching = nil,
+                                         ttl : Message::CacheTTL? = nil) : Array(JSON::Any)
+          blocks = content.is_a?(Array) ? content.dup : [json_value({type: "text", text: content})]
+          return blocks if blocks.empty?
+
+          last = blocks.last.as_h?
+          return blocks unless last
+          return blocks if Support::JSONValue.truthy?(last["cache_control"]?)
+
+          blocks[-1] = JSON::Any.new(
+            last.merge({"cache_control" => JSON::Any.new(prompt_cache_control(caching, ttl: ttl))}))
+          blocks
+        end
+
+        private def prompt_cache_control(caching : Protocol::Caching = nil, *,
+                                         ttl : Message::CacheTTL? = nil) : Protocol::Payload
+          options = prompt_cache_options(caching)
+
+          control = json(type: CACHE_CONTROL_TYPE)
+          if ttl
+            control["ttl"] = JSON::Any.new(Protocol::CacheLifetime.render(ttl))
+          elsif option = truthy_value(options["ttl"]?)
+            control["ttl"] = JSON::Any.new(render_cache_lifetime(option))
+          end
+          control
+        end
+
+        private def prompt_cache_options(caching : Protocol::Caching) : Protocol::Payload
+          return Protocol::Payload.new unless caching.is_a?(Hash)
+
+          unsupported = caching.keys - PROMPT_CACHE_OPTIONS
+          return caching if unsupported.empty?
+
+          raise ArgumentError.new(
+            "OpenRouter prompt caching accepts :ttl, got #{format_cache_option_keys(unsupported)}")
+        end
+
+        private def cache_option_names : Array(String)?
+          PROMPT_CACHE_OPTIONS
+        end
+
+        private def openai_prompt_caching? : Bool
+          false
+        end
+
+        private def reported_cost(usage : Hash(String, JSON::Any)) : Float64?
+          cost = Support::JSONValue.float?(usage["cost"]?)
+          return nil unless cost
+
+          if Support::JSONValue.truthy?(usage["is_byok"]?)
+            cost += Support::JSONValue.float?(
+              Support::JSONValue.dig?(usage, "cost_details", "upstream_inference_cost")) || 0.0
+          end
+          cost
+        end
+
+        private def provider_file_references? : Bool
+          true
+        end
+
+        private def provider_file_upload_options(attachment : Attachment) : Protocol::Payload
+          Protocol::Payload.new
+        end
+
+        private def default_large_file_upload_threshold : Float64
+          OPENROUTER_INLINE_FILE_THRESHOLD.to_f64
+        end
+
+        private def provider_file_attachable?(attachment : Attachment) : Bool
+          attachment.pdf?
+        end
+
+        private def parse_thinking_text(message_data : Hash(String, JSON::Any)) : String?
+          if candidate = message_data["reasoning"]?.try(&.as_s?)
+            return candidate
+          end
+
+          details = message_data["reasoning_details"]?.try(&.as_a?)
+          return nil unless details
+
+          text = details.compact_map do |detail|
+            case Support::JSONValue.dig?(detail, "type").try(&.as_s?)
             when "reasoning.text"
-              io << (detail["text"]?.try(&.as_s?) || "")
+              Support::JSONValue.string?(Support::JSONValue.dig?(detail, "text"))
             when "reasoning.summary"
-              io << (detail["summary"]?.try(&.as_s?) || "")
+              Support::JSONValue.string?(Support::JSONValue.dig?(detail, "summary"))
             end
-          end
-        end
-        text.empty? ? nil : text
-      end
+          end.join
 
-      # The first String `signature` in `reasoning_details`, else the `data` of a
-      # `reasoning.encrypted` entry.
-      def extract_thinking_signature(message_data : Hash(String, JSON::Any)) : String?
-        details = message_data["reasoning_details"]?.try(&.as_a?)
-        return nil unless details
-
-        details.each do |detail_any|
-          detail = detail_any.as_h? || next
-          if sig = detail["signature"]?.try(&.as_s?)
-            return sig
-          end
+          text.empty? ? nil : text
         end
 
-        details.each do |detail_any|
-          detail = detail_any.as_h? || next
-          next unless detail["type"]?.try(&.as_s?) == "reasoning.encrypted"
-          if data = detail["data"]?.try(&.as_s?)
-            return data
-          end
-        end
-        nil
-      end
+        private def parse_thinking_signature(message_data : Hash(String, JSON::Any)) : String?
+          details = message_data["reasoning_details"]?.try(&.as_a?)
+          return nil unless details
 
-      # ---- outbound thinking (reasoning_details on assistant messages) ----
-      #
-      # Overrides OpenAI's `format_thinking` (called by the inherited
-      # `format_messages`): OpenRouter re-emits reasoning as a `reasoning_details`
-      # array, not the `reasoning`/`reasoning_content` keys. ruby_llm:
-      # openrouter/chat.rb#format_thinking.
-      def format_thinking(msg : Message) : Hash(String, JSON::Any)
-        result = {} of String => JSON::Any
-        thinking = msg.thinking
-        return result unless thinking && msg.role.assistant?
+          signature = details.compact_map { |detail| Support::JSONValue.dig?(detail, "signature").try(&.as_s?) }.first?
+          return signature if signature
 
-        details = [] of JSON::Any
-        if text = thinking.text
-          entry = {
-            "type" => JSON::Any.new("reasoning.text"),
-            "text" => JSON::Any.new(text),
-          } of String => JSON::Any
-          if sig = thinking.signature
-            entry["signature"] = JSON::Any.new(sig)
+          details.each do |detail|
+            next unless Support::JSONValue.dig?(detail, "type").try(&.as_s?) == "reasoning.encrypted"
+
+            data = Support::JSONValue.dig?(detail, "data").try(&.as_s?)
+            return data if data
           end
-          details << JSON::Any.new(entry)
-        elsif sig = thinking.signature
-          details << JSON::Any.new({
-            "type" => JSON::Any.new("reasoning.encrypted"),
-            "data" => JSON::Any.new(sig),
-          } of String => JSON::Any)
+          nil
         end
 
-        result["reasoning_details"] = JSON::Any.new(details) unless details.empty?
-        result
+        # OpenRouter requires the reasoning_details array back untouched for
+        # signed reasoning to survive multi-turn tool calls.
+        private def parse_raw_reasoning(message_data : Hash(String, JSON::Any)) : JSON::Any?
+          details = message_data["reasoning_details"]?
+          details if details && details.as_a?.try { |list| !list.empty? }
+        end
       end
     end
   end

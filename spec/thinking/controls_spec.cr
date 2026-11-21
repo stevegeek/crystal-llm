@@ -1,7 +1,7 @@
 require "../spec_helper"
 
-# Ports spec/ruby_llm/thinking/controls_spec.rb @ ruby_llm 2.2.3. The Anthropic, Bedrock,
-# and Vertex AI off controls return with those providers; a spec provider stands in.
+# Ports spec/ruby_llm/thinking/controls_spec.rb @ ruby_llm 2.2.3. The Anthropic and Bedrock
+# off controls return with those providers; a spec provider stands in.
 
 # A provider whose models turn thinking off with a control of their own.
 class SpecThinkingProvider < CrystalLLM::Provider
@@ -32,6 +32,14 @@ describe CrystalLLM::Thinking::Controls do
 
       CrystalLLM::Thinking::Controls.new(model).disable.should eq(options(%({"enabled": false})))
       CrystalLLM::Thinking::Config.disabled.resolve(model).not_nil!.enabled.should be_false
+    end
+
+    it "uses the same off control on Vertex AI" do
+      CrystalLLM::Provider.register :vertexai, CrystalLLM::Providers::VertexAI
+      vertex = reasoning_model("claude-sonnet-5-5", "vertexai",
+        %([{"type": "effort", "values": ["low", "medium", "high", "xhigh", "max"]}]))
+
+      CrystalLLM::Thinking::Controls.new(vertex).disable.should eq(options(%({"enabled": false})))
     end
 
     it "still raises when neither the registry nor the provider exposes an off control" do

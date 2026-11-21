@@ -1,112 +1,98 @@
-# ported from lib/ruby_llm/providers/perplexity.rb (+ perplexity/{chat,models,capabilities,media}.rb) @ ruby_llm 1.16.0
-#
-# Perplexity (Sonar) is an OpenAI-compatible chat provider. ruby_llm models it as
-# `Perplexity < OpenAI` including Perplexity::{Chat,Models}; the Crystal port keeps
-# that shape — `Providers::Perplexity < Providers::OpenAI` reopened in sections
-# (perplexity/{chat,models,capabilities}.cr) and inheriting everything else from
-# OpenAI (render_payload, parse_completion_response, build_chunk, tools, streaming,
-# temperature, the token accounting). Only what genuinely differs is overridden:
-# api_base, headers, configuration_requirements/options, capabilities, the static
-# model list, and the HTML-aware parse_error.
-#
-# DEFERRED (per task scope — CHAT path only):
-# - Embeddings / image / moderation / transcription provider methods: Perplexity
-#   inherits none of those from OpenAI's deferred set; nothing extra to port.
-#
-# NOTE: this comment previously claimed attachment media formatting
-# (perplexity/media.rb) was deferred; it is not — see perplexity/media.cr, which
-# fully ports format_document / file_url parts / SUPPORTED_DOCUMENT_EXTENSIONS /
-# format_text_attachment (including the ruby_llm 1.16.0 / 329cfe4f "keep text
-# attachments as text" fix).
-#
-# Divergences:
-# - format_messages: ruby_llm's Perplexity::Chat#format_messages re-implements the
-#   OpenAI message map only to splice in `format_content` (its media variant) plus
-#   `OpenAI::Chat.format_thinking`. In this port both pieces are already covered by
-#   inheritance: `format_content` is a normal virtual method Perplexity overrides
-#   (perplexity/media.cr), and `format_thinking` lives once in openai/chat.cr and
-#   is called by the inherited `format_messages` — so re-implementing
-#   `format_messages` here would be byte-identical to the inherited
-#   OpenAI#format_messages. We therefore inherit it rather than copy it — same
-#   wire output, less drift. Documented + returned as a divergence.
-# - format_role: ruby_llm's Perplexity::Chat#format_role is `role.to_s` (no
-#   system->developer remap; Perplexity has no developer role). Overridden here to
-#   the plain downcased role string (OpenAI's remap keys off openai_use_system_role,
-#   which Perplexity never sets).
-require "json"
-require "./openai"
-require "../provider"
-require "../provider_completion"
-require "../configuration"
-require "../message"
-require "../model/info"
+# ported from lib/ruby_llm/providers/perplexity.rb @ ruby_llm 2.2.3
+require "../protocols/chat_completions"
+require "../protocols/responses"
+require "../protocols/perplexity/agent"
+require "../protocols/perplexity/batches"
+require "../protocols/perplexity/files"
+require "../protocols/perplexity/router"
+require "./perplexity/chat"
+require "./perplexity/embeddings"
+require "./perplexity/media"
+require "./perplexity/models"
+
+# The options `register` defines at runtime in ruby_llm.
+class CrystalLLM::Configuration
+  nilable_string_option perplexity_api_key
+  nilable_string_option perplexity_api_base
+  nilable_string_option perplexity_protocol
+end
 
 module CrystalLLM
-  # Reopen Configuration to register Perplexity's provider options (the Crystal
-  # analog of ruby_llm's `register_provider_options` — each provider file adds typed
-  # `property`s at compile time; see PORTING.md "register_provider_options pattern").
-  class Configuration
-    nilable_string_option perplexity_api_key
-    # ruby_llm bf152ec8: lets a proxy/gateway/private endpoint stand in for the
-    # default Perplexity host (consulted by `api_base` below).
-    nilable_string_option perplexity_api_base
-  end
-
   module Providers
-    # Perplexity (Sonar) API integration — OpenAI-compatible chat. See file header.
-    class Perplexity < OpenAI
+    # Perplexity API integration.
+    class Perplexity < Provider
+      # Perplexity's dialect of the Chat Completions API.
+      class ChatCompletions < Protocols::ChatCompletions
+        include Providers::Perplexity::Chat
+        include Providers::Perplexity::Embeddings
+        include Providers::Perplexity::Models
+      end
+
+      protocol :chat_completions, Perplexity::ChatCompletions
+      protocol :router_chat_completions, Protocols::Perplexity::Router
+      protocol :files, Protocols::Perplexity::Files
+      protocol :agent_responses, Protocols::Perplexity::Agent, batches: Protocols::Perplexity::Batches
+
       def api_base : String
-        @config.perplexity_api_base || "https://api.perplexity.ai"
+        configured_api_base("perplexity_api_base", "https://api.perplexity.ai",
+          endpoints: /\/(?:chat\/completions|v1\/agent|v1\/embeddings)\z/)
+      end
+
+      # Chat runs on the Agent API. Embeddings and the model listing stay on
+      # the endpoints the Chat Completions dialect knows.
+      def protocol_for(model : Model?, request : Request) : Protocol.class
+        request.operation ? super : fetch_protocol("agent_responses")
+      end
+
+      # :nodoc:
+      def agent_url : String
+        "#{api_base.rchop('/').rchop("/v1")}/v1/agent"
+      end
+
+      # :nodoc:
+      def router_url(operation : String) : String
+        "#{api_base.rchop('/').rchop("/router/v1")}/router/v1/#{operation}"
       end
 
       def headers : Hash(String, String)
-        h = {} of String => String
-        if key = @config.perplexity_api_key
-          h["Authorization"] = "Bearer #{key}"
+        {
+          "Authorization" => "Bearer #{@config.perplexity_api_key}",
+          "Content-Type"  => "application/json",
+        }
+      end
+
+      def parse_error(response : Transport::Response) : String?
+        body = parse_error_body(response)
+        return unless body
+
+        # Perplexity returns HTML for auth errors.
+        text = body.as_s?
+        if text && text.includes?("<html>") && text.includes?("<title>")
+          if title_match = text.match(/<title>(.+?)<\/title>/)
+            return title_match[1].sub(/^\d+\s+/, "")
+          end
         end
-        h["Content-Type"] = "application/json"
-        h
+        super
       end
 
-      # ruby_llm Perplexity::Chat#format_role: plain `role.to_s` (no developer remap).
-      def format_role(role : Role) : String
-        role.to_s.downcase
-      end
-
-      def self.capabilities : CrystalLLM::Capabilities.class
-        Capabilities
-      end
-
-      def self.configuration_requirements : Array(String)
-        ["perplexity_api_key"]
+      # :nodoc:
+      def self.models_dev_provider_ids : Array(String)
+        %w[perplexity perplexity-agent]
       end
 
       def self.configuration_options : Array(String)
         %w[perplexity_api_key perplexity_api_base]
       end
 
-      # Perplexity returns HTML (not JSON) for auth errors; pull the <title> text and
-      # strip a leading status code, else fall back to the JSON-aware base extractor.
-      def parse_error(response : Crest::Response) : String?
-        body = response.body
-        return nil if body.empty?
+      def self.configuration_requirements : Array(String)
+        %w[perplexity_api_key]
+      end
 
-        if body.includes?("<html>") && body.includes?("<title>")
-          if match = body.match(/<title>(.+?)<\/title>/)
-            message = match[1]
-            return message.sub(/^\d+\s+/, "")
-          end
-        end
-
-        super
+      private def batch_protocol : Protocol.class
+        batch_protocol_for_name("agent_responses") || super
       end
     end
   end
+
+  Provider.register :perplexity, Providers::Perplexity
 end
-
-require "./perplexity/media"
-require "./perplexity/capabilities"
-require "./perplexity/models"
-
-# Register the provider (ruby_llm: `RubyLLM::Provider.register('perplexity', ...)`).
-CrystalLLM::Provider.register("perplexity", CrystalLLM::Providers::Perplexity)

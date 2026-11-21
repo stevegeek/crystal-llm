@@ -68,7 +68,6 @@ require "./crystal_llm/input_required_error"
 require "./crystal_llm/tool"
 require "./crystal_llm/tools/provider_tools"
 require "./crystal_llm/tools/search"
-require "./crystal_llm/forward_declarations"
 require "./crystal_llm/protocol"
 require "./crystal_llm/provider"
 require "./crystal_llm/accounting/operation"
@@ -78,6 +77,11 @@ require "./crystal_llm/chat/tool_call_state"
 require "./crystal_llm/chat/tool_concurrency"
 require "./crystal_llm/chat/tool_search"
 require "./crystal_llm/chat/tool_sequences"
+require "./crystal_llm/chat"
+require "./crystal_llm/chat/typed_schema"
+require "./crystal_llm/context"
+require "./crystal_llm/workflow"
+require "./crystal_llm/prompt"
 require "./crystal_llm/embedding"
 require "./crystal_llm/embedding_request"
 require "./crystal_llm/moderation"
@@ -105,6 +109,38 @@ require "./crystal_llm/protocols/openai/files"
 require "./crystal_llm/protocols/responses"
 require "./crystal_llm/protocols/openai/decisions"
 require "./crystal_llm/providers/openai"
+require "./crystal_llm/protocols/anthropic"
+require "./crystal_llm/providers/anthropic"
+require "./crystal_llm/protocols/gemini"
+require "./crystal_llm/protocols/interactions"
+require "./crystal_llm/providers/gemini"
+require "./crystal_llm/providers/mistral"
+require "./crystal_llm/providers/vertexai"
+require "./crystal_llm/providers/azure"
+require "./crystal_llm/providers/openrouter"
+require "./crystal_llm/providers/xai"
+require "./crystal_llm/providers/cohere"
+require "./crystal_llm/providers/deepgram"
+require "./crystal_llm/providers/elevenlabs"
+require "./crystal_llm/protocols/system_one"
+require "./crystal_llm/providers/typesafe"
+require "./crystal_llm/providers/hetzner"
+require "./crystal_llm/providers/ollama"
+require "./crystal_llm/providers/ollama_cloud"
+require "./crystal_llm/providers/deepseek"
+require "./crystal_llm/providers/gpustack"
+require "./crystal_llm/providers/meta"
+require "./crystal_llm/providers/moonshot"
+require "./crystal_llm/providers/zai"
+require "./crystal_llm/providers/perplexity"
+require "./crystal_llm/providers/minimax"
+require "./crystal_llm/protocols/converse"
+require "./crystal_llm/protocols/invoke_model"
+require "./crystal_llm/protocols/bedrock/files"
+require "./crystal_llm/protocols/bedrock/guardrails"
+require "./crystal_llm/protocols/bedrock/rerank"
+require "./crystal_llm/protocols/bedrock/async_videos"
+require "./crystal_llm/providers/bedrock"
 
 module CrystalLLM
   @@config : Configuration? = nil
@@ -361,21 +397,96 @@ module CrystalLLM
     CachedContent.create(content, **options)
   end
 
+  # Returns a Context, an isolated set of configuration overrides.
+  # Duplicates the global configuration and yields the copy if a block is
+  # given. The context offers the same entry points as the top-level
+  # CrystalLLM module (`Context#chat`, `Context#embed`, and so on) using its
+  # own configuration.
+  #
+  #     context = CrystalLLM.context do |config|
+  #       config.openai_api_key = "sk-customer-specific-key"
+  #     end
+  #     context.chat.ask "Hello"
+  def self.context : Context
+    Context.new(config.dup)
+  end
+
+  # :ditto:
+  def self.context(& : Configuration ->) : Context
+    context_config = config.dup
+    yield context_config
+    Context.new(context_config)
+  end
+
+  # Runs ordinary Crystal code as a named, instrumented workflow. Every
+  # CrystalLLM event emitted inside the block includes the workflow ID and
+  # name. Wrap meaningful regions with `Workflow#step` to add step
+  # correlation.
+  #
+  #     CrystalLLM.workflow("Write article", id: "article-42") do |workflow|
+  #       notes = workflow.step("Research") { researcher.ask(topic).content }
+  #       workflow.step("Draft") { writer.ask(notes).content }
+  #     end
+  #
+  # If *id* is omitted, CrystalLLM generates one. Pass *metadata* to attach
+  # application data to every nested event as "workflow_metadata".
+  # Workflows may nest; an inner workflow keeps its own identity and records
+  # its parent as "workflow_parent_id". A usage ledger stores the workflow
+  # and step of every attempt inside the block. The block's return value is
+  # returned unchanged.
+  def self.workflow(name, *, id = nil, metadata = nil, &block : Workflow -> T) : T forall T
+    Workflow.new(name, id: id, metadata: metadata, config: config).run(&block)
+  end
+
+  # Creates a Chat conversation. Arguments are forwarded to `Chat.new`:
+  # *model*, *provider*, *protocol*, *assume_model_exists*, and *context*.
+  # With no arguments, uses the configured default model.
+  #
+  #     chat = CrystalLLM.chat
+  #     chat.ask "What is the capital of France?"
+  #
+  #     chat = CrystalLLM.chat(model: "claude-sonnet-5")
+  def self.chat(**options) : Chat
+    Chat.new(**options)
+  end
+
+  # Counts the tokens *text* would consume as a single user message, without
+  # requesting a completion. Builds a minimal Chat and delegates to
+  # `Chat#count_tokens`.
+  #
+  #     CrystalLLM.count_tokens("What is the capital of France?", model: "claude-haiku-4-5")
+  def self.count_tokens(text : String, *, model : String? = nil, provider : String | Symbol | Nil = nil) : Int64
+    chat(model: model, provider: provider).count_tokens(text)
+  end
+
+  # Renders the ECR prompt template *name* and returns the result as a
+  # String. The name resolves to a `.txt.ecr` file under the prompt roots
+  # (`app/prompts` by default). Keyword arguments become locals in the
+  # template. See `Prompt`.
+  #
+  #     instructions = CrystalLLM.render_prompt("support/instructions", product_name: "BillingHub")
+  #     chat.with_instructions(instructions)
+  #
+  # Raises PromptNotFoundError if the template file does not exist.
+  macro render_prompt(_prompt_name, **locals)
+    ::CrystalLLM::Prompt.render({{ _prompt_name }}{% unless locals.empty? %}, {{ locals.double_splat }}{% end %})
+  end
+
+  # Returns the registered provider classes.
+  #
+  #     CrystalLLM.providers.map(&.slug)
+  #     # => ["anthropic", "azure", "bedrock", ...]
+  def self.providers : Array(Provider.class)
+    Provider.providers.values
+  end
+
   # TODO(2.0 port): restore when their subjects are ported — the rest of
   # ruby_llm.rb's module-level entry points, each a one-line delegation:
   #
-  #   context { |config| }   -> Context.new(config.dup), yielding the copy first
-  #   workflow(name, id:, metadata:) { |workflow| } -> Workflow.new(...).run
-  #   chat(...)              -> Chat.new(...)
-  #   count_tokens(text, model:, provider:) -> chat(...).count_tokens(text)
-  #   render_prompt(name, **locals) -> Prompt.render(name, **locals)
   #   mcp(...)               -> MCP.define(...).new
   #   judge(...)             -> Judge.judge(...)
   #   sandbox                -> Sandbox.resolve(config.sandbox, backend: config.sandbox_backend)
-  #   providers              -> Provider.providers.values
   #
-  # and the provider registrations (`Provider.register :openai, Providers::OpenAI`,
-  # ...), which each provider file performs when it is required. The 1.16.0
-  # versions of chat/models/providers/context live in the unrequired
-  # `crystal_llm/facade.cr` and `crystal_llm/provider_media.cr`.
+  # The provider registrations (`Provider.register :openai, Providers::OpenAI`,
+  # ...) are performed by each provider file when it is required.
 end

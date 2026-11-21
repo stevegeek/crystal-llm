@@ -38,6 +38,13 @@ describe CrystalLLM::Chat::ToolCallIds do
     first.tool_calls.first.id.to_s.size.should eq(64)
   end
 
+  it "hashes an integer part as ruby_llm does, unquoted" do
+    assigned = CrystalLLM::Chat::ToolCallIds.new(namespace: ["fake", "batch_1", 0]).assign(assistant(call("call_1")))
+
+    # Digest::SHA256.hexdigest(JSON.generate(["fake", "batch_1", 0, "call_1"])) in Ruby.
+    assigned.tool_calls.first.id.should eq(Digest::SHA256.hexdigest(%(["fake","batch_1",0,"call_1"])))
+  end
+
   it "answers the call a result names, by our id or the provider's" do
     ids = CrystalLLM::Chat::ToolCallIds.new
     request = ids.assign(assistant(call("call_1"), call("call_2")))

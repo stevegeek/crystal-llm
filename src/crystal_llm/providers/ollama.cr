@@ -1,99 +1,84 @@
-# ported from lib/ruby_llm/providers/ollama.rb (+ ollama/{chat,models,capabilities,media}.rb) @ ruby_llm 1.16.0
-#
-# Ollama API integration. Ollama exposes an OpenAI-compatible chat/completions
-# surface, so ruby_llm's `Ollama < OpenAI` carries over directly: the Crystal port
-# subclasses `CrystalLLM::Providers::OpenAI` and overrides only what differs
-# (api_base, headers, configuration_*, format_role, the models parser, and the
-# capabilities helper). The OpenAI chat/tools/streaming/temperature hooks are
-# inherited unchanged.
-#
-# Divergences from ruby_llm:
-# - `api_base` is `@config.ollama_api_base` with NO default (it is a configuration
-#   requirement); the provider raises at construction if it is unset.
-# - `headers` emits only `Authorization: Bearer <key>` when `ollama_api_key` is set
-#   (no org/project headers), matching ollama.rb.
-# - `format_role` (ollama/chat.rb's `format_role(role) = role.to_s`) returns the
-#   bare downcased role for every role, including system — Ollama does NOT do
-#   OpenAI's system->developer remap. Overridden here. The rest of `format_messages`
-#   (content via OpenAI::Media, tool_calls, tool_call_id) is inherited from OpenAI.
-# - `parse_list_models_response` (ollama/models.rb) hardcodes family="ollama", a
-#   fixed modalities/capabilities set, and metadata={owned_by}; it does NOT route
-#   through the capabilities registry the way OpenAI's models parser does.
-# - Capabilities: ollama/capabilities.rb defines `supports_tool_choice?` /
-#   `supports_tool_parallel_control?` (both false). The Crystal `Capabilities` base
-#   surface (provider_completion.cr) does not yet include those predicates (tool_prefs
-#   is deferred — see provider_completion.cr); they are ported here as class methods
-#   for when the chat/agent layer wires tool_prefs back in.
-#
-# DEFERRED (per task scope — CHAT path only):
-# - Embeddings / image / moderation / transcription provider methods: Ollama
-#   inherits these from OpenAI, which itself defers them (see openai.cr header).
-# - Attachment media formatting: ollama/media.rb's `format_content`/`format_image`
-#   rich-attachment paths depend on the not-yet-ported Attachment surface
-#   (Attachment#for_llm/#mime_type). Only the text/Raw/Hash content paths needed for
-#   chat are inherited from OpenAI::Media; a Content carrying attachments raises the
-#   same clear "deferred" error as OpenAI (see providers/openai/media.cr).
-# - Hard auth: there is none for Ollama beyond the optional bearer key (no signed
-#   requests), so nothing additional is deferred on the auth axis.
-require "json"
-require "./openai"
+# ported from lib/ruby_llm/providers/ollama.rb @ ruby_llm 2.2.3
+require "../protocols/chat_completions"
+require "../protocols/responses"
+require "../protocols/system_one"
+require "./ollama/chat"
+require "./ollama/embeddings"
+require "./ollama/judgments"
+require "./ollama/media"
+require "./ollama/models"
+require "./ollama/speech"
+
+# The options `register` defines at runtime in ruby_llm.
+class CrystalLLM::Configuration
+  nilable_string_option ollama_api_base
+  nilable_string_option ollama_api_key
+  nilable_string_option ollama_protocol
+end
 
 module CrystalLLM
-  # Reopen Configuration to register Ollama's provider options (the Crystal analog
-  # of ruby_llm's `register_provider_options` — see PORTING.md). Each provider file
-  # adds its typed `property`s at compile time; this is parallel-safe.
-  class Configuration
-    nilable_string_option ollama_api_base
-    nilable_string_option ollama_api_key
-  end
-
   module Providers
-    # Ollama API integration (OpenAI-compatible chat + tools + streaming).
-    class Ollama < OpenAI
+    # Ollama API integration.
+    class Ollama < Provider
+      # Ollama's dialect of the Chat Completions API.
+      class ChatCompletions < Protocols::ChatCompletions
+        include Providers::Ollama::Chat
+        include Providers::Ollama::Embeddings
+        include Providers::Ollama::Media
+        include Providers::Ollama::Models
+        include Providers::Ollama::Speech
+      end
+
+      # Ollama's dialect of the System One API for decision models such as Clef.
+      class SystemOne < Protocols::SystemOne
+        include Providers::Ollama::Judgments
+      end
+
+      # Ollama's stateless Responses API, which serves manual compaction.
+      class Responses < Protocols::Responses
+        include Protocols::Responses::Compaction
+
+        def render_image(image : Attachment, *, image_url : String = image.for_llm,
+                         original_detail : Bool = @provider.original_image_detail?) : Protocols::ChatCompletions::Media::Part
+          super
+        end
+      end
+
+      protocol :chat_completions, Ollama::ChatCompletions
+      protocol :system_one, Ollama::SystemOne
+      protocol :responses, Ollama::Responses
+
       def api_base : String
-        # ruby_llm: `@config.ollama_api_base` (no fallback). `ollama_api_base` is a
-        # configuration requirement, so a configured provider always has it; the
-        # `|| ""` only guards the (unreachable-for-a-configured-provider) nil branch.
-        @config.ollama_api_base || ""
+        configured_api_base("ollama_api_base", example: "http://localhost:11434/v1",
+          endpoints: Protocols::ChatCompletions::ENDPOINT_PATHS)
       end
 
       def headers : Hash(String, String)
-        h = {} of String => String
-        if key = @config.ollama_api_key
-          h["Authorization"] = "Bearer #{key}"
-        end
-        h
-      end
+        key = @config.ollama_api_key
+        return {} of String => String unless key
 
-      # ollama/chat.rb: `format_role(role) = role.to_s` — no OpenAI system->developer
-      # remap. Override OpenAI#format_role to return the bare downcased role.
-      def format_role(role : Role) : String
-        role.to_s.downcase
-      end
-
-      def self.capabilities : CrystalLLM::Capabilities.class
-        Capabilities
-      end
-
-      # ruby_llm: `local? = true`. Kept for parity with the provider surface.
-      def self.local? : Bool
-        true
-      end
-
-      def self.configuration_requirements : Array(String)
-        ["ollama_api_base"]
+        {"Authorization" => "Bearer #{key}"}
       end
 
       def self.configuration_options : Array(String)
         %w[ollama_api_base ollama_api_key]
       end
+
+      def self.configuration_requirements : Array(String)
+        %w[ollama_api_base]
+      end
+
+      def self.local? : Bool
+        true
+      end
+
+      private def resolve_protocol(name : String | Symbol | Nil, model : Model?,
+                                   request : Request = Request.new) : Protocol.class
+        name ||= "system_one" if request.operation == "judge"
+        super
+      end
     end
   end
+
+  Provider.register :ollama, Providers::Ollama
 end
-
-require "./ollama/media"
-require "./ollama/models"
-require "./ollama/capabilities"
-
-# Register the provider (ruby_llm: `RubyLLM::Provider.register('ollama', ...)`).
-CrystalLLM::Provider.register("ollama", CrystalLLM::Providers::Ollama)

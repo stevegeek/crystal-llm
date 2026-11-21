@@ -1,0 +1,54 @@
+event: interaction.created
+data: {"interaction":{"object":"interaction","model":"gemini-3.8-flash"},"event_type":"interaction.created"}
+
+event: interaction.status_update
+data: {"status":"in_progress","event_type":"interaction.status_update"}
+
+event: step.start
+data: {"index":0,"step":{"id":"call_3791705134985701119","signature":"","type":"google_search_call","search_type":"web_search"},"event_type":"step.start"}
+
+event: step.delta
+data: {"index":0,"delta":{"signature":"CAISlwUBaRR9E2ESvgVCMHu8Fw8Ehs3jeYEJYgct13Lb9M33g7vA+zF0YvQKirQR","type":"google_search_call","arguments":{"queries":["latest stable Ruby version","Ruby releases ruby lang org"]}},"event_type":"step.delta"}
+
+event: step.stop
+data: {"index":0,"event_type":"step.stop"}
+
+event: step.start
+data: {"index":1,"step":{"call_id":"call_3791705134985701119","signature":"","type":"google_search_result"},"event_type":"step.start"}
+
+event: step.delta
+data: {"index":1,"delta":{"signature":"CAISzrwBAWkUfRMQ2AaPRunoD6MgcxPrOWlXMg7OihhVynmIbjRSo6746JO2Drf4","type":"google_search_result","result":[{"search_suggestions":"<style>\n.container {\n  align-items: center;\n  border-radius: 8px;\n  display: flex;\n  font-family: Google Sans, Roboto, sans-serif;\n  font-size: 14px;\n  line-height: 20px;\n  padding: 8px 12px;\n}\n.chip {\n  display: inline-block;\n  border: solid 1px;\n  border-radius: 16px;\n  min-width: 14px;\n  padding:"}],"is_error":false},"event_type":"step.delta"}
+
+event: step.stop
+data: {"index":1,"event_type":"step.stop"}
+
+event: step.start
+data: {"index":2,"step":{"type":"thought"},"event_type":"step.start"}
+
+event: step.delta
+data: {"index":2,"delta":{"signature":"EuQCCuECAWkUfROgCjFGGtDqT1xC5p17rOYfgHV5lUrd3ZwYbGZkOwbO0Vk5qJNX","type":"thought_signature"},"event_type":"step.delta"}
+
+event: step.stop
+data: {"index":2,"event_type":"step.stop"}
+
+event: step.start
+data: {"index":3,"step":{"type":"model_output"},"event_type":"step.start"}
+
+event: step.delta
+data: {"index":3,"delta":{"text":"The latest stable version of Ruby is 4.0.9","type":"text"},"event_type":"step.delta"}
+
+event: step.delta
+data: {"index":3,"delta":{"text":".","type":"text"},"event_type":"step.delta"}
+
+event: step.delta
+data: {"index":3,"delta":{"annotations":[{"start_index":0,"end_index":42,"url":"https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQEZirV0eT1M0RgoX2mZSs4jMxJRZn6luNCryuzjH_XNReAw4IoHyz1wvHySds2wQIqdfvGKoVelLTeeepXqLEBWoiiHm1f873lplTn9Z-4h6Yfj9iO2YKrrS4EvXos=","title":"ruby-lang.org","type":"url_citation"},{"start_index":0,"end_index":42,"url":"https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQHy0idLbJtOBAcJphnBpKgBpHOBt_FFm4A2q-PigLaj9HkKrf16B4hBOhCkeDx21PVGBGFHqr2DgNC3EvhDG8nPL1bJ6adFrPa1f5N-f4oahmXMsXwlovq93_xtYvntmAls2r3CxLV1gHBOExl8rDg=","title":"wikipedia.org","type":"url_citation"}],"type":"text_annotation_delta"},"event_type":"step.delta"}
+
+event: step.stop
+data: {"index":3,"event_type":"step.stop"}
+
+event: interaction.completed
+data: {"interaction":{"status":"completed","usage":{"total_tokens":251,"total_input_tokens":96,"input_tokens_by_modality":[{"modality":"text","tokens":96}],"total_cached_tokens":0,"total_output_tokens":27,"total_tool_use_tokens":0,"total_thought_tokens":128,"grounding_tool_count":[{"type":"google_search","count":2}],"initial_input_tokens":96},"created":"2026-11-18T06:34:57Z","updated":"2026-11-18T06:34:57Z","service_tier":"standard","object":"interaction","model":"gemini-3.8-flash"},"event_type":"interaction.completed"}
+
+event: done
+data: [DONE]
+

@@ -1,0 +1,546 @@
+# ported from spec/ruby_llm/protocols/bedrock/{files,guardrails,rerank,async_videos}_spec.rb,
+# spec/ruby_llm/protocols/converse/batches_spec.rb, spec/ruby_llm/protocols/invoke_model/embedding_batches_spec.rb,
+# and the batch examples of spec/ruby_llm/providers/bedrock/anthropic_spec.rb @ ruby_llm 2.2.3
+#
+# S3 is an in-memory store on a local server (`BedrockSpec::S3`), where
+# ruby_llm stubs the aws-sdk-s3 client; the control plane is the same server.
+require "../spec_helper"
+require "../support/bedrock_provider"
+
+private def j(text : String) : JSON::Any
+  BedrockSpec.j(text)
+end
+
+private def h(text : String) : CrystalLLM::Protocol::Payload
+  BedrockSpec.h(text)
+end
+
+private def bedrock(base : String? = nil, *, region : String = "us-east-1") : CrystalLLM::Providers::Bedrock
+  config = BedrockSpec.config(base, region: region, max_retries: 0)
+  config.bedrock_batch_s3_uri = "s3://crystal-llm-test/batches/"
+  config.bedrock_batch_role_arn = "arn:aws:iam::123456789012:role/batch"
+  config.bedrock_guardrail_id = "test-guardrail"
+  config.bedrock_guardrail_version = "1"
+  config.bedrock_video_s3_uri = "s3://crystal-llm-test/videos/out"
+  BedrockSpec.provider(config)
+end
+
+private def job(arn : String, status : String, type : String, model : String, output : String? = nil) : String
+  data = {jobArn: arn, status: status, modelInvocationType: type, modelId: model, jobName: "job"}.to_json
+  output ? JSON.parse(data).as_h.merge({"outputDataConfig" => j({s3OutputDataConfig: {s3Uri: output}}.to_json)}).to_json : data
+end
+
+private CONVERSE_ANSWER = %({"output": {"message": {"role": "assistant", "content": [{"text": "Hi"}]}}, "stopReason": "end_turn",
+  "usage": {"inputTokens": 3, "outputTokens": 1}})
+
+private ANTHROPIC_ANSWER = %({"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-sonnet-5-5",
+  "stop_reason": "end_turn", "content": [{"type": "text", "text": "Hi"}], "usage": {"input_tokens": 3, "output_tokens": 1}})
+
+describe CrystalLLM::Protocols::Bedrock::Files do
+  it "puts the file under the configured prefix, or an explicit destination and content type" do
+    s3 = BedrockSpec::S3.new
+    BedrockSpec.with_s3(s3, BedrockSpec.json_handler("{}")) do |_base, _requests|
+      provider = bedrock
+      file = provider.upload_file(IO::Memory.new(%({"a":1})), filename: "batch.jsonl")
+
+      file.uri.to_s.should match(/\As3:\/\/crystal-llm-test\/batches\/crystal_llm_uploads\/[0-9a-f]{16}\/batch\.jsonl\z/)
+      file.id.should eq(file.uri)
+      file.filename.should eq("batch.jsonl")
+      file.byte_size.should eq(7)
+      file.mime_type.should eq("application/jsonl")
+      s3.objects.values.first.should eq({ %({"a":1}), "application/jsonl" })
+      s3.requests.first.headers["Authorization"].should contain("/us-east-1/s3/aws4_request")
+
+      other = provider.upload_file(IO::Memory.new("x"), filename: "in.jsonl", uri: "s3://other/in.jsonl",
+        content_type: "text/plain", provider_options: h(%({"server_side_encryption": "aws:kms", "metadata": {"run": "1"}})))
+      other.uri.should eq("s3://other/in.jsonl")
+      other.mime_type.should eq("text/plain")
+      s3.requests.last.headers["x-amz-server-side-encryption"].should eq("aws:kms")
+      s3.requests.last.headers["x-amz-meta-run"].should eq("1")
+      s3.objects["other/in.jsonl"].should eq({"x", "text/plain"})
+    end
+  end
+
+  it "requires a configured bucket prefix and an s3 destination, and rejects options S3 cannot carry" do
+    config = BedrockSpec.config
+    provider = BedrockSpec.provider(config)
+    expect_raises(CrystalLLM::ConfigurationError, /Set bedrock_batch_s3_uri to an s3:\/\/ bucket prefix/) do
+      provider.upload_file(IO::Memory.new("x"), filename: "batch.jsonl")
+    end
+    expect_raises(ArgumentError, /Expected an s3:\/\/ URI, got: https:\/\/example.test\/x/) do
+      provider.upload_file(IO::Memory.new("x"), filename: "batch.jsonl", uri: "https://example.test/x")
+    end
+    expect_raises(ArgumentError, /does not accept purpose/) do
+      provider.upload_file(IO::Memory.new("x"), filename: "batch.jsonl", purpose: "batch")
+    end
+  end
+
+  it "reads the object metadata and body, and pages through every object under a prefix" do
+    s3 = BedrockSpec::S3.new
+    s3.objects["crystal-llm-test/batches/out.jsonl"] = {"contents", "application/jsonl"}
+    s3.objects["crystal-llm-test/batches/a b.jsonl"] = {"x", "application/jsonl"}
+    BedrockSpec.with_s3(s3, BedrockSpec.json_handler("{}")) do |_base, _requests|
+      provider = bedrock
+      file = provider.find_file("s3://crystal-llm-test/batches/out.jsonl")
+
+      file.filename.should eq("out.jsonl")
+      file.byte_size.should eq(8)
+      file.created_at.should eq(BedrockSpec::NOW)
+      file.mime_type.should eq("application/jsonl")
+      provider.download_file("s3://crystal-llm-test/batches/out.jsonl").should eq("contents")
+      provider.list_file_uris("s3://crystal-llm-test/batches/").sort
+        .should eq(["s3://crystal-llm-test/batches/a b.jsonl", "s3://crystal-llm-test/batches/out.jsonl"])
+      expect_raises(CrystalLLM::Error, /S3 GetObject failed with status 404: NoSuchKey/) do
+        provider.download_file("s3://crystal-llm-test/batches/missing")
+      end
+    end
+  end
+
+  it "signs S3 requests with a credential provider in place of the static keys" do
+    s3 = BedrockSpec::S3.new
+    BedrockSpec.with_s3(s3, BedrockSpec.json_handler("{}")) do |_base, _requests|
+      provider = bedrock
+      provider.config.bedrock_credential_provider = BedrockSpec::Credentials.new(BedrockSpec.credentials)
+      provider.upload_file(IO::Memory.new("x"), filename: "in.jsonl", uri: "s3://bucket/in.jsonl")
+
+      s3.requests.last.headers["Authorization"].should contain("Credential=provider-key/")
+      s3.requests.last.headers["X-Amz-Security-Token"].should eq("provider-token")
+    end
+  end
+end
+
+describe "Bedrock batches" do
+  describe CrystalLLM::Protocols::Converse::Batches do
+    it "uploads JSONL to S3 and creates a model invocation job" do
+      s3 = BedrockSpec::S3.new
+      arn = "arn:aws:bedrock:us-east-1:123456789012:model-invocation-job/abc"
+      handler = ->(context : HTTP::Server::Context, _index : Int32) do
+        body = context.request.method == "POST" ? %({"jobArn": "#{arn}"}) : job(arn, "Submitted", "Converse", "amazon.nova-2-lite-v1:0")
+        TransportSpec.json(context, 200, body)
+        nil
+      end
+      BedrockSpec.with_s3(s3, handler) do |base, requests|
+        provider = bedrock(base)
+        payload = provider.render([BedrockSpec.user("Hi")], tools: BedrockSpec.tools, temperature: nil,
+          model: BedrockSpec.model("amazon.nova-2-lite-v1:0"))
+        batch = provider.create_batch([{"custom_id" => JSON::Any.new("0"), "model" => JSON::Any.new("amazon.nova-2-lite-v1:0"),
+                                        "payload" => JSON::Any.new(payload)}])
+
+        batch["id"].should eq(arn)
+        batch["raw_status"].should eq("Submitted")
+        batch["completed"].should eq(false)
+        batch["batch_protocol"].should eq("converse")
+        key, object = s3.objects.first
+        key.should match(/\Acrystal-llm-test\/batches\/crystal_llm_batches\/[0-9a-f]{16}\/input\.jsonl\z/)
+        JSON.parse(object[0]).should eq(j({recordId: "0", modelInput: payload}.to_json))
+        submission = JSON.parse(requests.first.body)
+        requests.first.resource.should eq("/model-invocation-job")
+        submission["modelInvocationType"].should eq("Converse")
+        submission["roleArn"].should eq("arn:aws:iam::123456789012:role/batch")
+        submission["modelId"].should eq("amazon.nova-2-lite-v1:0")
+        submission["jobName"].as_s.should match(/\Acrystal-llm-[0-9a-f]{16}\z/)
+        submission["clientRequestToken"].should eq(Digest::SHA256.hexdigest("s3://#{key}"))
+        submission.dig("inputDataConfig", "s3InputDataConfig", "s3Uri").should eq("s3://#{key}")
+        submission.dig("outputDataConfig", "s3OutputDataConfig", "s3Uri").should eq("s3://#{key.sub("/input.jsonl", "/output")}")
+        requests[1].resource.should eq("/model-invocation-job/#{URI.encode_www_form(arn)}")
+      end
+    end
+
+    it "rejects tools, structured output, mixed models, and missing storage before uploading" do
+      provider = bedrock
+      request = ->(model : String, payload : String) do
+        {"custom_id" => JSON::Any.new("0"), "model" => JSON::Any.new(model), "payload" => j(payload)}
+      end
+      expect_raises(CrystalLLM::Error, /do not support tools or structured output/) do
+        provider.create_batch([request.call("amazon.nova-2-lite-v1:0", %({"messages": [], "toolConfig": {}}))])
+      end
+      expect_raises(CrystalLLM::Error, /one model per submission/) do
+        provider.create_batch([request.call("a.b", %({"messages": []})), request.call("c.d", %({"messages": []}))])
+      end
+      bare = BedrockSpec.provider(BedrockSpec.config)
+      expect_raises(CrystalLLM::ConfigurationError, /bedrock_batch_role_arn/) do
+        bare.create_batch([request.call("a.b", %({"messages": []}))])
+      end
+      bare.config.bedrock_batch_role_arn = "role"
+      expect_raises(CrystalLLM::ConfigurationError, /bedrock_batch_s3_uri/) do
+        bare.create_batch([request.call("a.b", %({"messages": []}))])
+      end
+    end
+
+    it "reads, stops, and collects a job, skipping the manifest and failing a record that failed" do
+      s3 = BedrockSpec::S3.new
+      output = "s3://crystal-llm-test/batches/out/job"
+      s3.objects["crystal-llm-test/batches/out/job/input.jsonl.out"] = {
+        [{recordId: "1", modelOutput: JSON.parse(CONVERSE_ANSWER)}.to_json,
+         {recordId: "0", error: {message: "throttled"}}.to_json,
+         {recordId: "2", errorMessage: "flat"}.to_json].join("\n"), "application/jsonl",
+      }
+      s3.objects["crystal-llm-test/batches/out/job/manifest.json.out"] = { %({"x": 1}), "application/json" }
+      arn = "arn:aws:bedrock:us-east-1:123456789012:model-invocation-job/abc"
+      handler = ->(context : HTTP::Server::Context, index : Int32) do
+        TransportSpec.json(context, 200, context.request.method == "POST" ? "{}" : job(arn, index == 2 ? "Stopping" : "Completed", "Converse", "amazon.nova-2-lite-v1:0", output))
+        nil
+      end
+      BedrockSpec.with_s3(s3, handler) do |base, requests|
+        provider = bedrock(base)
+        provider.cancel_batch(arn)["raw_status"].should eq("Stopping")
+        provider.find_batch(arn)["completed"].should eq(true)
+        provider.batch_status("Completed", completed: true).should eq("succeeded")
+        provider.batch_status("PartiallyCompleted", completed: true).should eq("succeeded")
+        provider.batch_status("Stopped", completed: true).should eq("cancelled")
+        provider.batch_status("Expired", completed: true).should eq("failed")
+        provider.batch_status("InProgress", completed: false).should eq("pending")
+
+        results = provider.batch_results(arn).sort_by(&.index)
+        results.map(&.index).should eq([0, 1, 2])
+        results[0].failure_status.should eq("failed")
+        results[1].result.as(CrystalLLM::Message).content.should eq("Hi")
+        results[1].result.as(CrystalLLM::Message).model.should eq("amazon.nova-2-lite-v1:0")
+        results[2].failure_status.should eq("failed")
+        requests.first.resource.should eq("/model-invocation-job/#{URI.encode_www_form(arn)}/stop")
+      end
+    end
+
+    it "raises while a job has no output, and returns nothing for a failed or stopped one" do
+      arn = "arn:aws:bedrock:us-east-1:123456789012:model-invocation-job/abc"
+      status = "InProgress"
+      handler = ->(context : HTTP::Server::Context, _index : Int32) do
+        TransportSpec.json(context, 200, job(arn, status, "Converse", "amazon.nova-2-lite-v1:0"))
+        nil
+      end
+      BedrockSpec.with_server(handler) do |base, _requests|
+        provider = bedrock(base)
+        expect_raises(CrystalLLM::Error, /no S3 output URI yet/) { provider.batch_results(arn) }
+        status = "Failed"
+        provider.batch_results(arn).should be_empty
+        status = "Stopped"
+        provider.batch_results(arn).should be_empty
+      end
+    end
+  end
+
+  describe CrystalLLM::Providers::Bedrock::Anthropic::Batches do
+    it "routes Anthropic payloads to InvokeModel jobs, writing the betas into each record" do
+      s3 = BedrockSpec::S3.new
+      model_id = "eu.anthropic.claude-sonnet-5-5"
+      arn = "arn:aws:bedrock:eu-central-1:123:model-invocation-job/x"
+      handler = ->(context : HTTP::Server::Context, _index : Int32) do
+        TransportSpec.json(context, 200, context.request.method == "POST" ? %({"jobArn": "#{arn}"}) : job(arn, "Submitted", "InvokeModel", "arn:aws:bedrock:eu-central-1:123:inference-profile/#{model_id}"))
+        nil
+      end
+      BedrockSpec.with_s3(s3, handler) do |base, requests|
+        provider = bedrock(base, region: "eu-central-1")
+        payload = h(%({"anthropic_version": "bedrock-2023-05-31", "max_tokens": 10, "messages": [], "stream": false}))
+        batch = provider.create_batch([{"custom_id" => JSON::Any.new("0"), "model" => JSON::Any.new(model_id),
+                                        "payload" => JSON::Any.new(payload),
+                                        "headers" => j(%({"anthropic-beta": "compact-2026-01-12"}))}])
+
+        batch["batch_protocol"].should eq("anthropic")
+        JSON.parse(s3.objects.values.first[0]).should eq(j(%({"recordId": "0", "modelInput": {"anthropic_version":
+          "bedrock-2023-05-31", "max_tokens": 10, "messages": [], "anthropic_beta": ["compact-2026-01-12"]}})))
+        JSON.parse(requests.first.body)["modelInvocationType"].should eq("InvokeModel")
+      end
+    end
+
+    it "parses Anthropic message outputs under the model that was called" do
+      s3 = BedrockSpec::S3.new
+      model_id = "eu.anthropic.claude-sonnet-5-5"
+      output = "s3://crystal-llm-test/batches/out"
+      s3.objects["crystal-llm-test/batches/out/input.jsonl.out"] = {
+        {recordId: "3", modelOutput: JSON.parse(ANTHROPIC_ANSWER)}.to_json, "application/jsonl",
+      }
+      handler = ->(context : HTTP::Server::Context, _index : Int32) do
+        TransportSpec.json(context, 200, job("arn", "Completed", "InvokeModel", model_id, output))
+        nil
+      end
+      BedrockSpec.with_s3(s3, handler) do |base, _requests|
+        provider = bedrock(base, region: "eu-central-1")
+        provider.find_batch("arn")["batch_protocol"].should eq("anthropic")
+        result = provider.batch_results("arn", batch_protocol: "anthropic").first
+
+        result.index.should eq(3)
+        message = result.result.as(CrystalLLM::Message)
+        message.content.should eq("Hi")
+        message.role.should eq("assistant")
+        message.model.should eq(model_id)
+      end
+    end
+  end
+
+  describe CrystalLLM::Protocols::InvokeModel::EmbeddingBatches do
+    request = ->(index : Int32, text : JSON::Any) do
+      {"custom_id" => JSON::Any.new(index.to_s), "model" => JSON::Any.new("amazon.titan-embed-text-v2:0"),
+       "text" => text, "payload" => j(%({"inputText": "placeholder", "dimensions": 256, "normalize": true}))}
+    end
+
+    it "stages Titan request bodies as InvokeModel records with scalar and array identity" do
+      s3 = BedrockSpec::S3.new
+      handler = ->(context : HTTP::Server::Context, _index : Int32) do
+        TransportSpec.json(context, 200, context.request.method == "POST" ? %({"jobArn": "arn"}) : {jobArn: "arn", status: "Submitted", modelInvocationType: "InvokeModel", modelId: "amazon.titan-embed-text-v2:0",
+                                                                                                    jobName: "crystal-llm-embed-2-0123456789abcdef"}.to_json)
+        nil
+      end
+      BedrockSpec.with_s3(s3, handler) do |base, requests|
+        batch = bedrock(base).create_batch([request.call(0, JSON::Any.new("one")), request.call(1, j(%(["a", "b"])))])
+
+        batch["batch_protocol"].should eq("titan_text_embeddings")
+        batch["request_count"].should eq(2)
+        records = s3.objects.values.first[0].lines.map { |line| JSON.parse(line) }
+        records.map(&.["recordId"]).should eq(%w[cllm-0-0-1-s cllm-1-0-2-a cllm-1-1-2-a])
+        records.map(&.dig("modelInput", "inputText")).should eq(%w[one a b])
+        records.first["modelInput"].should eq(j(%({"inputText": "one", "dimensions": 256, "normalize": true})))
+        JSON.parse(requests.first.body)["jobName"].as_s.should match(/\Acrystal-llm-embed-2-[0-9a-f]{16}\z/)
+      end
+    end
+
+    it "collects shuffled shards into typed embeddings, failing an array with an error or a duplicate" do
+      s3 = BedrockSpec::S3.new
+      lines = [
+        {recordId: "cllm-1-1-2-a", modelOutput: {embedding: [0.3], inputTextTokenCount: 2}},
+        {recordId: "cllm-0-0-1-s", modelOutput: {embedding: [0.1], inputTextTokenCount: 1}},
+        {recordId: "cllm-1-0-2-a", modelOutput: {embedding: [0.2], inputTextTokenCount: 3}},
+        {recordId: "cllm-2-0-2-a", error: {message: "too long"}},
+        {recordId: "cllm-2-1-2-a", modelOutput: {embedding: [0.5]}},
+        {recordId: "cllm-3-0-2-a", modelOutput: {embedding: [0.5]}},
+        {recordId: "cllm-3-0-2-a", modelOutput: {embedding: [0.6]}},
+        {recordId: "cllm-4-0-2-a", modelOutput: {embedding: [0.7]}},
+        {recordId: "cllm-5-0-1-s", modelOutput: {embedding: [] of Float64}},
+      ]
+      s3.objects["crystal-llm-test/batches/out/a.jsonl.out"] = {lines.map(&.to_json).join("\n"), "application/jsonl"}
+      handler = ->(context : HTTP::Server::Context, _index : Int32) do
+        TransportSpec.json(context, 200, job("arn", "Completed", "InvokeModel", "amazon.titan-embed-text-v2:0",
+          "s3://crystal-llm-test/batches/out"))
+        nil
+      end
+      BedrockSpec.with_s3(s3, handler) do |base, _requests|
+        results = bedrock(base).batch_results("arn", batch_protocol: "titan_text_embeddings").sort_by(&.index)
+
+        results.map(&.index).should eq([0, 1, 2, 3, 5])
+        results[0].result.as(CrystalLLM::Embedding).vectors.should eq([0.1])
+        array = results[1].result.as(CrystalLLM::Embedding)
+        array.vectors.should eq([[0.2], [0.3]])
+        array.tokens.input.should eq(5)
+        results[2].failure_status.should eq("failed")
+        results[3].failure_status.should eq("failed")
+        results[4].failure_status.should eq("failed")
+      end
+    end
+
+    it "requires valid Titan inputs and one supported model before uploading anything" do
+      provider = bedrock
+      expect_raises(ArgumentError, /nonempty list of text strings/) { provider.create_batch([request.call(0, j("[]"))]) }
+      other = request.call(0, JSON::Any.new("x")).merge({"model" => JSON::Any.new("cohere.embed-v4:0")})
+      expect_raises(CrystalLLM::Error, /one supported Titan embedding model/) { provider.create_batch([other]) }
+      not_titan = request.call(0, JSON::Any.new("x")).merge({"payload" => j(%({"texts": ["x"]}))})
+      expect_raises(ArgumentError, /require Titan embedding requests/) { provider.create_batch([not_titan]) }
+    end
+  end
+end
+
+describe CrystalLLM::Protocols::Bedrock::Guardrails do
+  blocked = %({"action": "GUARDRAIL_INTERVENED", "assessments": [{"topicPolicy": {"topics": [{"name": "Restricted topic",
+    "action": "BLOCKED"}]}, "sensitiveInformationPolicy": {"piiEntities": [{"type": "EMAIL", "action": "ANONYMIZED"}],
+    "regexes": [{"name": "Account number", "action": "BLOCKED"}, {"name": "Ignored", "action": "NONE"}]},
+    "contentPolicy": {"filters": [{"type": "VIOLENCE", "confidence": "HIGH", "action": "BLOCKED"}]}}]})
+
+  it "signs a model-free request and keeps the policy assessment without invented scores or usage" do
+    BedrockSpec.with_server(BedrockSpec.json_handler(blocked, headers: {"x-amzn-requestid" => "request-1"})) do |base, requests|
+      result = bedrock(base, region: "us-west-2").moderate("Review this.", model: nil)
+
+      JSON.parse(requests.first.body).should eq(j(%({"source": "INPUT", "content": [{"text": {"text": "Review this."}}]})))
+      requests.first.resource.should eq("/guardrail/test-guardrail/version/1/apply")
+      requests.first.headers["Authorization"].should contain("/us-west-2/bedrock/aws4_request")
+      result.id.should eq("request-1")
+      result.model.should eq("test-guardrail:1")
+      result.flagged?.should be_true
+      result.results.first.categories.sort.should eq(["Account number", "EMAIL", "Restricted topic", "VIOLENCE"])
+      result.results.first.category_scores.should be_empty
+      result.raw.should eq(JSON.parse(blocked))
+      result.crystal_llm_usage_entries.map(&.model).should eq(["test-guardrail:1"])
+      result.crystal_llm_usage_entries.map(&.status).should eq(["succeeded"])
+    end
+  end
+
+  it "returns one verdict per input and serializes images with output options" do
+    replies = [%({"action": "NONE"}), %({"action": "GUARDRAIL_INTERVENED"})]
+    handler = ->(context : HTTP::Server::Context, index : Int32) do
+      TransportSpec.json(context, 200, replies[(index - 1) % 2])
+      nil
+    end
+    BedrockSpec.with_server(handler) do |base, requests|
+      provider = bedrock(base)
+      result = provider.moderate(["First", "Second"], model: nil)
+      result.results.map(&.flagged?).should eq([false, true])
+      result.raw.should eq(j(%([{"action": "NONE"}, {"action": "GUARDRAIL_INTERVENED"}])))
+      result.id.should be_nil
+      result.crystal_llm_usage_entries.map(&.status).should eq(%w[succeeded succeeded])
+
+      png = CrystalLLM::Attachment.new(IO::Memory.new(File.read(File.expand_path("../fixtures/ruby.png", __DIR__))),
+        filename: "ruby.png")
+      provider.moderate("Look", model: nil, with: png, provider_options: h(%({"source": "OUTPUT", "outputScope": "FULL"})))
+      body = JSON.parse(requests.last.body)
+      body["source"].should eq("OUTPUT")
+      body["outputScope"].should eq("FULL")
+      body["content"][1].should eq(j({image: {format: "png", source: {bytes: png.encoded}}}.to_json))
+    end
+  end
+
+  it "rejects a model, bad input, other attachments, unknown options, and an unrecognized verdict" do
+    provider = bedrock
+    expect_raises(ArgumentError, /do not accept a model/) { provider.moderate("x", model: BedrockSpec.model("x.y")) }
+    expect_raises(ArgumentError, /nonempty array of texts/) { provider.moderate([] of String, model: nil) }
+    expect_raises(ArgumentError, /requires text or an image/) { provider.moderate(nil, model: nil) }
+    png = CrystalLLM::Attachment.new(IO::Memory.new("x"), filename: "ruby.png")
+    expect_raises(ArgumentError, /one text input at a time/) { provider.moderate(["a", "b"], model: nil, with: png) }
+    text = CrystalLLM::Attachment.new(IO::Memory.new("notes"), filename: "notes.txt")
+    expect_raises(CrystalLLM::UnsupportedAttachmentError) { provider.moderate("x", model: nil, with: text) }
+    expect_raises(ArgumentError, /only support source and outputScope: other/) do
+      provider.moderate("x", model: nil, provider_options: h(%({"other": 1})))
+    end
+    BedrockSpec.with_server(BedrockSpec.json_handler(%({"action": "MAYBE"}))) do |base, _requests|
+      expect_raises(CrystalLLM::Error, /no recognized verdict/) { bedrock(base).moderate("x", model: nil) }
+    end
+  end
+end
+
+describe CrystalLLM::Protocols::Bedrock::Rerank do
+  documents = ["Python is a language.", "Ruby is a programming language."]
+
+  it "signs the agent-runtime request for its model ARN, and reads every result page" do
+    pages = [%({"results": [{"index": 1, "relevanceScore": 0.91}], "nextToken": "page2"}),
+             %({"results": [{"index": 0, "relevanceScore": 0.12}]})]
+    handler = ->(context : HTTP::Server::Context, index : Int32) do
+      TransportSpec.json(context, 200, pages[index - 1])
+      nil
+    end
+    BedrockSpec.with_server(handler) do |base, requests|
+      result = bedrock(base, region: "us-west-2").rerank("Ruby language", documents,
+        model: BedrockSpec.model("amazon.rerank-v1:0"), top_n: 1)
+
+      payload = JSON.parse(requests.first.body)
+      payload["queries"].should eq(j(%([{"type": "TEXT", "textQuery": {"text": "Ruby language"}}])))
+      payload.dig("rerankingConfiguration", "bedrockRerankingConfiguration").should eq(j(%({"modelConfiguration":
+        {"modelArn": "arn:aws:bedrock:us-west-2::foundation-model/amazon.rerank-v1:0"}, "numberOfResults": 1})))
+      payload["sources"].as_a.last.dig("inlineDocumentSource", "textDocument", "text").should eq(documents.last)
+      requests.first.resource.should eq("/rerank")
+      requests.first.headers["Authorization"].should contain("/us-west-2/bedrock/aws4_request")
+      JSON.parse(requests.last.body)["nextToken"].should eq("page2")
+      result.results.map(&.index).should eq([1, 0])
+      result.results.map(&.document).should eq(documents.reverse)
+      result.results.first.score.should eq(0.91)
+      result.raw.should eq(JSON.parse("[#{pages.join(",")}]"))
+      result.crystal_llm_usage_entries.map(&.status).should eq(%w[succeeded succeeded])
+    end
+  end
+
+  it "rejects invalid or duplicate indices and a repeated pagination token" do
+    { %({"results": [{"index": 5, "relevanceScore": 0.1}]})                                      => /invalid document index/,
+     %({"results": [{"index": 0, "relevanceScore": 0.1}, {"index": 0, "relevanceScore": 0.2}]}) => /duplicate document index/,
+     %({"results": [], "nextToken": "same"})                                                    => /repeated pagination token/ }.each do |body, message|
+      BedrockSpec.with_server(BedrockSpec.json_handler(body)) do |base, _requests|
+        expect_raises(CrystalLLM::Error, message) do
+          bedrock(base).rerank("q", documents, model: BedrockSpec.model("amazon.rerank-v1:0"))
+        end
+      end
+    end
+  end
+end
+
+describe CrystalLLM::Protocols::Bedrock::AsyncVideos do
+  arn = "arn:aws:bedrock:us-east-1:123456789012:async-invoke/abc123"
+  png = -> { CrystalLLM::Attachment.new(IO::Memory.new(File.read(File.expand_path("../fixtures/ruby.png", __DIR__))), filename: "ruby.png") }
+
+  it "signs one submission, polls its ARN, and downloads the single MP4 under the output prefix" do
+    s3 = BedrockSpec::S3.new
+    s3.objects["crystal-llm-test/videos/out/abc123/output.mp4"] = {"MP4BYTES", "video/mp4"}
+    s3.objects["crystal-llm-test/videos/out/abc123/manifest.json"] = {"{}", "application/json"}
+    handler = ->(context : HTTP::Server::Context, _index : Int32) do
+      body = if context.request.method == "POST"
+               %({"invocationArn": "#{arn}"})
+             else
+               {status: "Completed", outputDataConfig: {s3OutputDataConfig: {s3Uri: "s3://crystal-llm-test/videos/out/abc123//"}}}.to_json
+             end
+      TransportSpec.json(context, 200, body)
+      nil
+    end
+    BedrockSpec.with_s3(s3, handler) do |base, requests|
+      provider = bedrock(base)
+      job = provider.animate_later("A boat", model: BedrockSpec.model("luma.ray-v2:0"), with: [png.call, png.call],
+        provider_options: h(%({"duration": "5s", "resolution": "720p", "tags": [{"key": "k", "value": "v"}]})))
+
+      job.id.should eq(arn)
+      job.duration.should eq(5)
+      job.resolution.should eq("720p")
+      submission = JSON.parse(requests.first.body)
+      submission["modelId"].should eq("luma.ray-v2:0")
+      submission.dig("modelInput", "prompt").should eq("A boat")
+      submission.dig("modelInput", "keyframes", "frame1", "source", "media_type").should eq("image/png")
+      submission.dig("modelInput", "duration").should eq("5s")
+      submission["tags"].should eq(j(%([{"key": "k", "value": "v"}])))
+      submission.dig("outputDataConfig", "s3OutputDataConfig", "s3Uri").should eq("s3://crystal-llm-test/videos/out")
+      submission["clientRequestToken"].as_s.size.should eq(36)
+
+      job.refresh.completed?.should be_true
+      requests.last.resource.should eq("/async-invoke/#{URI.encode_www_form(arn)}")
+      video = job.video.not_nil!
+      video.to_blob.should eq("MP4BYTES".to_slice)
+      video.mime_type.should eq("video/mp4")
+    end
+  end
+
+  it "keeps failed job metadata and rejects unknown job states and a response without an ARN" do
+    replies = [%({"status": "Failed", "failureMessage": "The model rejected the prompt"}), %({"status": "Weird"}), %({})]
+    handler = ->(context : HTTP::Server::Context, index : Int32) do
+      TransportSpec.json(context, 200, replies[index - 1])
+      nil
+    end
+    BedrockSpec.with_server(handler) do |base, _requests|
+      provider = bedrock(base)
+      protocol = CrystalLLM::Protocols::Bedrock::AsyncVideos.new(provider, BedrockSpec.model("luma.ray-v2:0"))
+      job = CrystalLLM::VideoJob.new(id: arn, protocol: protocol, model: "luma.ray-v2:0").refresh
+      job.failed?.should be_true
+      expect_raises(CrystalLLM::Error, /The model rejected the prompt/) { job.video }
+      expect_raises(CrystalLLM::Error, /Unknown Bedrock video status: "Weird"/) do
+        CrystalLLM::VideoJob.new(id: arn, protocol: protocol, model: "luma.ray-v2:0").refresh
+      end
+      expect_raises(CrystalLLM::Error, /invocation ARN/) do
+        provider.animate_later("A boat", model: BedrockSpec.model("luma.ray-v2:0"))
+      end
+    end
+  end
+
+  it "requires an explicit output prefix, and rejects unsupported models, attachments, and extensions" do
+    config = BedrockSpec.config
+    provider = BedrockSpec.provider(config)
+    model = BedrockSpec.model("luma.ray-v2:0")
+    expect_raises(CrystalLLM::ConfigurationError, /bedrock_video_s3_uri/) { provider.animate_later("x", model: model) }
+    expect_raises(CrystalLLM::Error, /video generation is not supported/) do
+      provider.animate_later("x", model: BedrockSpec.model("amazon.nova-reel-v1:0"))
+    end
+    expect_raises(ArgumentError, /at most two reference images/) do
+      bedrock.animate_later("x", model: model, with: [png.call, png.call, png.call])
+    end
+    text = CrystalLLM::Attachment.new(IO::Memory.new("notes"), filename: "notes.txt")
+    expect_raises(CrystalLLM::UnsupportedAttachmentError) { bedrock.animate_later("x", model: model, with: text) }
+    upload = CrystalLLM::UploadedFile.new(id: "s3://bucket/a.png", provider: "bedrock", mime_type: "image/png",
+      filename: "a.png", uri: "s3://bucket/a.png")
+    expect_raises(ArgumentError, /not uploaded file ids/) { bedrock.animate_later("x", model: model, with: upload) }
+    expect_raises(CrystalLLM::Error, /doesn't support video extension/) do
+      bedrock.animate_later("x", model: model, extend: CrystalLLM::Video.new(data: "x", mime_type: "video/mp4"))
+    end
+  end
+
+  it "refuses to guess an output object when metadata or the single MP4 is absent" do
+    s3 = BedrockSpec::S3.new
+    s3.objects["crystal-llm-test/videos/out/a.mp4"] = {"1", "video/mp4"}
+    s3.objects["crystal-llm-test/videos/out/b.MP4"] = {"2", "video/mp4"}
+    BedrockSpec.with_s3(s3, BedrockSpec.json_handler("{}")) do |_base, _requests|
+      protocol = CrystalLLM::Protocols::Bedrock::AsyncVideos.new(bedrock, BedrockSpec.model("luma.ray-v2:0"))
+      missing = CrystalLLM::VideoJob.new(id: arn, protocol: protocol, model: "luma.ray-v2:0", status: "completed", raw: {} of String => JSON::Any)
+      expect_raises(CrystalLLM::Error, /no output S3 URI/) { missing.video }
+      two = CrystalLLM::VideoJob.new(id: arn, protocol: protocol, model: "luma.ray-v2:0", status: "completed",
+        raw: j(%({"outputDataConfig": {"s3OutputDataConfig": {"s3Uri": "s3://crystal-llm-test/videos/out"}}})))
+      2.times { expect_raises(CrystalLLM::Error, /exactly one MP4/) { two.video } }
+    end
+  end
+end

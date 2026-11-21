@@ -1,38 +1,73 @@
-# ported from lib/ruby_llm/providers/deepseek/chat.rb @ ruby_llm 1.16.0
-#
-# Chat overrides for DeepSeek. The bulk of the chat surface (render_payload,
-# parse_completion_response, format_messages, token accounting) is inherited
-# unchanged from Providers::OpenAI; only `format_role` differs.
-#
-# Divergences:
-# - format_role: ruby_llm's DeepSeek returns `role.to_s` verbatim (no
-#   system->developer remapping). The Crystal Role enum stringifies CamelCase
-#   ("System"/"User"/...), so we `.downcase` to match the wire role names OpenAI's
-#   non-system path also produces. openai_use_system_role plays no part here.
-# - format_content: ruby_llm's DeepSeek strips ALL attachments
-#   (document_attachments: :none, image_attachments: false, audio_attachments: false)
-#   — DeepSeek is a text-only chat provider. We override `format_content` to pass that
-#   gating to OpenAI::Media. document_attachments: "none" is not "all"/"pdf", so the
-#   document strategy falls through and any document/pdf attachment raises
-#   UnsupportedAttachmentError; image/audio raise via their disabled flags. Plain text
-#   content passes through unchanged.
-require "../openai"
+# ported from lib/ruby_llm/providers/deepseek/chat.rb @ ruby_llm 2.2.3
+require "json"
 
 module CrystalLLM
   module Providers
-    class DeepSeek < OpenAI
-      def format_role(role : Role) : String
-        role.to_s.downcase
-      end
+    class DeepSeek < Provider
+      # Chat methods of the DeepSeek API integration.
+      module Chat
+        def render_payload(messages : Array(Message), *, tools : Protocol::ToolSet, temperature : Float64?,
+                           model : Model, stream : Bool = false, max_output_tokens : Int64? = nil,
+                           schema : Protocol::Payload? = nil, thinking : Thinking::Config? = nil,
+                           citations : Bool = false, caching : Protocol::Caching = nil,
+                           tool_prefs : Protocol::Payload? = nil) : Protocol::Payload
+          if schema
+            raise ArgumentError.new("DeepSeek Chat Completions cannot enforce a schema. Use protocol: :responses.")
+          end
 
-      # DeepSeek is text-only: every attachment kind is gated off.
-      def format_content(content : String | Content | Content::Raw | Nil) : JSON::Any
-        Media.format_content(
-          content,
-          document_attachments: "none",
-          image_attachments: false,
-          audio_attachments: false
-        )
+          payload = super
+          configure_thinking_payload(payload, thinking)
+          payload
+        end
+
+        def apply_end_user(payload : Protocol::Payload, identifier : String) : Protocol::Payload
+          payload.merge({"user_id" => JSON::Any.new(identifier)})
+        end
+
+        def supported_attachment?(attachment : Attachment) : Bool
+          Protocols::ChatCompletions::Media.supported_attachment?(
+            attachment, document_attachments: :none, audio_attachments: false
+          )
+        end
+
+        private def render_role(role : String) : String
+          role
+        end
+
+        private def configure_thinking_payload(payload : Protocol::Payload, thinking : Thinking::Config?) : Nil
+          return unless thinking && thinking.enabled?
+
+          raise ArgumentError.new("DeepSeek has no thinking budget; use effort:") if thinking.budget
+
+          if thinking.disabled?
+            payload.delete("reasoning_effort")
+            payload["thinking"] = json_value({type: "disabled"})
+          else
+            payload["thinking"] = json_value({type: "enabled"})
+          end
+        end
+
+        private def render_thinking(msg : Message) : Protocol::Payload
+          payload = Protocol::Payload.new
+          return payload unless msg.role == "assistant"
+
+          thinking = msg.thinking
+          text = thinking.try(&.text).to_s
+          payload["reasoning_content"] = JSON::Any.new(text)
+          payload["reasoning"] = JSON::Any.new(text) unless text.empty?
+          thinking.try(&.signature).try { |signature| payload["reasoning_signature"] = JSON::Any.new(signature) }
+          payload
+        end
+
+        private def render_content(content : String?,
+                                   attachments : Array(Attachment) = [] of Attachment) : Protocols::ChatCompletions::Media::Content
+          Protocols::ChatCompletions::Media.render_content(
+            content,
+            attachments,
+            document_attachments: :none,
+            audio_attachments: false
+          )
+        end
       end
     end
   end

@@ -355,10 +355,17 @@ module CrystalLLM
       finish_reason == "cancelled"
     end
 
-    # TODO(2.0 port): needs Chat::FileReferences — `spilled_path` returns the
-    # path, in the chat's files, of the whole of a tool result too long to
-    # send whole, or nil when the result went whole:
-    # `Chat::FileReferences.spilled_path(content) if tool_result?`.
+    # Returns the path, in the chat's files, of the whole of a tool result
+    # too long to send whole, or nil when the result went whole. A chat with
+    # a file store keeps such a result in a file and sends the model its
+    # start and this path.
+    #
+    #     if path = message.spilled_path
+    #       chat.file_store.read(path)
+    #     end
+    def spilled_path : String?
+      Chat::FileReferences.spilled_path(content) if tool_result?
+    end
 
     # :nodoc:
     def mark_cancelled : self

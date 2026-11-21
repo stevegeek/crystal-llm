@@ -428,7 +428,7 @@ module CrystalLLM
         index = entry.index
         result = entry.result
         if result.is_a?(Message)
-          result = Chat::ToolCallIds.new(namespace: [@provider.slug, id, index.to_s]).assign(result)
+          result = Chat::ToolCallIds.new(namespace: [@provider.slug, id, index]).assign(result)
         end
         slots[index] = result
         deliver(index, result, entry.failure_status)

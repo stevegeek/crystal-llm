@@ -1,70 +1,84 @@
-# ported from lib/ruby_llm/providers/mistral*.rb @ ruby_llm 1.16.0
-#
-# Mistral API integration (chat + tools + streaming + models). Mistral is an
-# OpenAI-compatible provider, so this subclasses Providers::OpenAI and overrides
-# only what differs: api_base, headers, configuration options/requirements, the
-# capabilities helper, and the chat/models quirks (see mistral/chat.cr,
-# mistral/models.cr, mistral/capabilities.cr).
-#
-# Scope notes:
-# - The Embeddings mixin (mistral/embeddings.rb) IS ported — see mistral/embeddings.cr
-#   (it feeds the provider_media.cr embed pipeline). Image/moderation/transcription
-#   are not offered by Mistral.
-# - Mistral has a dedicated Media module (mistral/media.cr): images use a bare
-#   `image_url` string and pdf/document attachments use Mistral's `document_url`
-#   part type (vs OpenAI's `file` shape). audio/text-file parts reuse OpenAI::Media.
-# - Assistant thinking-block injection in format_messages IS ported (reads
-#   Message#thinking — see mistral/chat.cr), as is the thinking *payload* shaping.
-# - Hard auth: only the `Bearer #{mistral_api_key}` header is wired; no API-key
-#   validation/refresh beyond the configuration_requirements check.
+# ported from lib/ruby_llm/providers/mistral.rb @ ruby_llm 2.2.3
 require "json"
-require "./openai"
+require "./mistral/capabilities"
+require "./mistral/chat_completions"
+require "./mistral/conversations"
+require "./mistral/input_tokens"
+require "../protocols/mistral/files"
+
+# The options `register` defines at runtime in ruby_llm.
+class CrystalLLM::Configuration
+  nilable_string_option mistral_api_key
+  nilable_string_option mistral_api_base
+  nilable_string_option mistral_protocol
+end
 
 module CrystalLLM
-  # Reopen Configuration to register Mistral's provider options (the Crystal analog
-  # of ruby_llm's `register_provider_options`; each provider file adds typed
-  # `property`s at compile time — see PORTING.md "register_provider_options pattern").
-  class Configuration
-    nilable_string_option mistral_api_key
-    # ruby_llm bf152ec8: lets a proxy/gateway/private endpoint stand in for the
-    # default Mistral host (consulted by `api_base` below).
-    nilable_string_option mistral_api_base
-  end
-
   module Providers
-    # Mistral API integration (chat + tools + streaming).
-    class Mistral < OpenAI
+    # Mistral API integration.
+    class Mistral < Provider
+      protocol :chat_completions, Mistral::ChatCompletions, batches: Mistral::ChatCompletions::Batches
+      protocol :conversations, Mistral::Conversations
+      protocol :files, Protocols::Mistral::Files
+
+      def protocol_for(model : Model?, request : Request) : Protocol.class
+        return fetch_protocol("conversations") if request.operation == "paint"
+
+        super
+      end
+
+      # :nodoc:
+      def count_tokens(messages : Array(Message), *, model : Model, tools : Hash(String, Tool) = {} of String => Tool,
+                       tool_prefs : Protocol::Payload? = nil, thinking : Thinking::Config? = nil,
+                       schema : Protocol::Payload? = nil, citations : Bool = false, caching : Protocol::Caching = nil,
+                       protocol : String | Symbol | Nil = nil) : Int64
+        InputTokens.new(self, model).count_tokens(messages, tools: tools, tool_prefs: tool_prefs, thinking: thinking,
+          schema: schema, citations: citations, caching: caching)
+      end
+
       def api_base : String
-        @config.mistral_api_base || "https://api.mistral.ai/v1"
+        configured_api_base("mistral_api_base", "https://api.mistral.ai/v1",
+          endpoints: Protocols::ChatCompletions::ENDPOINT_PATHS)
       end
 
       def headers : Hash(String, String)
-        h = {} of String => String
-        if key = @config.mistral_api_key
-          h["Authorization"] = "Bearer #{key}"
-        end
-        h
+        {"Authorization" => "Bearer #{@config.mistral_api_key}"}
       end
 
-      def self.capabilities : CrystalLLM::Capabilities.class
-        Capabilities
+      # :nodoc:
+      def batch_cost_multiplier(*, model : Model, component : Cost::Component) : Float64?
+        0.5
       end
 
-      def self.configuration_requirements : Array(String)
-        ["mistral_api_key"]
+      # :nodoc:
+      def self.open_telemetry_name : String
+        "mistral_ai"
+      end
+
+      # :nodoc:
+      def self.models_dev_provider_ids : Array(String)
+        %w[mistral]
+      end
+
+      def self.capabilities : CapabilityAugmenter?
+        Mistral::Capabilities
+      end
+
+      # :nodoc:
+      def self.models_dev_alias(model_id : String, models_dev_by_key : Hash(String, Model),
+                                provider_model : Model? = nil) : Model?
+        Mistral::Models.models_dev_alias(model_id, models_dev_by_key, provider_model)
       end
 
       def self.configuration_options : Array(String)
         %w[mistral_api_key mistral_api_base]
       end
+
+      def self.configuration_requirements : Array(String)
+        %w[mistral_api_key]
+      end
     end
   end
+
+  Provider.register :mistral, Providers::Mistral
 end
-
-require "./mistral/capabilities"
-require "./mistral/chat"
-require "./mistral/models"
-require "./mistral/embeddings"
-
-# Register the provider (ruby_llm: `RubyLLM::Provider.register('mistral', ...)`).
-CrystalLLM::Provider.register("mistral", CrystalLLM::Providers::Mistral)

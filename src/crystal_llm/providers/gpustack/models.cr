@@ -1,126 +1,106 @@
-# ported from lib/ruby_llm/providers/gpustack/models.rb @ ruby_llm 1.16.0
-#
-# Models methods of the GPUStack API integration. The model list lives at `models`
-# and returns a GPUStack `{ "items": [...] }` payload (not OpenAI's `{ "data": [...] }`).
-# Each item is a GPUStack model record (name / created_at / meta / categories / ...).
-#
-# Divergences from ruby_llm:
-# - response.body is a raw String (Crest); JSON.parse here.
-# - Time.parse(created_at) -> Model::Info.to_time (handles the wire formats).
-# - context_window / max_output_tokens come from meta.n_ctx.
-# - capabilities / modalities are derived from categories + meta flags.
-# - models_url is "models" (same as OpenAI's), so it is inherited and not redefined.
+# ported from lib/ruby_llm/providers/gpustack/models.rb @ ruby_llm 2.2.3
 require "json"
-require "../gpustack"
 
 module CrystalLLM
   module Providers
-    class GPUStack < OpenAI
-      def parse_list_models_response(response : Crest::Response, slug : String,
-                                     capabilities : CrystalLLM::Capabilities.class) : Array(Model::Info)
-        body = response.body
-        return [] of Model::Info if body.empty?
+    class GPUStack < Provider
+      # Models methods of the GPUStack API integration. GPUStack 2.x serves
+      # the plain OpenAI list format at /v1/models; categories arrive through
+      # per-category queries because the list response doesn't include them.
+      module Models
+        CATEGORIES = %w[llm embedding image reranker speech_to_text text_to_speech unknown]
 
-        data = JSON.parse(body)
-        items = data["items"]?.try(&.as_a?) || [] of JSON::Any
+        def models_url : String
+          "models?with_meta=true"
+        end
 
-        items.compact_map do |item_any|
-          model = item_any.as_h? || next
-          name = model["name"]?.try(&.as_s?) || next
+        def list_models : Array(Model)
+          models = {} of String => Hash(String, JSON::Any)
+          categories = {} of String => Array(String)
+          CATEGORIES.each do |category|
+            listed_models(@connection.get("#{models_url}&categories=#{category}")).each do |model|
+              id = Support::JSONValue.string?(model["id"]?).to_s
+              models[id] ||= model
+              (categories[id] ||= [] of String) << category
+            end
+          end
+          models.map do |id, model|
+            build_model(model.merge({"categories" => Support::JSONValue.from(categories[id])}), @provider.slug)
+          end
+        end
 
-          n_ctx = meta_int(model, "n_ctx")
+        def parse_list_models_response(response : Transport::Response, slug : String) : Array(Model)
+          listed_models(response).map { |model| build_model(model, slug) }
+        end
 
-          Model::Info.build(
-            id: name,
-            name: name,
+        private def listed_models(response : Transport::Response) : Array(Hash(String, JSON::Any))
+          data = Support::JSONValue.dig?(response.body, "data").try(&.as_a?) || [] of JSON::Any
+          data.compact_map(&.as_h?)
+        end
+
+        private def build_model(model : Hash(String, JSON::Any), slug : String) : Model
+          meta = model["meta"]?.try(&.as_h?) || {} of String => JSON::Any
+          categories = Support::JSONValue.strings(model["categories"]?)
+          id = Support::JSONValue.string?(model["id"]?).to_s
+          created = Support::JSONValue.integer?(model["created"]?)
+
+          Model.build(
+            id: id,
+            name: id,
+            created_at: created ? Time.unix(created) : nil,
             provider: slug,
             family: "gpustack",
-            created_at: Model::Info.to_time(model["created_at"]?),
-            context_window: n_ctx,
-            max_output_tokens: n_ctx,
-            capabilities: build_capabilities(model),
-            modalities: build_modalities(model),
-            metadata: build_metadata(model),
+            context_window: context_window(meta),
+            max_output_tokens: context_window(meta),
+            capabilities: build_capabilities(categories, meta),
+            modalities: build_modalities(categories, meta),
+            pricing: {} of String => JSON::Any,
+            metadata: {
+              "owned_by"   => model["owned_by"]? || JSON::Any.new(nil),
+              "categories" => Support::JSONValue.from(categories),
+              "meta"       => model["meta"]? || JSON::Any.new(nil),
+            }
           )
         end
-      end
 
-      private def build_metadata(model : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
-        {
-          "description"               => model["description"]? || JSON::Any.new(nil),
-          "source"                    => model["source"]? || JSON::Any.new(nil),
-          "huggingface_repo_id"       => model["huggingface_repo_id"]? || JSON::Any.new(nil),
-          "ollama_library_model_name" => model["ollama_library_model_name"]? || JSON::Any.new(nil),
-          "backend"                   => model["backend"]? || JSON::Any.new(nil),
-          "meta"                      => model["meta"]? || JSON::Any.new(nil),
-          "categories"                => model["categories"]? || JSON::Any.new(nil),
-        } of String => JSON::Any
-      end
-
-      # gpustack/models.rb#build_capabilities.
-      private def build_capabilities(model : Hash(String, JSON::Any)) : Array(String)
-        caps = [] of String
-        llm = categories_include?(model, "llm")
-
-        caps << "streaming" if llm
-        caps << "function_calling" if meta_flag?(model, "support_tool_calls")
-        caps << "vision" if meta_flag?(model, "support_vision")
-        caps << "reasoning" if meta_flag?(model, "support_reasoning")
-        if llm
-          caps << "structured_output"
-          caps << "json_mode"
-        end
-        caps
-      end
-
-      # gpustack/models.rb#build_modalities.
-      private def build_modalities(model : Hash(String, JSON::Any)) : Model::Modalities
-        input = [] of String
-        output = [] of String
-
-        if categories_include?(model, "llm")
-          input << "text"
-          input << "image" if meta_flag?(model, "support_vision")
-          input << "audio" if meta_flag?(model, "support_audio")
-          output << "text"
-        elsif categories_include?(model, "embedding")
-          input << "text"
-          output << "embeddings"
+        private def context_window(meta : Hash(String, JSON::Any)) : Int64?
+          Support::JSONValue.integer?(Support::JSONValue.presence(meta["n_ctx"]?) || meta["max_model_len"]?)
         end
 
-        Model::Modalities.new(input: input, output: output)
-      end
+        private def build_capabilities(categories : Array(String), meta : Hash(String, JSON::Any)) : Array(String)
+          return [] of String unless categories.includes?("llm")
 
-      private def categories_include?(model : Hash(String, JSON::Any), value : String) : Bool
-        cats = model["categories"]?.try(&.as_a?)
-        return false unless cats
-        cats.any? { |cat| cat.as_s? == value }
-      end
-
-      # Reads a boolean flag out of model["meta"] (truthy by Ruby semantics: a present,
-      # non-false, non-null value).
-      private def meta_flag?(model : Hash(String, JSON::Any), key : String) : Bool
-        meta = model["meta"]?.try(&.as_h?)
-        return false unless meta
-        value = meta[key]?
-        return false if value.nil?
-        case raw = value.raw
-        when Bool then raw
-        when Nil  then false
-        else           true
+          capabilities = %w[streaming structured_output json_mode]
+          capabilities << "function_calling" if Support::JSONValue.truthy?(meta["support_tool_calls"]?)
+          capabilities << "vision" if Support::JSONValue.truthy?(meta["support_vision"]?)
+          capabilities << "reasoning" if Support::JSONValue.truthy?(meta["support_reasoning"]?)
+          capabilities
         end
-      end
 
-      private def meta_int(model : Hash(String, JSON::Any), key : String) : Int32?
-        meta = model["meta"]?.try(&.as_h?)
-        return nil unless meta
-        value = meta[key]?
-        return nil if value.nil?
-        case raw = value.raw
-        when Int64   then raw.to_i32
-        when Int32   then raw
-        when Float64 then raw.to_i32
-        else              nil
+        private def build_modalities(categories : Array(String), meta : Hash(String, JSON::Any)) : Model::Modalities
+          Model::Modalities.new(input: input_modalities(categories, meta), output: output_modalities(categories))
+        end
+
+        private def input_modalities(categories : Array(String), meta : Hash(String, JSON::Any)) : Array(String)
+          inputs = [] of String
+          inputs << "text" unless (categories & %w[llm embedding image reranker text_to_speech]).empty?
+          inputs << "image" if categories.includes?("llm") && Support::JSONValue.truthy?(meta["support_vision"]?)
+          inputs << "audio" if audio_input?(categories, meta)
+          inputs
+        end
+
+        private def audio_input?(categories : Array(String), meta : Hash(String, JSON::Any)) : Bool
+          categories.includes?("speech_to_text") ||
+            (categories.includes?("llm") && Support::JSONValue.truthy?(meta["support_audio"]?))
+        end
+
+        private def output_modalities(categories : Array(String)) : Array(String)
+          outputs = [] of String
+          outputs << "text" unless (categories & %w[llm speech_to_text reranker]).empty?
+          outputs << "embeddings" if categories.includes?("embedding")
+          outputs << "image" if categories.includes?("image")
+          outputs << "audio" if categories.includes?("text_to_speech")
+          outputs
         end
       end
     end

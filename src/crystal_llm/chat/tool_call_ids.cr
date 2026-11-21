@@ -24,10 +24,13 @@ module CrystalLLM
       end
 
       @ids = {} of String => String
-      @namespace : Array(String)?
+      @namespace : Array(JSON::Any)?
 
+      # *namespace* holds JSON values (Strings, integers, ...), kept as
+      # they are: `["openai", "batch_1", 0]` derives the ids ruby_llm
+      # derives from the same parts.
       def initialize(*, namespace : Enumerable? = nil)
-        @namespace = namespace.try(&.map(&.to_s).to_a)
+        @namespace = namespace.try(&.map { |part| Support::JSONValue.any(part) }.to_a)
       end
 
       def assign(message : Message) : Message
@@ -43,7 +46,7 @@ module CrystalLLM
 
       private def id_for(id : String) : String
         @ids[id] ||= if namespace = @namespace
-                       Digest::SHA256.hexdigest((namespace + [id]).to_json)
+                       Digest::SHA256.hexdigest((namespace + [JSON::Any.new(id)]).to_json)
                      else
                        UUID.random.to_s
                      end

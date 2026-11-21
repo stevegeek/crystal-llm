@@ -122,6 +122,11 @@ module CrystalLLM
       end
 
       # :ditto:
+      def normalize_positional(tool : Hash | NamedTuple) : Entry
+        normalize_positional(Support::JSONValue.any(tool).as_h)
+      end
+
+      # :ditto:
       def normalize_positional(tool : JSON::Any) : Entry
         hash = tool.as_h?
         return normalize_positional(hash) if hash

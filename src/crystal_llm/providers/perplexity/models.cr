@@ -1,59 +1,120 @@
-# ported from lib/ruby_llm/providers/perplexity/models.rb @ ruby_llm 1.16.0
-#
-# Perplexity has no list-models endpoint; the model set is a static MODEL_IDS list
-# enriched from Capabilities.
-#
-# Divergences:
-# - models_url: ruby_llm overrides `list_models` to skip the HTTP call entirely and
-#   call `parse_list_models_response(nil, slug, Capabilities)`. The Crystal completion
-#   pipeline's `list_models` always does `connection.get(models_url)` then passes the
-#   response to `parse_list_models_response`. To stay on the frozen pipeline without
-#   editing it, `models_url` returns "models" (a harmless path) and
-#   `parse_list_models_response` IGNORES its `response` argument, returning the static
-#   list — so the response body is never consulted. (ruby_llm's call is fully offline;
-#   this port still issues the GET. Documented + returned as a divergence; a future
-#   `list_models` override could drop the request, but that's outside frozen-interface
-#   scope.)
-# - Model::Info is built via `.build` (the keyword native-value constructor); pricing
-#   arrives as a `Hash(String, JSON::Any)` and is wrapped in Pricing — matching
-#   OpenAI::Models.
+# ported from lib/ruby_llm/providers/perplexity/models.rb @ ruby_llm 2.2.3
 require "json"
-require "../perplexity"
-require "../../model/info"
+require "../../protocols/perplexity/agent"
 
 module CrystalLLM
   module Providers
-    class Perplexity < OpenAI
-      MODEL_IDS = %w[
-        sonar
-        sonar-pro
-        sonar-reasoning
-        sonar-reasoning-pro
-        sonar-deep-research
-      ]
+    class Perplexity < Provider
+      # Models methods of the Perplexity API integration.
+      module Models
+        # What CrystalLLM knows of a model the endpoint does not list.
+        record StaticModel, context_window : Int64? = nil, input_price : Float64? = nil,
+          output_price : Float64? = nil, reasoning_price : Float64? = nil,
+          capabilities : Array(String) = [] of String
 
-      def models_url : String
-        "models"
-      end
+        SEARCH_MODEL_IDS = %w[
+          sonar
+          sonar-pro
+          sonar-reasoning-pro
+          sonar-deep-research
+        ]
+        PRESET_MODEL_IDS    = Protocols::Perplexity::Agent::PRESETS
+        EMBEDDING_MODEL_IDS = %w[
+          pplx-embed-v1-0.6b
+          pplx-embed-v1-4b
+        ]
+        STATIC_MODEL_IDS  = SEARCH_MODEL_IDS + PRESET_MODEL_IDS + EMBEDDING_MODEL_IDS
+        PRESET_MODEL_DATA = PRESET_MODEL_IDS.to_h do |id|
+          {id, StaticModel.new(capabilities: %w[streaming structured_output citations function_calling])}
+        end
+        STATIC_MODEL_DATA = PRESET_MODEL_DATA.merge({
+          "sonar" => StaticModel.new(
+            context_window: 128_000, input_price: 1.0, output_price: 1.0,
+            capabilities: %w[streaming structured_output citations]
+          ),
+          "sonar-pro" => StaticModel.new(
+            context_window: 200_000, input_price: 3.0, output_price: 15.0,
+            capabilities: %w[streaming structured_output citations]
+          ),
+          "sonar-reasoning-pro" => StaticModel.new(
+            context_window: 128_000, input_price: 2.0, output_price: 8.0,
+            capabilities: %w[streaming structured_output citations reasoning]
+          ),
+          "sonar-deep-research" => StaticModel.new(
+            context_window: 128_000, input_price: 2.0, output_price: 8.0, reasoning_price: 3.0,
+            capabilities: %w[streaming structured_output citations reasoning]
+          ),
+          "pplx-embed-v1-0.6b" => StaticModel.new(context_window: 32_768, input_price: 0.004),
+          "pplx-embed-v1-4b"   => StaticModel.new(context_window: 32_768, input_price: 0.03),
+        })
 
-      # Ignores `response` (Perplexity's model set is static — see file header).
-      def parse_list_models_response(response : Crest::Response, slug : String,
-                                     capabilities : CrystalLLM::Capabilities.class) : Array(Model::Info)
-        MODEL_IDS.map { |id| create_model_info(id, slug, capabilities) }
-      end
+        def models_url : String
+          "v1/models"
+        end
 
-      private def create_model_info(id : String, slug : String,
-                                    capabilities : CrystalLLM::Capabilities.class) : Model::Info
-        Model::Info.build(
-          id: id,
-          name: id,
-          provider: slug,
-          context_window: capabilities.context_window_for(id),
-          max_output_tokens: capabilities.max_tokens_for(id),
-          capabilities: capabilities.critical_capabilities_for(id),
-          pricing: Model::Pricing.new(capabilities.pricing_for(id)),
-          metadata: {} of String => JSON::Any
-        )
+        def list_models : Array(Model)
+          super
+        rescue error : Error
+          CrystalLLM.logger.warn { "Perplexity models endpoint failed (#{error.message}). Using the static model list." }
+          static_models(@provider.slug)
+        end
+
+        # The models endpoint lists the multi-model catalog but not the search
+        # models, presets, or embedding models, so those ride along statically.
+        def parse_list_models_response(response : Transport::Response, slug : String) : Array(Model)
+          listed = json_list(Support::JSONValue.dig?(response.body, "data")).map do |model_data|
+            id = Support::JSONValue.string?(Support::JSONValue.dig?(model_data, "id")).to_s
+            create_model_info(id, slug, pricing: endpoint_pricing(Support::JSONValue.dig?(model_data, "pricing")))
+          end
+
+          static_models(slug, ids: STATIC_MODEL_IDS - listed.map(&.id)) + listed
+        end
+
+        def static_models(slug : String, *, ids : Array(String) = STATIC_MODEL_IDS) : Array(Model)
+          ids.map { |id| create_model_info(id, slug) }
+        end
+
+        def create_model_info(id : String, slug : String, *, pricing : Hash(String, JSON::Any)? = nil) : Model
+          static = STATIC_MODEL_DATA.fetch(id) { StaticModel.new }
+
+          Model.build(
+            id: id,
+            name: id,
+            provider: slug,
+            context_window: static.context_window,
+            capabilities: static.capabilities,
+            pricing: pricing || static_pricing(static),
+            modalities: modalities_for(id),
+            metadata: {} of String => JSON::Any
+          )
+        end
+
+        def modalities_for(id : String) : Model::Modalities?
+          Model::Modalities.new(input: %w[text], output: %w[embeddings]) if EMBEDDING_MODEL_IDS.includes?(id)
+        end
+
+        def endpoint_pricing(pricing : JSON::Any?) : Hash(String, JSON::Any)?
+          fields = pricing.try(&.as_h?)
+          return nil unless fields
+
+          standard = compact(json(
+            input_per_million: fields["input"]?,
+            output_per_million: fields["output"]?,
+            cache_read_input_per_million: fields["cache_read"]?,
+            cache_write_input_per_million: fields["cache_write"]?
+          ))
+          json(text_tokens: {standard: standard}) unless standard.empty?
+        end
+
+        def static_pricing(data : StaticModel) : Hash(String, JSON::Any)
+          input_price = data.input_price
+          return {} of String => JSON::Any unless input_price
+
+          standard = {"input_per_million" => JSON::Any.new(input_price)}
+          data.output_price.try { |price| standard["output_per_million"] = JSON::Any.new(price) }
+          data.reasoning_price.try { |price| standard["reasoning_output_per_million"] = JSON::Any.new(price) }
+          json(text_tokens: {standard: standard})
+        end
       end
     end
   end

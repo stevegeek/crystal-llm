@@ -1,123 +1,341 @@
-# ported from lib/ruby_llm/providers/vertexai*.rb @ ruby_llm 1.16.0
-#
-# Google Vertex AI provider (CHAT path: chat + streaming + tools + models +
-# capabilities). In ruby_llm, `VertexAI < Gemini` and inherits the Gemini wire
-# format, overriding only completion_url/stream_url/headers/api_base/models. The
-# CrystalLLM port has no Gemini provider yet, so the Gemini chat/streaming/tools/
-# media wire format is ported *directly into the VertexAI sub-files* (self-contained,
-# chat-only scope). When a standalone Gemini provider lands, these can be lifted to a
-# shared base.
-#
-# DEFERRED (per task scope):
-# - embeddings / image / moderation / transcription provider methods (the Gemini
-#   Embeddings/Transcription + VertexAI Embeddings mixins) are NOT ported.
-# - rich attachment media formatting (inline_data / fileData parts) — media.cr ports
-#   only the text/Raw/Hash content paths chat needs; a Content with attachments raises
-#   a clear "deferred" error (mirrors the OpenAI media port).
-# - structured-output schema conversion is PORTED and shared with the native Gemini
-#   provider (Providers::GeminiSchema in gemini/schema.cr): render_payload delegates to
-#   it (responseMimeType + responseJsonSchema/responseSchema version gate). `thinking`
-#   (thinkingConfig) wiring on the Vertex side remains DEFERRED.
-#
-# AUTH: ruby_llm authenticates via the googleauth gem (Application Default Credentials /
-# service-account key -> OAuth2 bearer token, SCOPES). The *service-account-key* path is
-# now ported (see vertexai/auth.cr): `headers` mints a real OAuth2 bearer by building a
-# signed JWT assertion (RS256) and exchanging it at Google's token endpoint, caching the
-# token until it expires. Full ADC (metadata-server / gcloud default credentials) is the
-# remaining DEFERRAL — when no service_account_key is configured, auth raises a clear
-# ConfigurationError pointing at that gap rather than emitting a bad token.
+# ported from lib/ruby_llm/providers/vertexai.rb @ ruby_llm 2.2.3
 require "json"
-require "../provider"
-require "../provider_completion"
-require "../configuration"
-require "../message"
-require "../chunk"
-require "../content"
-require "../tool"
-require "../tool_call"
-require "../model/info"
-require "../thinking"
-require "../utils"
+require "../protocols/gemini"
+require "../protocols/gemini/live_transcription"
+require "../protocols/gemini/file_transcription"
+require "../protocols/anthropic"
+require "../protocols/chat_completions"
+require "./anthropic"
+require "./mistral"
+
+# The options `register` defines at runtime upstream are declared here.
+class CrystalLLM::Configuration
+  nilable_string_option vertexai_project_id
+  nilable_string_option vertexai_location
+  nilable_string_option vertexai_service_account_key
+  nilable_string_option vertexai_api_base
+  nilable_string_option vertexai_batch_gcs_uri
+  nilable_string_option vertexai_ranking_api_base
+  nilable_string_option vertexai_ranking_config
+  # Seconds a request for an access token may take, or nil for no limit of
+  # its own.
+  option vertexai_token_timeout : Int32 | Float64 | Nil = nil
+  nilable_string_option vertexai_protocol
+end
 
 module CrystalLLM
-  # Reopen Configuration to register VertexAI's provider options (the Crystal analog
-  # of ruby_llm's `register_provider_options` — each provider file adds typed
-  # `property`s at compile time; see PORTING.md "register_provider_options pattern").
-  #
-  # ruby_llm's configuration_options: vertexai_project_id, vertexai_location,
-  # vertexai_service_account_key, vertexai_api_base (bf152ec8 adds the last one).
-  # `vertexai_service_account_key` doubles, in this port, as the best-effort bearer
-  # token until real OAuth lands (see vertexai.cr header).
-  class Configuration
-    nilable_string_option vertexai_project_id
-    nilable_string_option vertexai_location
-    nilable_string_option vertexai_service_account_key
-    # ruby_llm bf152ec8: overrides the location-derived default host below.
-    nilable_string_option vertexai_api_base
-  end
-
   module Providers
-    # Google Vertex AI integration (chat + tools + streaming, Gemini wire format).
+    # Google Vertex AI implementation
+    #
+    # Divergences from ruby_llm:
+    # - Google credentials come from `VertexAI::GoogleAuth`, a port of the
+    #   part of the googleauth gem CrystalLLM uses (see there).
+    # - A batch description names the protocol that reads its results under
+    #   "batch_protocol" by its registered name, where ruby_llm stores the
+    #   class.
     class VertexAI < Provider
-      # OAuth scopes ruby_llm requests (space-joined into the JWT `scope` claim).
       SCOPES = [
         "https://www.googleapis.com/auth/cloud-platform",
         "https://www.googleapis.com/auth/generative-language.retriever",
       ]
+    end
+  end
+end
 
-      # Memoized OAuth state (the minted bearer + its expiry, the parsed key). The auth
-      # implementation lives in vertexai/auth.cr (reopens this class); these ivars back it.
-      @access_token : String? = nil
-      @access_token_expiry : Time? = nil
-      @service_account : ServiceAccount? = nil
+require "../protocols/vertexai/batch_prediction"
+require "../protocols/vertexai/embedding_prediction"
+require "../protocols/vertexai/files"
+require "../protocols/vertexai/ranking"
+require "../protocols/vertexai/research"
+require "../protocols/vertexai/text_to_speech"
+require "./vertexai/google_auth"
+require "./vertexai/credentials"
+require "./vertexai/capabilities"
+require "./vertexai/embeddings"
+require "./vertexai/models"
+require "./vertexai/videos"
+require "./vertexai/gemini"
+require "./vertexai/gemini/batches"
+require "./vertexai/anthropic"
+require "./vertexai/anthropic/batches"
+require "./vertexai/mistral"
+require "./vertexai/chat_completions"
+require "./vertexai/chat_completions/batches"
+require "./vertexai/embed_content"
+require "./vertexai/transcription"
+require "./vertexai/live_transcription"
 
-      def api_base : String
-        @config.vertexai_api_base || default_api_base
+module CrystalLLM
+  module Providers
+    class VertexAI < Provider
+      include Protocols::Gemini::RetryInfo
+
+      protocol :gemini, VertexAI::Gemini, batches: VertexAI::Gemini::Batches
+      protocol :anthropic, VertexAI::Anthropic, batches: VertexAI::Anthropic::Batches
+      protocol :mistral, VertexAI::Mistral
+      protocol :chat_completions, VertexAI::ChatCompletions, batches: VertexAI::ChatCompletions::Batches
+      protocol :embed_content, VertexAI::EmbedContent
+      protocol :embedding_prediction, Protocols::VertexAI::EmbeddingPrediction
+      protocol :transcription, VertexAI::Transcription
+      protocol :live_transcription, VertexAI::LiveTranscription
+      protocol :ranking, Protocols::VertexAI::Ranking
+      protocol :text_to_speech, Protocols::VertexAI::TextToSpeech
+      protocol :research, Protocols::VertexAI::Research
+      protocol :files, Protocols::VertexAI::Files
+
+      private EMBED_CONTENT_MODELS = %w[gemini-embedding-2 gemini-embedding-2-preview]
+
+      @ranking_connection : Transport::Connection? = nil
+      @text_to_speech_connection : Transport::Connection? = nil
+
+      def self.capabilities : CapabilityAugmenter?
+        VertexAI::Capabilities
       end
 
-      private def default_api_base : String
-        if @config.vertexai_location.to_s == "global"
-          "https://aiplatform.googleapis.com/v1beta1"
-        else
-          "https://#{@config.vertexai_location}-aiplatform.googleapis.com/v1beta1"
+      # :nodoc:
+      def self.between_tools_off?(model_id : String) : Bool
+        Providers::Anthropic.between_tools_off?(model_id)
+      end
+
+      # :nodoc:
+      def self.thinking_off_control(model_id : String) : Hash(String, JSON::Any)?
+        {"enabled" => JSON::Any.new(false)} if between_tools_off?(model_id)
+      end
+
+      # :nodoc:
+      def self.cache_write_input_multiplier(model_id : String, ttl : String) : Float64?
+        Providers::Anthropic.cache_write_input_multiplier(model_id, ttl) if model_id.starts_with?("claude")
+      end
+
+      def self.models_dev_alias(model_id : String, models_dev_by_key : Hash(String, Model),
+                                provider_model : Model? = nil) : Model?
+        VertexAI::Models.models_dev_alias(model_id, models_dev_by_key, provider_model)
+      end
+
+      # models.dev pins Vertex AI models to a version (claude-haiku-4-5@20251001);
+      # Vertex AI serves them by bare name.
+      def self.models_dev_model_id(id : String) : String
+        id.split('@').first
+      end
+
+      # :nodoc:
+      def self.open_telemetry_name : String
+        "gcp.vertex_ai"
+      end
+
+      # :nodoc:
+      def self.models_dev_provider_ids : Array(String)
+        %w[google-vertex]
+      end
+
+      # :nodoc:
+      def initialize(config : Configuration)
+        super
+        @connection = signed_connection(api_base)
+      end
+
+      # Vertex AI hosts models from several publishers, each speaking its
+      # native protocol. Publisher-prefixed ids are MaaS models served
+      # through the OpenAI-compatible endpoint.
+      def protocol_for(model : Model?, request : Request) : Protocol.class
+        operation = request.operation
+        return fetch_protocol("ranking") if operation == "rerank"
+        return super unless model
+
+        audio = audio_protocol_for(model.id, operation)
+        return audio if audio
+
+        return fetch_protocol("embed_content") if operation == "embed" && EMBED_CONTENT_MODELS.includes?(model.id)
+
+        case model.id
+        when .includes?('/')           then fetch_protocol("chat_completions")
+        when /\Aclaude/                then fetch_protocol("anthropic")
+        when VertexAI::Mistral::MODELS then fetch_protocol("mistral")
+        else                                super
         end
       end
 
-      # Emits the OAuth2 bearer for Vertex AI. `access_token` (vertexai/auth.cr) mints a
-      # real token from the service-account key (signed JWT assertion -> token exchange)
-      # and caches it until expiry. ruby_llm wraps googleauth errors as UnauthorizedError;
-      # the auth port already raises UnauthorizedError/ConfigurationError directly.
-      def headers : Hash(String, String)
-        {"Authorization" => "Bearer #{access_token}"}
+      def location_path : String
+        "projects/#{@config.vertexai_project_id}/locations/#{@config.vertexai_location}"
       end
 
-      def self.capabilities : CrystalLLM::Capabilities.class
-        Capabilities
+      def model_path(model : String?, publisher : String = "google") : String
+        "#{location_path}/publishers/#{publisher}/models/#{model}"
+      end
+
+      private def batch_protocol : Protocol.class
+        batch_protocol_for_name("gemini") || fetch_protocol("gemini")
+      end
+
+      private def batch_protocol_for(requests : Array(Protocol::Payload)) : Protocol.class
+        kinds = requests.map(&.has_key?("text")).uniq
+        raise Error.new("Vertex AI batches take chat or embedding requests, not both") unless kinds.size == 1
+        return fetch_protocol("embedding_prediction") if kinds.first
+
+        models = requests.map do |request|
+          Support::JSONValue.string?(request.fetch("model") { raise KeyError.new(%(Missing hash key: "model")) })
+        end.uniq
+        model = models.first?
+        raise Error.new("vertexai batch requests must use one model per submission") unless models.size == 1 && model
+
+        batch_protocol_for_name(batch_protocol_name_for(model)) ||
+          raise Error.new("vertexai batch requests currently support Gemini, Anthropic, and MaaS chat models")
+      end
+
+      def find_batch(id : String) : Protocol::Payload
+        batch = super
+        protocol = batch_protocol_for_model_path(Support::JSONValue.string?(batch["model"]?))
+        name = protocol.try { |found| batch_protocol_name(found) }
+
+        name ? batch.merge({"batch_protocol" => JSON::Any.new(name)}) : batch
+      end
+
+      def batch_cost_multiplier(*, model : Model, component : Cost::Component) : Float64?
+        return if model.id.includes?('/')
+        return 1.0 if !model.id.starts_with?("claude") && (component.cache_read? || component.cache_write?)
+
+        0.5
+      end
+
+      def api_base : String
+        api_base_for(@config.vertexai_location)
+      end
+
+      # Uploads are objects in the configured bucket, readable with any
+      # credentials the bucket admits.
+      def account_identity : String?
+        bucket = @config.vertexai_batch_gcs_uri
+        account_digest(bucket) if bucket
+      end
+
+      def api_base_for(location : String?) : String
+        if @config.vertexai_api_base
+          return configured_api_base("vertexai_api_base", example: "https://LOCATION-aiplatform.googleapis.com/v1beta1",
+            endpoints: /\/projects\/.*\z/)
+        end
+
+        case location.to_s
+        when "global"   then "https://aiplatform.googleapis.com/v1beta1"
+        when "eu", "us" then "https://aiplatform.#{location}.rep.googleapis.com/v1beta1"
+        else                 "https://#{location}-aiplatform.googleapis.com/v1beta1"
+        end
+      end
+
+      # :nodoc:
+      def ranking_config : String
+        @config.vertexai_ranking_config ||
+          "projects/#{@config.vertexai_project_id}/locations/global/rankingConfigs/default_ranking_config"
+      end
+
+      # :nodoc:
+      def ranking_connection : Transport::Connection
+        base = @config.vertexai_ranking_api_base || "https://discoveryengine.googleapis.com/v1"
+        @ranking_connection ||= signed_connection(base, user_project_headers)
+      end
+
+      # Cloud Text-to-Speech answers at the multi-region or region named by
+      # vertexai_location, never at the global endpoint unless asked for it.
+      #
+      # :nodoc:
+      def text_to_speech_connection : Transport::Connection
+        @text_to_speech_connection ||= signed_connection(text_to_speech_api_base, user_project_headers)
+      end
+
+      # Signs each attempt as it is sent, so a retry never replays an access
+      # token that expired while the previous attempt waited.
+      #
+      # :nodoc:
+      def signed_connection(base_url : String,
+                            headers : Hash(String, String) = {} of String => String) : Transport::Connection
+        signer = ->(_env : Transport::Env) do
+          signed = {} of String => String?
+          self.headers.each { |name, value| signed[name] = value }
+          signed
+        end
+        Transport::Connection.new(self, @config, api_base: base_url, headers: headers, signer: signer)
+      end
+
+      def headers : Hash(String, String)
+        Credentials.for(@config).headers
+      rescue error : GoogleAuth::AuthorizationError
+        raise UnauthorizedError.new("Invalid Google Cloud credentials for Vertex AI: #{error.message}")
+      end
+
+      # :nodoc:
+      def google_credentials : GoogleAuth::Credentials
+        Credentials.for(@config).authorizer
+      end
+
+      def self.configuration_options : Array(String)
+        %w[
+          vertexai_project_id
+          vertexai_location
+          vertexai_service_account_key
+          vertexai_api_base
+          vertexai_batch_gcs_uri
+          vertexai_ranking_api_base
+          vertexai_ranking_config
+          vertexai_token_timeout
+        ]
       end
 
       def self.configuration_requirements : Array(String)
         %w[vertexai_project_id vertexai_location]
       end
 
-      def self.configuration_options : Array(String)
-        %w[vertexai_project_id vertexai_location vertexai_service_account_key vertexai_api_base]
+      private def user_project_headers : Hash(String, String)
+        {"X-Goog-User-Project" => @config.vertexai_project_id.to_s}
+      end
+
+      private def text_to_speech_api_base : String
+        location = @config.vertexai_location.to_s
+        host = location == "global" ? "texttospeech.googleapis.com" : "#{location}-texttospeech.googleapis.com"
+        "https://#{host}/v1"
+      end
+
+      private def audio_protocol_for(id : String, operation : String?) : Protocol.class | Nil
+        case operation
+        when "transcribe" then transcription_protocol_for(id)
+        when "speak"
+          fetch_protocol("text_to_speech") if Protocols::VertexAI::TextToSpeech::MODELS.includes?(id)
+        end
+      end
+
+      private def transcription_protocol_for(id : String) : Protocol.class | Nil
+        case id
+        when "gemini-3.5-transcribe-preview"      then fetch_protocol("transcription")
+        when "gemini-3.5-transcribe-live-preview" then fetch_protocol("live_transcription")
+        end
+      end
+
+      private def batch_protocol_name_for(model : String) : String
+        case model
+        when .includes?('/')           then "chat_completions"
+        when /\Aclaude/                then "anthropic"
+        when VertexAI::Mistral::MODELS then "mistral"
+        else                                "gemini"
+        end
+      end
+
+      private def batch_protocol_for_model_path(model_path : String?) : Protocol.class | Nil
+        path = model_path.to_s
+        if Protocols::VertexAI::EmbeddingPrediction::MODELS.includes?(path.split('/').last?)
+          return fetch_protocol("embedding_prediction")
+        end
+
+        case path
+        when /\/publishers\/google\/models\//, /\Apublishers\/google\/models\//
+          batch_protocol_for_name("gemini")
+        when /\/publishers\/anthropic\/models\//, /\Apublishers\/anthropic\/models\//
+          batch_protocol_for_name("anthropic")
+        when /\/publishers\/mistralai\/models\//, /\Apublishers\/mistralai\/models\//
+          nil
+        when /\/publishers\/[^\/]+\/models\//, /\Apublishers\/[^\/]+\/models\//
+          batch_protocol_for_name("chat_completions")
+        end
       end
     end
   end
+
+  Provider.register :vertexai, Providers::VertexAI
 end
-
-# Shared with the native Gemini provider: the recursive structured-output schema
-# rewriter + responseJsonSchema-vs-responseSchema version gate (Providers::GeminiSchema).
-require "./gemini/schema"
-require "./vertexai/auth"
-require "./vertexai/media"
-require "./vertexai/tools"
-require "./vertexai/chat"
-require "./vertexai/streaming"
-require "./vertexai/models"
-require "./vertexai/capabilities"
-require "./vertexai/embeddings"
-require "./vertexai/transcription"
-
-# Register the provider (ruby_llm: `RubyLLM::Provider.register('vertexai', ...)`).
-CrystalLLM::Provider.register("vertexai", CrystalLLM::Providers::VertexAI)

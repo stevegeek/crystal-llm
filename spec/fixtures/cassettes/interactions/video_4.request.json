@@ -1,0 +1,1 @@
+{"model":"gemini-omni-1.2-flash","input":[{"type":"text","text":"The wave gently reaches the sandy shore"}],"background":true,"store":true,"response_format":{"type":"video","duration":"3s","resolution":"360p"},"previous_interaction_id":"v1_ChdfVWI5YXNXcEhLX252ZElQaHVLbDZBcxIXX1ViOWFzV3BIS19udmRJUGh1S2w2QXM"}

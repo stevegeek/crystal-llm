@@ -1,0 +1,94 @@
+# ported from lib/ruby_llm/chat/rescuable.rb @ ruby_llm 2.2.3
+module CrystalLLM
+  class Chat
+    # Runs a chat's operations through the `rescue_from` handlers of the
+    # agent that configured it, however the chat was reached. Only the
+    # outermost operation rescues: `ask` runs `complete`, and a handler's
+    # value must not stand in for a step of a loop that is still running.
+    #
+    # Divergences from ruby_llm:
+    #
+    # - ruby_llm prepends this module, which wraps each of `OPERATIONS` with
+    #   `define_method`. Here Chat's operations run inside `rescued { ... }`.
+    # - In Ruby the handler's value becomes the operation's value, whatever
+    #   it is. A Crystal operation has one return type, so the handler's
+    #   value stands in only when it has that type: a Message for `ask`,
+    #   `say`, `complete`, `generate`, `step`, and `compact`, and nil for
+    #   `complete` and `step`. `ask_later` and `run_tools` return the chat
+    #   once a handler dealt with the error. Where the value cannot stand in
+    #   (`count_tokens`, or no Message for an operation that returns one) the
+    #   exception is raised again.
+    #
+    # :nodoc:
+    module Rescuable
+      OPERATIONS = %w[ask say ask_later complete generate run_tools step count_tokens compact]
+
+      # Whatever handles the errors of a chat's operations: an Agent with
+      # `rescue_from` handlers. `rescue_with_handler` returns the handler's
+      # value, or raises again when no handler matches.
+      module Rescuer
+        abstract def rescue_with_handler(exception : Exception) : Message?
+      end
+
+      @rescuer : Rescuer? = nil
+      @rescuing = false
+      @agent_callback_receivers : Hash(String, Rescuer)? = nil
+
+      def rescuer=(@rescuer : Rescuer?)
+      end
+
+      # The agents whose callback macros run on this chat, by agent class
+      # name.
+      def agent_callback_receivers : Hash(String, Rescuer)
+        @agent_callback_receivers ||= {} of String => Rescuer
+      end
+
+      # Runs the block, handing an exception it raises to *agent*. Returns
+      # the block's value, or the handler's when it has the same type.
+      def rescuing_with(agent : Rescuer, & : -> T) : T forall T
+        return yield if @rescuing
+
+        begin
+          @rescuing = true
+          yield
+        rescue error : Exception
+          @rescuing = false
+          value = agent.rescue_with_handler(error)
+          value.is_a?(T) ? value : raise error
+        ensure
+          @rescuing = false
+        end
+      end
+
+      private def rescued(& : -> T) : T forall T
+        rescuer = @rescuer
+        return yield unless rescuer
+
+        rescuing_with(rescuer) { yield }
+      end
+
+      # As `rescued`, for an operation that returns the chat.
+      private def rescued_chat(& : ->) : Nil
+        rescuer = @rescuer
+        return yield unless rescuer
+        return yield if @rescuing
+
+        begin
+          @rescuing = true
+          yield
+        rescue error : Exception
+          @rescuing = false
+          rescuer.rescue_with_handler(error)
+          nil
+        ensure
+          @rescuing = false
+        end
+      end
+
+      private def copy_rescuable_state : Nil
+        @rescuing = false
+        @agent_callback_receivers = @agent_callback_receivers.try(&.dup)
+      end
+    end
+  end
+end

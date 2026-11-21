@@ -1,0 +1,1 @@
+{"model":"gemini-3.8-flash","input":[{"type":"user_input","content":[{"type":"text","text":"Search the web: what is the latest stable Ruby version? Answer in one sentence."}]}],"stream":true,"store":false,"system_instruction":"","generation_config":{},"tools":[{"type":"google_search"}]}

@@ -840,6 +840,18 @@ module CrystalLLM
       nil
     end
 
+    # Returns whether turning thinking off on *model_id* leaves it thinking
+    # between tool calls. Providers that serve such models override it.
+    #
+    # Divergence: ruby_llm asks `respond_to?(:between_tools_off?)`; a
+    # default here keeps the provider class a single virtual type, where the
+    # narrowed union of the classes that define it does not compile.
+    #
+    # :nodoc:
+    def self.between_tools_off?(model_id : String) : Bool
+      false
+    end
+
     # Returns the multiple of the input price that a prompt cache write
     # with lifetime *ttl* costs on *model_id*, or nil when the registry's
     # cache-write price applies. Providers whose models.dev cache-write

@@ -1,38 +1,40 @@
-# ported from lib/ruby_llm/providers/azure/chat.rb @ ruby_llm 1.16.0
-#
-# Azure chat URL + message formatting overrides. Azure routes chat completions
-# through `azure_endpoint("chat")` (deployment/resource/v1 detection) and emits the
-# message `role` verbatim (no OpenAI system->developer remap).
-#
-# Divergences:
-# - format_messages reuses OpenAI's content/tool_call formatting but overrides
-#   format_role to be the plain lowercased role (ruby_llm Azure::Chat#format_role
-#   `role.to_s`). OpenAI's render_payload/parse_completion_response/token accounting
-#   are inherited unchanged.
-# - stream_url inherits OpenAI's (= completion_url), which here resolves to the
-#   Azure chat endpoint.
+# ported from lib/ruby_llm/providers/azure/chat.rb @ ruby_llm 2.2.3
 require "json"
-require "../azure"
 
 module CrystalLLM
   module Providers
-    class Azure < OpenAI
-      def completion_url : String
-        azure_endpoint("chat")
-      end
+    class Azure < Provider
+      # Chat methods of the Azure AI Foundry API integration
+      module Chat
+        def completion_url : String
+          azure_endpoint(:chat)
+        end
 
-      # Azure emits the role string verbatim (no system->developer remap that stock
-      # OpenAI applies). Mirrors ruby_llm Azure::Chat#format_role.
-      def format_role(role : Role) : String
-        role.to_s.downcase
-      end
+        def supported_attachment?(attachment : Attachment) : Bool
+          Providers::Azure::Media.supported_attachment?(attachment)
+        end
 
-      # Azure attachment policy: images and audio are allowed; PDF and other
-      # documents are NOT supported (raise UnsupportedAttachmentError).
-      # Azure::Media#format_content implements this policy directly — delegate to it.
-      # (Overrides the inherited OpenAI::Media delegation; Media here is Azure::Media.)
-      def format_content(content : String | Content | Content::Raw | Nil) : JSON::Any
-        Media.format_content(content)
+        def render_content(content : String?,
+                           attachments : Array(Attachment) = [] of Attachment) : Protocols::ChatCompletions::Media::Content
+          Providers::Azure::Media.render_content(content, attachments)
+        end
+
+        private def render_role(role : String) : String
+          role
+        end
+
+        # Grok on Azure reports cached tokens beside prompt_tokens, not inside
+        # them, so prompt_tokens is the uncached input.
+        private def input_tokens(usage : Hash(String, JSON::Any)) : Int64?
+          grok? ? Support::JSONValue.integer?(usage["prompt_tokens"]?) : super
+        end
+
+        private def grok? : Bool
+          model = @model
+          return false unless model
+
+          model.family == "grok" || model.id.starts_with?("grok")
+        end
       end
     end
   end

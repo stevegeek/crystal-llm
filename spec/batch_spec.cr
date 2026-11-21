@@ -1,9 +1,9 @@
 require "./spec_helper"
 require "./support/fake_operations"
 
-# ruby_llm's batch specs stage real chats. Chat is not ported yet, so these
-# build the chats a batch reads from their parts: a model, a provider, and
-# the messages so far.
+# ruby_llm's batch specs stage real chats; these build them with
+# `CrystalLLM::Chat`, on a given model and with a given provider's
+# configuration.
 
 # A provider with no batch API.
 private class BatchSpecPlain < CrystalLLM::Provider
@@ -92,11 +92,18 @@ private def provider : FakeOps::Provider
   FakeOps::Provider.new(CrystalLLM.config)
 end
 
+# A chat staged with *content*, or holding *messages*, on *model* of
+# *provider*'s kind, built from *provider*'s configuration. The fake
+# operations models are in the registry, priced.
 private def chat(content : String = "Hi", *, model : CrystalLLM::Model = FakeOps.model,
                  provider : CrystalLLM::Provider = provider(), owner : CrystalLLM::Accounting::Usage::Owner? = nil,
                  messages : Array(CrystalLLM::Message)? = nil) : CrystalLLM::Chat
-  CrystalLLM::Chat.new(model: model, provider: provider, messages: messages || [FakeLLM.user(content)],
-    owner: owner)
+  FakeOps.register_models("ops-1", "ops-2", "ops-9")
+  CrystalLLM::Provider.register(provider.slug, provider.class)
+  chat = CrystalLLM::Chat.new(model: model.id, provider: provider.slug, assume_model_exists: true,
+    context: CrystalLLM::Context.new(provider.config))
+  chat.messages = messages || [FakeLLM.user(content)]
+  chat.with_owner(owner)
 end
 
 private def batch_state(status : String = "running", *, id : String = "batch_1", **extra)
@@ -270,8 +277,7 @@ describe CrystalLLM::Batch do
 
     it "sends each chat's headers along" do
       FakeOps.with_server(batch_state) do |requests|
-        staged = CrystalLLM::Chat.new(model: FakeOps.model, provider: provider, messages: [FakeLLM.user("Hi")],
-          headers: {"X-Beta" => "tools"})
+        staged = chat.with_headers({"X-Beta" => "tools"})
 
         CrystalLLM::Batch.submit(staged)
 
@@ -755,7 +761,9 @@ describe CrystalLLM::Batch do
 
         picked_up(chats: [staged], request_count: 1).messages
 
-        ledger.should be_empty
+        # The chat writes the row as it records the answer; the batch only
+        # reports the usage event.
+        ledger.should eq(staged.usage_entries)
         FakeOps.usage(recorder).size.should eq(1)
         staged.usage_entries.map(&.tokens.input).should eq([5])
       end

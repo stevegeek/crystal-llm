@@ -1,109 +1,80 @@
-# ported from lib/ruby_llm/providers/openrouter/images.rb @ ruby_llm 1.16.0
-#
-# OpenRouter image-generation hooks (images_url / render_image_payload /
-# parse_image_response / build_image_from_url), reopening Providers::OpenRouter.
-#
-# Unlike OpenAI's dedicated images/generations endpoint, OpenRouter generates
-# images through the *chat/completions* endpoint with `modalities: [image, text]`,
-# and returns the result as an `images` array on the assistant message. The image
-# is either a `data:` URL (inline base64) or a regular URL.
-#
-# Divergences from ruby_llm's openrouter/images.rb:
-# - `response.body` is a raw JSON String (Crest); parse JSON.parses it. ruby_llm's
-#   `response.body` is already a parsed Hash + `data.dig(...)` — here we walk
-#   JSON::Any with `as_a?`/`as_h?` and explicit nil guards.
-# - The `size` parameter is ignored by OpenRouter (same as ruby_llm). ruby_llm logs
-#   a debug line via `RubyLLM.logger.debug`; this port omits the log call (the
-#   top-level `CrystalLLM.logger` lives in crystal_llm.cr, which the media files are
-#   built/specced in isolation from — requiring it would couple this file to the
-#   whole entrypoint). The size-is-ignored behavior is unchanged; documented here.
-# - `with:`/`mask:` (image editing) is NOT a path OpenRouter supports. ruby_llm
-#   marks those args unused; the base `validate_paint_inputs!` (provider_media.cr)
-#   already raises `UnsupportedAttachmentError` on any with:/mask:, so OpenRouter
-#   does NOT override it (matching ruby_llm, which has no openrouter-specific
-#   validation override). `render_image_payload` ignores them like ruby_llm does.
-# - `params` is `Hash(String, JSON::Any)` (the port's wire shape). ruby_llm's
-#   openrouter render_image_payload ignores `params` entirely; this port matches
-#   that (params are accepted to satisfy the hook signature but not merged).
+# ported from lib/ruby_llm/providers/openrouter/images.rb @ ruby_llm 2.2.3
 require "json"
-require "../openrouter"
-require "../../provider_media"
-require "../../image"
-require "../../content"
-require "../../attachment"
-require "../../error"
 
 module CrystalLLM
   module Providers
-    class OpenRouter < OpenAI
-      # OpenRouter generates images via the chat completions endpoint (not a
-      # dedicated images endpoint). with:/mask: are ignored (no edit path).
-      def images_url(with attachments : Attachable?, mask : Source?) : String
-        "chat/completions"
-      end
+    class OpenRouter < Provider
+      # Image generation methods for the OpenRouter API integration.
+      # OpenRouter has a unified images endpoint that generates and edits
+      # images across providers and reports the exact cost of each call.
+      module Images
+        ASPECT_RATIO = /\A(?:\d+:\d+|auto)\z/
 
-      # Renders the chat-completions payload that requests an image. `size` is
-      # ignored by OpenRouter (documented divergence above); `with`/`mask`/`params`
-      # are accepted for signature parity but not used (matching ruby_llm).
-      def render_image_payload(prompt : String, model : String, size : String,
-                               with attachments : Attachable?, mask : Source?,
-                               params : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
-        message = {
-          "role"    => JSON::Any.new("user"),
-          "content" => JSON::Any.new(prompt),
-        } of String => JSON::Any
-
-        modalities = ["image", "text"].map { |name| JSON::Any.new(name) }
-
-        {
-          "model"      => JSON::Any.new(model),
-          "messages"   => JSON::Any.new([JSON::Any.new(message)]),
-          "modalities" => JSON::Any.new(modalities),
-        } of String => JSON::Any
-      end
-
-      def parse_image_response(response : Crest::Response, model : String) : Image
-        data = JSON.parse(response.body)
-
-        choice = data["choices"]?.try(&.as_a?).try(&.first?).try(&.as_h?)
-        message = choice.try { |entry| entry["message"]? }.try(&.as_h?)
-
-        images = message.try { |msg| msg["images"]? }.try(&.as_a?)
-        if images.nil? || images.empty?
-          raise Error.new(nil, "Unexpected response format from OpenRouter image generation API")
+        def rejected_options(operation : String) : Array(String)
+          operation == "paint" ? %w[count] : super
         end
 
-        image_data = images.first.as_h?
-        raise Error.new(nil, "Unexpected response format from OpenRouter image generation API") unless image_data
+        def images_url(*, with attachments : Array(Attachment)? = nil, mask : Attachment? = nil) : String
+          "images"
+        end
 
-        # image_data.dig('image_url', 'url') || image_data['url']
-        image_url = image_data["image_url"]?.try(&.as_h?).try { |url_obj| url_obj["url"]? }.try(&.as_s?)
-        image_url ||= image_data["url"]?.try(&.as_s?)
+        def render_image_payload(prompt : String, *, model : String?, size : String?, count : Int32? = nil,
+                                 with attachments : Array(Attachment)? = nil, mask : Attachment? = nil,
+                                 provider_options : Protocol::Payload = Protocol::Payload.new) : Protocol::Body
+          payload = json(model: model, prompt: prompt)
+          references = build_input_references(attachments)
+          payload["input_references"] = json_value(references) unless references.empty?
+          payload.merge!(render_image_size(size)) if size
+          payload.merge(provider_options)
+        end
 
-        raise Error.new(nil, "No image URL found in OpenRouter response") unless image_url
+        # OpenRouter's images endpoint returns one image per request.
+        def parse_image_responses(response : Transport::Response, *, model : String?) : Array(Image)
+          images = [] of Image
+          parse_image_response(response, model: model).try { |image| images << image }
+          images
+        end
 
-        build_image_from_url(image_url, model)
-      end
+        def parse_image_response(response : Transport::Response, *, model : String?) : Image?
+          data = response.body
+          image_data = json_list(Support::JSONValue.dig?(data, "data")).first?
 
-      # Builds an Image from either a `data:` URL (inline base64) or a regular URL.
-      # Mirrors ruby_llm's `build_image_from_url`.
-      def build_image_from_url(image_url : String, model : String) : Image
-        if image_url.starts_with?("data:")
-          # Parse data URL format: data:image/png;base64,<data>
-          match = image_url.match(/^data:([^;]+);base64,(.+)$/)
-          raise Error.new(nil, "Invalid data URL format from OpenRouter") unless match
+          raise Error.new("Unexpected response format from OpenRouter image API") unless image_data
 
           Image.new(
-            data: match[2],
-            mime_type: match[1],
-            model_id: model,
+            data: Support::JSONValue.string?(Support::JSONValue.dig?(image_data, "b64_json")),
+            mime_type: Support::JSONValue.string?(truthy_value(Support::JSONValue.dig?(image_data, "media_type"))) ||
+                       "image/png",
+            model: model,
+            usage: image_usage(Support::JSONValue.dig?(data, "usage").try(&.as_h?) || {} of String => JSON::Any)
           )
-        else
-          Image.new(
-            url: image_url,
-            mime_type: "image/png",
-            model_id: model,
-          )
+        end
+
+        private def render_image_size(size : String) : Protocol::Payload
+          value = size.strip
+          value.matches?(ASPECT_RATIO) ? json(aspect_ratio: value) : json(size: value)
+        end
+
+        private def build_input_references(
+          attachments : Array(Attachment)?,
+        ) : Array(Protocols::ChatCompletions::Media::Part)
+          (attachments || [] of Attachment).map do |attachment|
+            raise UnsupportedAttachmentError.new(attachment.mime_type) unless attachment.image?
+
+            Protocols::ChatCompletions::Media.render_image(attachment)
+          end
+        end
+
+        private def validate_paint_inputs!(*, with attachments : Array(Attachment)?, mask : Attachment?) : Nil
+          raise UnsupportedAttachmentError.new("image mask") unless mask.nil?
+        end
+
+        private def image_usage(usage : Hash(String, JSON::Any)) : Protocol::Payload
+          compact(json(
+            input_tokens: usage["prompt_tokens"]?,
+            output_tokens: usage["completion_tokens"]?,
+            cost: reported_cost(usage)
+          ))
         end
       end
     end

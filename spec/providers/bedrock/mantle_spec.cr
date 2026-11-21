@@ -1,0 +1,342 @@
+# ported from spec/ruby_llm/providers/bedrock/mantle_spec.rb, providers/bedrock/mantle/voxtral_spec.rb, and
+# providers/bedrock/mantle/voxtral_streaming_spec.rb @ ruby_llm 2.2.3
+#
+# The live examples (the mantle catalog, chats, and tool calls against AWS)
+# are not ported: the specs never touch the network.
+require "../../spec_helper"
+require "../../support/bedrock_provider"
+
+private alias Mantle = CrystalLLM::Providers::Bedrock::Mantle
+
+private def j(text : String) : JSON::Any
+  BedrockSpec.j(text)
+end
+
+private def model(id : String) : CrystalLLM::Model
+  BedrockSpec.register
+  CrystalLLM::Model.default(id, "bedrock")
+end
+
+private def chat_protocol(provider, id : String) : CrystalLLM::Protocol.class
+  provider.protocol_for(model(id), CrystalLLM::Provider::Request.new)
+end
+
+private def wav : CrystalLLM::Attachment
+  CrystalLLM::Attachment.new(IO::Memory.new("RIFF\x24\x00\x00\x00WAVEfmt "), filename: "speech.wav")
+end
+
+private VOXTRAL = "mistral.voxtral-small-24b-2507"
+
+describe CrystalLLM::Providers::Bedrock::Mantle do
+  describe "protocol routing" do
+    it "routes un-versioned anthropic ids to the Anthropic Messages protocol" do
+      provider = BedrockSpec.provider
+      %w[anthropic.claude-sonnet-5 anthropic.claude-opus-4-7 anthropic.claude-fable-5].each do |id|
+        chat_protocol(provider, id).should eq(Mantle::Anthropic)
+      end
+    end
+
+    it "routes the models mantle serves on v1/responses to the Responses protocol" do
+      provider = BedrockSpec.provider
+      %w[openai.gpt-oss-20b openai.gpt-oss-120b google.gemma-4-31b].each do |id|
+        chat_protocol(provider, id).should eq(Mantle::Responses)
+      end
+    end
+
+    it "routes the rest of the non-Claude catalog to the Chat Completions protocol" do
+      provider = BedrockSpec.provider
+      %w[nvidia.nemotron-nano-9b-v2 qwen.qwen3-coder-next deepseek.v3.2 zai.glm-4.6 mistral.voxtral-mini-3b-2507
+        vendor.unlisted-model].each do |id|
+        chat_protocol(provider, id).should eq(Mantle::ChatCompletions)
+      end
+    end
+
+    it "keeps bare ids the mantle catalog does not list on Converse" do
+      provider = BedrockSpec.provider
+      %w[moonshot.kimi-k2-thinking qwen.qwen3-next-80b-a3b qwen.qwen3-vl-235b-a22b openai.gpt-5.5].each do |id|
+        chat_protocol(provider, id).should eq(provider.protocols["converse"])
+      end
+    end
+
+    it "keeps dated, versioned, and region-prefixed ids on InvokeModel and Converse" do
+      provider = BedrockSpec.provider
+      %w[anthropic.claude-sonnet-4-5-20250929-v1:0 us.anthropic.claude-sonnet-5 eu.anthropic.claude-opus-4-8
+        au.anthropic.claude-sonnet-5 jp.anthropic.claude-opus-4-7 global.anthropic.claude-fable-5].each do |id|
+        chat_protocol(provider, id).should eq(provider.protocols["anthropic"])
+      end
+      %w[amazon.nova-2-lite-v1:0 meta.llama3-70b-instruct-v1:0].each do |id|
+        chat_protocol(provider, id).should eq(provider.protocols["converse"])
+      end
+    end
+
+    it "leaves embedding routing alone" do
+      BedrockSpec.provider.protocol_for(model("cohere.embed-english-v3"), CrystalLLM::Provider::Request.new(operation: "embed"))
+        .should eq(CrystalLLM::Protocols::InvokeModel::CohereEmbeddings)
+    end
+  end
+
+  describe "the OpenAI paths" do
+    it "sends OpenAI GPT models under /openai/v1, and everything else under /v1" do
+      provider = BedrockSpec.provider
+      %w[openai.gpt-5.4 openai.gpt-5.4-2026-03-05 openai.gpt-5.6-luna openai.gpt-6-astra].each do |id|
+        Mantle::Responses.new(provider, model(id)).completion_url.should eq("openai/v1/responses")
+        Mantle::ChatCompletions.new(provider, model(id)).completion_url.should eq("openai/v1/chat/completions")
+      end
+      %w[openai.gpt-oss-20b openai.gpt-oss-safeguard-120b google.gemma-4-31b mistral.voxtral-small-24b-2507].each do |id|
+        Mantle::Responses.new(provider, model(id)).completion_url.should eq("v1/responses")
+        Mantle::ChatCompletions.new(provider, model(id)).completion_url.should eq("v1/chat/completions")
+      end
+    end
+  end
+
+  describe "the model catalog" do
+    catalog = CrystalLLM::Transport::Response.new(status: 200,
+      body: j(%({"data": [{"id": "openai.gpt-oss-20b", "created": 1764460800}]})))
+
+    it "tags every model the mantle catalog lists" do
+      models = CrystalLLM::Providers::Bedrock::Models.parse_mantle_models_response(catalog, "bedrock")
+
+      models.map(&.id).should eq(["openai.gpt-oss-20b"])
+      models.first.metadata["endpoint"].should eq("mantle")
+      models.first.created_at.should eq(Time.unix(1_764_460_800))
+    end
+
+    it "tags models both catalogs list without dropping their Converse metadata, and keeps Converse-only models untagged" do
+      converse = CrystalLLM::Model.build(id: "openai.gpt-oss-20b", name: "gpt-oss-20b", provider: "bedrock",
+        metadata: {"inference_types" => j(%(["ON_DEMAND"]))})
+      mantle = CrystalLLM::Providers::Bedrock::Models.parse_mantle_models_response(catalog, "bedrock")
+      merged = CrystalLLM::Providers::Bedrock::Models.merge_mantle_models([converse], mantle)
+
+      merged.map(&.id).should eq(["openai.gpt-oss-20b"])
+      merged.first.metadata["endpoint"].should eq("mantle")
+      merged.first.metadata["inference_types"].should eq(j(%(["ON_DEMAND"])))
+      merged.first.name.should eq("gpt-oss-20b")
+
+      kimi = CrystalLLM::Model.build(id: "moonshot.kimi-k2-thinking", name: "Kimi K2 Thinking", provider: "bedrock")
+      CrystalLLM::Providers::Bedrock::Models.merge_mantle_models([kimi], [] of CrystalLLM::Model).first.metadata
+        .has_key?("endpoint").should be_false
+    end
+
+    it "tags bundled registry models served through mantle" do
+      tagged = CrystalLLM.models.all.select { |entry| entry.provider == "bedrock" && entry.metadata["endpoint"]? == "mantle" }
+      tagged.map(&.id).should contain("openai.gpt-oss-20b")
+      tagged.map(&.id).should contain("anthropic.claude-haiku-4-5")
+      tagged.map(&.id).should contain("zai.glm-5")
+    end
+  end
+
+  describe "request shape" do
+    it "renders an Anthropic Messages payload against the mantle endpoint" do
+      payload = BedrockSpec.provider.render([BedrockSpec.user("Say OK.")], tools: BedrockSpec.tools, temperature: nil,
+        model: model("anthropic.claude-fable-5"))
+
+      payload["model"].should eq("anthropic.claude-fable-5")
+      payload.dig("messages", 0, "role").should eq("user")
+      payload.has_key?("anthropic_version").should be_false
+    end
+
+    it "renders a Responses payload against the mantle endpoint" do
+      payload = BedrockSpec.provider.render([BedrockSpec.user("Say OK.")], tools: BedrockSpec.tools, temperature: nil,
+        model: model("openai.gpt-oss-20b"))
+
+      payload["model"].should eq("openai.gpt-oss-20b")
+      payload.dig("input", 0, "role").should eq("user")
+    end
+
+    it "fetches with the web search tool, which mantle runs for web_fetch" do
+      Mantle::Responses.new(BedrockSpec.provider).server_tool_aliases.not_nil!["web_fetch"]
+        .should eq(j(%({"tool": {"type": "web_search"}})).as_h)
+    end
+
+    it "points each protocol at its own mantle path, sending anthropic-version only on the Anthropic protocol" do
+      provider = BedrockSpec.provider
+      Mantle::Anthropic.new(provider).completion_url.should eq("anthropic/v1/messages")
+      Mantle::Anthropic.new(provider).count_tokens_url.should eq("anthropic/v1/messages/count_tokens")
+      Mantle::Anthropic.new(provider).thinking_block_binding?.should be_false
+    end
+
+    it "derives the mantle base from the region with a config override" do
+      BedrockSpec.provider.mantle_api_base.should eq("https://bedrock-mantle.us-east-1.api.aws")
+      BedrockSpec.provider(BedrockSpec.config(mantle_api_base: "https://mantle.example.test")).mantle_api_base
+        .should eq("https://mantle.example.test")
+    end
+  end
+
+  describe "requests" do
+    it "signs Anthropic requests and token counts for the bedrock-mantle service, with the version header" do
+      reply = %({"id": "msg_1", "type": "message", "role": "assistant", "model": "anthropic.claude-sonnet-5",
+        "content": [{"type": "text", "text": "Hi"}], "stop_reason": "end_turn", "usage": {"input_tokens": 3, "output_tokens": 1},
+        "input_tokens": 9})
+      BedrockSpec.with_server(BedrockSpec.json_handler(reply)) do |base, requests|
+        provider = BedrockSpec.provider(BedrockSpec.config(mantle_api_base: base))
+        claude = model("anthropic.claude-sonnet-5")
+        provider.complete([BedrockSpec.user("Hi")], tools: BedrockSpec.tools, temperature: nil, model: claude)
+        provider.count_tokens([BedrockSpec.user("Hi")], model: claude).should eq(9)
+
+        requests.map(&.resource).should eq(["/anthropic/v1/messages", "/anthropic/v1/messages/count_tokens"])
+        requests.each do |request|
+          request.headers["anthropic-version"].should eq("2023-06-01")
+          request.headers["Authorization"].should contain("/us-east-1/bedrock-mantle/aws4_request")
+        end
+        JSON.parse(requests.first.body)["model"].should eq("anthropic.claude-sonnet-5")
+      end
+    end
+
+    it "streams Chat Completions from mantle over server-sent events" do
+      body = [%(data: {"id": "c", "model": "qwen.qwen3-coder-next", "choices": [{"index": 0, "delta": {"content": "Hel"}}]}),
+              %(data: {"id": "c", "model": "qwen.qwen3-coder-next", "choices": [{"index": 0, "delta": {"content": "lo"}, "finish_reason": "stop"}]}),
+              "data: [DONE]"].join("\n\n") + "\n\n"
+      handler = ->(context : HTTP::Server::Context, _index : Int32) do
+        context.response.content_type = "text/event-stream"
+        context.response.print(body)
+        nil
+      end
+      BedrockSpec.with_server(handler) do |base, requests|
+        provider = BedrockSpec.provider(BedrockSpec.config(mantle_api_base: base))
+        chunks = [] of String
+        message = provider.complete([BedrockSpec.user("Hi")], tools: BedrockSpec.tools, temperature: nil,
+          model: model("qwen.qwen3-coder-next")) { |chunk| chunks << chunk.content.to_s }
+
+        chunks.join.should eq("Hello")
+        message.content.should eq("Hello")
+        requests.first.resource.should eq("/v1/chat/completions")
+        requests.first.headers["Authorization"].should contain("/bedrock-mantle/aws4_request")
+        requests.first.headers["X-Amz-Content-Sha256"].should eq(Digest::SHA256.hexdigest(requests.first.body))
+      end
+    end
+  end
+end
+
+describe CrystalLLM::Providers::Bedrock::Mantle::Voxtral do
+  transcript = %({"model": "#{VOXTRAL}", "choices": [{"message": {"role": "assistant", "content": "Ruby is a programming language."}}],
+    "usage": {"prompt_tokens": 386, "completion_tokens": 11}})
+
+  it "routes transcription through the Voxtral dialect while preserving conversation routing" do
+    provider = BedrockSpec.provider
+    provider.protocol_for(model(VOXTRAL), CrystalLLM::Provider::Request.new(operation: "transcribe")).should eq(Mantle::Voxtral)
+    chat_protocol(provider, VOXTRAL).should eq(provider.protocols["mantle_chat_completions"])
+  end
+
+  it "renders audio before the instructions with language and vocabulary hints, and returns the transcript and usage" do
+    BedrockSpec.with_server(BedrockSpec.json_handler(transcript)) do |base, requests|
+      provider = BedrockSpec.provider(BedrockSpec.config(mantle_api_base: base, region: "us-west-2"))
+      result = provider.transcribe(wav, model: model(VOXTRAL), language: "en", prompt: "The speaker discusses Ruby.",
+        temperature: 0.3, provider_options: j(%({"max_tokens": 200})).as_h)
+
+      payload = JSON.parse(requests.first.body)
+      payload["model"].should eq(VOXTRAL)
+      payload["temperature"].should eq(0.3)
+      payload["max_tokens"].should eq(200)
+      parts = payload.dig("messages", 0, "content").as_a
+      parts.first.should eq(j({type: "input_audio", input_audio: {data: wav.encoded, format: "wav"}}.to_json))
+      text = parts.last["text"].as_s
+      text.should contain("Transcribe the audio verbatim.")
+      text.should contain("The audio language is en.")
+      text.should contain("The speaker discusses Ruby.")
+      requests.first.resource.should eq("/v1/chat/completions")
+      requests.first.headers["Authorization"].should contain("/us-west-2/bedrock-mantle/aws4_request")
+
+      result.text.should eq("Ruby is a programming language.")
+      result.model.should eq(VOXTRAL)
+      result.segments.should be_nil
+      result.tokens.input.should eq(386)
+      result.tokens.output.should eq(11)
+    end
+  end
+
+  it "sends a temperature of 0 when none is given" do
+    BedrockSpec.with_server(BedrockSpec.json_handler(transcript)) do |base, requests|
+      BedrockSpec.provider(BedrockSpec.config(mantle_api_base: base)).transcribe(wav, model: model(VOXTRAL), language: nil)
+      JSON.parse(requests.first.body)["temperature"].should eq(0)
+    end
+  end
+
+  it "rejects non-audio inputs, unsupported formats, speaker metadata, and timestamps" do
+    provider = BedrockSpec.provider
+    voxtral = model(VOXTRAL)
+    text = CrystalLLM::Attachment.new(IO::Memory.new("notes"), filename: "notes.txt")
+    expect_raises(CrystalLLM::UnsupportedAttachmentError) { provider.transcribe(text, model: voxtral, language: nil) }
+    expect_raises(ArgumentError, /plain text/) { provider.transcribe(wav, model: voxtral, language: nil, format: "diarized_json") }
+    expect_raises(ArgumentError, /speaker labels/) do
+      provider.transcribe(wav, model: voxtral, language: nil, speaker_names: ["Alice"])
+    end
+    expect_raises(ArgumentError, /does not return timestamps/) do
+      provider.transcribe(wav, model: voxtral, language: nil, timestamps: "word")
+    end
+  end
+
+  it "rejects missing transcript output" do
+    BedrockSpec.with_server(BedrockSpec.json_handler(%({"choices": [{"message": {"content": null}}]}))) do |base, _requests|
+      provider = BedrockSpec.provider(BedrockSpec.config(mantle_api_base: base))
+      error = expect_raises(CrystalLLM::Error, /no transcript/) { provider.transcribe(wav, model: model(VOXTRAL), language: nil) }
+      error.response.not_nil!.status.should eq(200)
+    end
+  end
+
+  describe "streaming" do
+    sse = ->(events : Array(String)) do
+      ->(context : HTTP::Server::Context, _index : Int32) do
+        context.response.content_type = "text/event-stream"
+        context.response.print(events.map { |event| "data: #{event}\n\n" }.join)
+        nil
+      end
+    end
+
+    it "signs the streaming payload and keeps the usage after the final text delta" do
+      events = [%({"id": "c", "choices": [{"index": 0, "delta": {"content": "Ruby is "}}]}),
+                %({"id": "c", "choices": [{"index": 0, "delta": {"content": "a language."}, "finish_reason": "stop"}]}),
+                {id: "c", choices: [] of String, usage: {prompt_tokens: 392, completion_tokens: 11,
+                                                         prompt_tokens_details: {cached_tokens: 384}}}.to_json,
+                "[DONE]"]
+      BedrockSpec.with_server(sse.call(events)) do |base, requests|
+        provider = BedrockSpec.provider(BedrockSpec.config(mantle_api_base: base, region: "us-west-2"))
+        chunks = [] of CrystalLLM::TranscriptionChunk
+        result = provider.transcribe(wav, model: model(VOXTRAL), language: nil) { |chunk| chunks << chunk }
+
+        payload = JSON.parse(requests.first.body)
+        payload["stream"].should eq(true)
+        payload["stream_options"].should eq(j(%({"include_usage": true})))
+        payload.dig("messages", 0, "content", 0, "input_audio", "format").should eq("wav")
+        requests.first.headers["Authorization"].should contain("/us-west-2/bedrock-mantle/aws4_request")
+        requests.first.headers["X-Amz-Content-Sha256"].should eq(Digest::SHA256.hexdigest(requests.first.body))
+
+        result.text.should eq("Ruby is a language.")
+        result.model.should eq(VOXTRAL)
+        chunks.compact_map(&.delta).should eq(["Ruby is ", "a language."])
+        chunks.last.done?.should be_true
+        chunks.last.text.should eq(result.text)
+        chunks.count(&.done?).should eq(1)
+        result.tokens.input.should eq(8)
+        result.tokens.output.should eq(11)
+        result.tokens.cache_read.should eq(384)
+        result.crystal_llm_usage_entries.map(&.operation).should eq(["transcription"])
+        result.crystal_llm_usage_entries.map(&.status).should eq(["succeeded"])
+      end
+    end
+
+    it "keeps usage unknown when the stream does not report it" do
+      events = [%({"id": "c", "choices": [{"index": 0, "delta": {"content": "Hello."}, "finish_reason": "stop"}]}), "[DONE]"]
+      BedrockSpec.with_server(sse.call(events)) do |base, _requests|
+        result = BedrockSpec.provider(BedrockSpec.config(mantle_api_base: base))
+          .transcribe(wav, model: model(VOXTRAL), language: nil) { }
+
+        result.text.should eq("Hello.")
+        result.tokens.to_h.should be_empty
+      end
+    end
+
+    it "does not present a token-limited or unterminated stream as a completed transcript" do
+      [[%({"id": "c", "choices": [{"index": 0, "delta": {"content": "Hel"}, "finish_reason": "length"}]}), "[DONE]"],
+       [%({"id": "c", "choices": [{"index": 0, "delta": {"content": "Hel"}}]}), "[DONE]"]].each do |events|
+        BedrockSpec.with_server(sse.call(events)) do |base, _requests|
+          chunks = [] of CrystalLLM::TranscriptionChunk
+          expect_raises(CrystalLLM::Error, /did not complete the transcript/) do
+            BedrockSpec.provider(BedrockSpec.config(mantle_api_base: base))
+              .transcribe(wav, model: model(VOXTRAL), language: nil) { |chunk| chunks << chunk }
+          end
+          chunks.none?(&.done?).should be_true
+        end
+      end
+    end
+  end
+end

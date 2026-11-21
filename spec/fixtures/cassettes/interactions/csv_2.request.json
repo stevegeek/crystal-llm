@@ -1,0 +1,1 @@
+{"model":"gemini-3.8-flash","input":[{"type":"user_input","content":[{"type":"text","text":"What is the amount of invoice 12345? Answer with the number only."},{"type":"document","mime_type":"text/csv","uri":"https://generativelanguage.googleapis.com/v1beta/files/w6l2cbaf63c7"}]}],"stream":false,"store":false,"system_instruction":"","generation_config":{},"tools":[]}

@@ -1,53 +1,97 @@
-# ported from lib/ruby_llm/providers/ollama/models.rb @ ruby_llm 1.16.0
-#
-# Divergences:
-# - `response.body` is a raw String (Crest); JSON.parse it here (ruby_llm's Faraday
-#   json middleware pre-parses).
-# - `Time.at(created)` -> `Time.unix(created)`.
-# - `models_url` is "models" (same as OpenAI's), so it is inherited and not redefined.
-# - ruby_llm's `Model::Info.new(...)` keyword constructor maps to the `.build`
-#   native-value constructor; the fixed modalities/capabilities/metadata are passed
-#   as typed values (Modalities, Array(String), Hash(String, JSON::Any)).
+# ported from lib/ruby_llm/providers/ollama/models.rb @ ruby_llm 2.2.3
 require "json"
-require "../ollama"
 
 module CrystalLLM
   module Providers
-    class Ollama < OpenAI
-      def parse_list_models_response(response : Crest::Response, slug : String,
-                                     capabilities : CrystalLLM::Capabilities.class) : Array(Model::Info)
-        body = response.body
-        return [] of Model::Info if body.empty?
+    class Ollama < Provider
+      # Models methods for the Ollama API integration.
+      module Models
+        SHOW_URL       = "../api/show"
+        CAPABILITY_MAP = {
+          "tools"    => "function_calling",
+          "vision"   => "vision",
+          "thinking" => "reasoning",
+        }
 
-        data = JSON.parse(body)
-        rows = data["data"]?.try(&.as_a?) || [] of JSON::Any
+        # What `/api/show` reports for each model, by id.
+        alias Details = Hash(String, Array(String))
 
-        rows.compact_map do |row_any|
-          row = row_any.as_h? || next
-          model_id = row["id"]?.try(&.as_s?) || next
+        def models_url : String
+          "models"
+        end
 
-          created_at = nil
-          if created = row["created"]?
-            if epoch = created.as_i64?
-              created_at = Time.unix(epoch)
-            end
+        def model_capabilities : Array(String)
+          %w[streaming structured_output]
+        end
+
+        def list_models : Array(Model)
+          response = @connection.get models_url
+          parse_list_models_response(response, @provider.slug, details: show_models(response))
+        end
+
+        def parse_list_models_response(response : Transport::Response, slug : String) : Array(Model)
+          parse_list_models_response(response, slug, details: Details.new)
+        end
+
+        def parse_list_models_response(response : Transport::Response, slug : String, *,
+                                       details : Details) : Array(Model)
+          listed_models(response).map do |model|
+            id = Support::JSONValue.string?(model["id"]?).to_s
+            reported = details[id]? || [] of String
+            created = Support::JSONValue.integer?(model["created"]?)
+            Model.build(
+              id: id,
+              name: id,
+              provider: slug,
+              family: "ollama",
+              created_at: created ? Time.unix(created) : nil,
+              modalities: build_modalities(reported),
+              capabilities: build_capabilities(reported),
+              pricing: {} of String => JSON::Any,
+              metadata: {"owned_by" => model["owned_by"]? || JSON::Any.new(nil)}
+            )
           end
+        end
 
-          metadata = {
-            "owned_by" => row["owned_by"]? || JSON::Any.new(nil),
-          } of String => JSON::Any
+        private def listed_models(response : Transport::Response) : Array(Hash(String, JSON::Any))
+          data = Support::JSONValue.dig?(response.body, "data")
+          return [] of Hash(String, JSON::Any) if data.nil? || data.raw.nil?
 
-          Model::Info.build(
-            id: model_id,
-            name: model_id,
-            provider: slug,
-            family: "ollama",
-            created_at: created_at,
-            modalities: Model::Modalities.new(input: %w[text image], output: %w[text]),
-            capabilities: %w[streaming function_calling structured_output vision],
-            pricing: Model::Pricing.new,
-            metadata: metadata
-          )
+          (data.as_a? || [data]).compact_map(&.as_h?)
+        end
+
+        private def show_models(response : Transport::Response) : Details
+          details = Details.new
+          listed_models(response).each do |model|
+            id = model["id"]?.try { |value| Support::JSONValue.string?(value) }
+            details[id] = show_model(id) if id
+          end
+          details
+        end
+
+        private def show_model(id : String) : Array(String)
+          body = @connection.post(SHOW_URL, {"model" => JSON::Any.new(id)}).body
+          Support::JSONValue.strings(Support::JSONValue.dig?(body, "capabilities"))
+        rescue error : Error | Transport::HTTPError | IO::Error
+          CrystalLLM.logger.debug { "Ollama did not report capabilities for #{id} (#{error.message})." }
+          [] of String
+        end
+
+        private def build_capabilities(reported : Array(String)) : Array(String)
+          return [] of String if reported.includes?("embedding")
+          return %w[judgment] if reported.includes?("decision")
+
+          derived = CAPABILITY_MAP.compact_map { |native, capability| capability if reported.includes?(native) }
+          model_capabilities + derived
+        end
+
+        private def build_modalities(reported : Array(String)) : Model::Modalities
+          return Model::Modalities.new(input: %w[text], output: %w[embeddings]) if reported.includes?("embedding")
+          return Model::Modalities.new(input: %w[text], output: %w[judgment]) if reported.includes?("decision")
+
+          input = %w[text]
+          input << "image" if reported.includes?("vision")
+          Model::Modalities.new(input: input, output: %w[text])
         end
       end
     end

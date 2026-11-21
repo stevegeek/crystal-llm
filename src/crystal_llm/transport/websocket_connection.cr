@@ -225,8 +225,10 @@ module CrystalLLM
       end
 
       private def configure_websocket : Nil
+        # A close frame without a status code reads as 1005 here; ruby_llm's
+        # driver takes it as a normal closure (1000).
         @websocket.try &.on_close do |code, reason|
-          unless code.normal_closure? || code.abnormal_closure?
+          unless code.normal_closure? || code.no_status_received? || code.abnormal_closure?
             @error ||= Error.new("WebSocket closed with code #{code.value}: #{reason}")
           end
         end

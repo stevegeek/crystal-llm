@@ -1,97 +1,86 @@
-# ported from lib/ruby_llm/providers/gpustack*.rb @ ruby_llm 1.16.0
-# (gpustack.rb + gpustack/{chat,models,capabilities}.rb)
-#
-# GPUStack is an OpenAI-compatible (it is "based on Ollama" per ruby_llm) provider.
-# The Crystal port subclasses CrystalLLM::Providers::OpenAI and overrides only what
-# differs, mirroring ruby_llm's file split:
-#   - api_base / headers / configuration (gpustack_* keys) — here
-#   - format_role (bare role string, no system->developer remap) — gpustack/chat.cr
-#   - parse_list_models_response (a `{items:[...]}` payload, not OpenAI's `{data:[...]}`)
-#     — gpustack/models.cr
-#   - Capabilities (tool_choice / tool_parallel_control unsupported) — gpustack/capabilities.cr
-#
-# Inherited unchanged from Providers::OpenAI (read providers/openai*.cr):
-# - completion_url / stream_url / models_url ("chat/completions" / "models")
-# - render_payload (the OpenAI chat-completions body; gpustack speaks the same wire
-#   shape — model/messages/stream/temperature/tools/response_format/...)
-# - parse_completion_response (choices[0].message -> Message, OpenAI token accounting)
-# - build_chunk (OpenAI streaming delta -> Chunk)
-# - tool_for / format_tool_calls / parse_tool_calls (OpenAI function-call shape)
-#
-# Divergences from ruby_llm's GPUStack:
-# - ruby_llm's GPUStack.configuration_requirements is `%i[gpustack_api_base]` only;
-#   the TASK contract asks for ["gpustack_api_base","gpustack_api_key"]. We honor the
-#   task contract (both required) — see configuration_requirements below. The api_base
-#   is the local GPUStack server URL; the api_key is its bearer token.
-# - ruby_llm exposes `local? => true`; ported as `self.local? : Bool` (informational;
-#   nothing in the chat path consumes it yet).
-#
-# DEFERRED (chat-only scope, mirrors the OpenAI port + task contract):
-# - embeddings / image / moderation / transcription provider methods (none ported).
-#   GPUStack inherits the OpenAI embedding hooks verbatim (ruby_llm ships no
-#   gpustack/embeddings.rb either — see providers/openai/embeddings.cr).
-# - Rich attachment media formatting (gpustack/media.rb's format_image / image_url
-#   parts and the per-attachment dispatch). The inherited OpenAI::Media handles the
-#   text / Raw / Hash paths; a Content carrying attachments raises a clear deferred
-#   error.
-# - "hard auth": no token-refresh / credential negotiation; a static bearer header.
-require "json"
-require "./openai"
-require "../provider_completion"
+# ported from lib/ruby_llm/providers/gpustack.rb @ ruby_llm 2.2.3
+require "uri"
+require "../protocols/chat_completions"
+require "../protocols/gpustack/responses"
+require "../protocols/gpustack/tokenization"
+require "../protocols/gpustack/videos"
+require "./gpustack/chat"
+require "./gpustack/embeddings"
+require "./gpustack/media"
+require "./gpustack/models"
+require "./gpustack/speech"
+require "./gpustack/transcription"
+
+# The options `register` defines at runtime in ruby_llm.
+class CrystalLLM::Configuration
+  nilable_string_option gpustack_api_base
+  nilable_string_option gpustack_api_key
+  nilable_string_option gpustack_protocol
+end
 
 module CrystalLLM
-  # Reopen Configuration to register GPUStack's provider options — the Crystal analog
-  # of ruby_llm's `register_provider_options` (each provider file adds typed
-  # `property`s at compile time; parallel-safe). See PORTING.md.
-  class Configuration
-    nilable_string_option gpustack_api_base
-    nilable_string_option gpustack_api_key
-  end
-
   module Providers
-    # GPUStack API integration (OpenAI-compatible; "based on Ollama"). Chat + tools +
-    # streaming + models are inherited from Providers::OpenAI; the (thin) overrides
-    # live in gpustack/{chat,models,capabilities}.cr (see file header).
-    class GPUStack < OpenAI
+    # GPUStack API integration.
+    class GPUStack < Provider
+      # GPUStack's dialect of the Chat Completions API.
+      class ChatCompletions < Protocols::ChatCompletions
+        include Providers::GPUStack::Chat
+        include Providers::GPUStack::Embeddings
+        include Providers::GPUStack::Media
+        include Providers::GPUStack::Models
+        include Providers::GPUStack::Speech
+        include Providers::GPUStack::Transcription
+        include Protocols::ChatCompletions::Rerank
+        include Protocols::GPUStack::Tokenization
+        include Protocols::GPUStack::Videos
+      end
+
+      protocol :chat_completions, GPUStack::ChatCompletions
+      protocol :responses, Protocols::GPUStack::Responses
+
       def api_base : String
-        @config.gpustack_api_base || ""
+        configured_api_base("gpustack_api_base", example: "http://HOST/v1",
+          endpoints: Protocols::ChatCompletions::ENDPOINT_PATHS)
+      end
+
+      # :nodoc:
+      def backend_api_base : String
+        uri = URI.parse(api_base)
+        unless uri.path.matches?(/\/model\/proxy\/\d+\/v1\/?\z/)
+          raise Error.new("This GPUStack operation requires gpustack_api_base to end in /model/proxy/ROUTE_ID/v1")
+        end
+
+        uri.path = uri.path.sub(/\/v1\/?\z/, "")
+        uri.to_s
       end
 
       def headers : Hash(String, String)
-        h = {} of String => String
-        if key = @config.gpustack_api_key
-          h["Authorization"] = "Bearer #{key}"
-        end
-        h
-      end
+        key = @config.gpustack_api_key
+        return {} of String => String unless key
 
-      # ruby_llm: `GPUStack.local? => true`. Informational; not consumed in the chat
-      # path yet (nothing dispatches on it).
-      def self.local? : Bool
-        true
-      end
-
-      # TASK contract: both api_base and api_key are required (ruby_llm requires only
-      # gpustack_api_base — see file header divergence note).
-      def self.configuration_requirements : Array(String)
-        ["gpustack_api_base", "gpustack_api_key"]
+        {"Authorization" => "Bearer #{key}"}
       end
 
       def self.configuration_options : Array(String)
         %w[gpustack_api_base gpustack_api_key]
       end
 
-      def self.capabilities : CrystalLLM::Capabilities.class
-        Capabilities
+      def self.configuration_requirements : Array(String)
+        %w[gpustack_api_base]
+      end
+
+      def self.local? : Bool
+        true
+      end
+
+      private def resolve_protocol(name : String | Symbol | Nil, model : Model?,
+                                   request : Request = Request.new) : Protocol.class
+        return fetch_protocol("chat_completions") if !name && request.operation
+
+        super
       end
     end
   end
+
+  Provider.register :gpustack, Providers::GPUStack
 end
-
-require "./gpustack/media"
-require "./gpustack/chat"
-require "./gpustack/models"
-require "./gpustack/capabilities"
-
-# Register the provider (ruby_llm: `RubyLLM::Provider.register('gpustack', ...)`).
-CrystalLLM::Provider.register("gpustack", CrystalLLM::Providers::GPUStack)
