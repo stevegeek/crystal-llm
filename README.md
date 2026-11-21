@@ -38,8 +38,8 @@ dependencies:
     github: stevegeek/crystal-llm
 ```
 
-Then `shards install` (or `script/shards install` in the workspace, which sets
-`CRYSTAL_LIBRARY_PATH` for the asdf-0.18 workaround).
+Then `shards install` (or `script/shards install` in the workspace, which uses the
+mise-pinned Crystal from `mise.toml`).
 
 Configure your API keys:
 
@@ -216,13 +216,13 @@ the Crystal analog of ruby_llm's `acts_as_chat` / `acts_as_message` /
 ## Development
 
 ```bash
-script/shards install   # fetch dependencies (sets CRYSTAL_LIBRARY_PATH for asdf-0.18)
+script/shards install   # fetch dependencies
 script/spec             # run the spec suite
 script/cr tool format   # format
 ```
 
-Use the `script/*` wrappers instead of bare `crystal`/`shards` — they export
-`CRYSTAL_LIBRARY_PATH` to work around the asdf-0.18 issue.
+The `script/*` wrappers run `crystal`/`shards` through [mise](https://mise.jdx.dev),
+using the version pinned in `mise.toml`.
 
 ---
 
