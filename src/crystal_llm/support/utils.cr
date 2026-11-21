@@ -10,11 +10,6 @@ module CrystalLLM
     # counterpart (wire data is `Hash(String, JSON::Any)` throughout):
     # `deep_stringify_keys`, `deep_symbolize_keys`, and `safe_constantize`.
     #
-    # TODO(2.0 port): needs Attachment / Content — `to_safe_array(item)` wraps
-    # a single attachable (a Hash, anything readable, or a scalar) in an Array
-    # and returns Arrays unchanged (nil becomes `[]`). Its element type is the
-    # attachable union those files define; port it with its first consumer.
-    #
     # :nodoc:
     module Utils
       extend self
@@ -59,6 +54,23 @@ module CrystalLLM
       # "support/http_tool".
       def file_path(class_name : String) : String
         underscore(class_name.gsub("::", "/"))
+      end
+
+      # Wraps a single item in an Array and returns an Array unchanged; nil is
+      # an empty Array. A Hash and an IO count as single items.
+      #
+      # Divergence: ruby_llm expands any other collection with `Array(item)`;
+      # here only an Array is taken as a list.
+      def to_safe_array(item : Array(T)) : Array(T) forall T
+        item
+      end
+
+      def to_safe_array(item : Nil) : Array(Nil)
+        [] of Nil
+      end
+
+      def to_safe_array(item : T) : Array(T) forall T
+        [item]
       end
 
       TIME_FORMATS = [

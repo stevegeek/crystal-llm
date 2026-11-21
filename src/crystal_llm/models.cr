@@ -349,12 +349,8 @@ module CrystalLLM
       ModelsDevFetch.new(existing_models.select { |model| models_dev_sourced?(model) }, false)
     end
 
-    # The models.dev catalog, parsed.
-    #
-    # TODO(2.0 port): needs Transport::Connection — ruby_llm requests
-    # `Transport::Connection.basic.get("https://models.dev/api.json")` and
-    # parses the JSON body. Implement the request here once the transport is
-    # ported; until then, only `models_dev_catalog_fetcher` supplies a catalog.
+    # The models.dev catalog, parsed. `models_dev_catalog_fetcher` stands in
+    # for the request when it is set.
     #
     # :nodoc:
     def self.fetch_models_dev_catalog : JSON::Any
@@ -362,7 +358,11 @@ module CrystalLLM
         return fetcher.call
       end
 
-      raise NotImplementedError.new("fetching #{MODELS_DEV_URL} (transport not ported yet)")
+      connection = Transport::Connection.basic do |faraday|
+        faraday.request :json
+        faraday.use Transport::JsonResponse
+      end
+      connection.get(MODELS_DEV_URL).body
     end
 
     # An answer CrystalLLM cannot read a single model out of is no answer:

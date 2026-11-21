@@ -36,9 +36,8 @@ def model_from(text : String) : CrystalLLM::Model
 end
 
 # An HTTP response to attach to an error.
-def http_response(status : Int32, body : String = "") : Crest::Response
-  request = Crest::Request.new(:get, "http://localhost/")
-  Crest::Response.new(HTTP::Client::Response.new(status, body), request)
+def http_response(status : Int32, body : String = "") : CrystalLLM::Transport::Response
+  CrystalLLM::Transport::Response.new(status: status, body: body)
 end
 
 # Collects every event it sees, after the instrumented work ran.

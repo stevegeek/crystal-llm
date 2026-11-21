@@ -80,7 +80,8 @@ module CrystalLLM
       alias Snapshot = Array(Proc(Proc(Nil), Nil))
 
       def self.snapshot : Snapshot
-        FiberLocalBase.all.map(&.capture)
+        # The cast names the type for a program that uses no slot at all.
+        FiberLocalBase.all.map { |local| local.capture.as(Proc(Proc(Nil), Nil)) }
       end
 
       # Runs the block with the state captured by `snapshot` installed in the

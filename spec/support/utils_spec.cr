@@ -126,6 +126,27 @@ describe CrystalLLM::Support::Utils do
     end
   end
 
+  describe ".to_safe_array" do
+    it "returns an Array unchanged" do
+      items = ["a.png", "b.png"]
+
+      utils.to_safe_array(items).should be(items)
+    end
+
+    it "wraps a single item, a Hash and an IO included" do
+      hash = {"image" => "a.png"}
+      io = IO::Memory.new("line one\nline two")
+
+      utils.to_safe_array("a.png").should eq(["a.png"])
+      utils.to_safe_array(hash).should eq([hash])
+      utils.to_safe_array(io).should eq([io])
+    end
+
+    it "reads nil as nothing" do
+      utils.to_safe_array(nil).should be_empty
+    end
+  end
+
   describe ".deep_dup" do
     it "duplicates nested arrays and hashes" do
       original = json_hash(%({"a": {"b": [1, {"c": 2}]}}))

@@ -132,14 +132,16 @@ module CrystalLLM
           raise ModelRegistryError.new("Could not refresh the model registry from #{url}: #{e.message}")
         end
 
-        # TODO(2.0 port): needs Transport::Connection — ruby_llm sends
-        # `Transport::Connection.basic.get(url)` with an `If-None-Match: <etag>`
-        # header when *etag* is given, parses the JSON body, and reads the
-        # status and the `etag` response header. Implement it here once the
-        # transport is ported; until then a fetch fails with a
-        # ModelRegistryError.
+        # The catalog request: a plain GET that sends *etag* as
+        # `If-None-Match`, so an unchanged catalog answers 304 with no body.
         protected def get(etag : String?) : Response
-          raise NotImplementedError.new("fetching the published model registry (transport not ported yet)")
+          connection = Transport::Connection.basic do |faraday|
+            faraday.use Transport::JsonResponse
+          end
+          response = connection.get(url) do |request|
+            request.headers["If-None-Match"] = etag if etag
+          end
+          Response.new(response.status, response.headers["etag"]?, Support::JSONValue.presence(response.body))
         end
       end
 

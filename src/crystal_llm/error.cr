@@ -1,5 +1,5 @@
 # ported from lib/ruby_llm/error.rb @ ruby_llm 2.2.3
-require "crest"
+require "json"
 
 module CrystalLLM
   # Error is the base class for provider-operation errors raised by CrystalLLM,
@@ -16,7 +16,7 @@ module CrystalLLM
   #       puts "Rate limit hit. Please wait a moment."
   #     rescue e : CrystalLLM::Error
   #       puts "API error: #{e.message}"
-  #       puts e.response.try(&.status_code)
+  #       puts e.response.try(&.status)
   #     end
   #
   # Local setup and programming errors, such as ConfigurationError and
@@ -24,13 +24,14 @@ module CrystalLLM
   # rescuing Error.
   #
   # Divergences from ruby_llm:
-  # - `response` is a concrete `Crest::Response?` (the shard's HTTP client);
-  #   its status reads as `status_code`.
+  # - `response` is a `Transport::Response`, whatever built it: its `status`,
+  #   `headers`, and `body` carry the provider's reply. The body is a
+  #   `JSON::Any`: the parsed value of a JSON reply, a String otherwise.
   # - `error_code` keeps ruby_llm's rule (an Integer, or a String shaped like a
   #   code) and is typed `String | Int64 | Nil`.
   class Error < Exception
     # The HTTP response that caused the error, or nil when none is available.
-    getter response : Crest::Response?
+    getter response : Transport::Response?
 
     # The slug of the provider that reported the error, or nil.
     getter provider : String?
@@ -62,7 +63,7 @@ module CrystalLLM
     # Crystal does not chain exceptions on its own, so *cause* names the
     # exception this error wraps (Ruby sets it implicitly when raising inside
     # a rescue).
-    def initialize(message : String? = nil, *, response : Crest::Response? = nil, provider : String? = nil,
+    def initialize(message : String? = nil, *, response : Transport::Response? = nil, provider : String? = nil,
                    provider_message : String? = nil, error_code : String | Int | Nil = nil,
                    redact : Bool? = nil, cause : Exception? = nil)
       @response = response
@@ -76,9 +77,11 @@ module CrystalLLM
       super(full_message_for(message, redact) || self.class.default_message, cause)
     end
 
-    # The body of the HTTP response, or nil when there is no response.
-    def response_body : String?
-      response.try(&.body)
+    # The body of the HTTP response, or nil when there is no response or it
+    # has no body.
+    def response_body : JSON::Any?
+      body = response.try(&.body)
+      body unless body.nil? || body.raw.nil?
     end
 
     private def full_message_for(message : String?, redact : Bool) : String?
@@ -93,7 +96,7 @@ module CrystalLLM
     end
 
     private def redacted_message : String
-      status = response.try(&.status_code)
+      status = response.try(&.status)
       text = "#{provider || redacted_source} returned #{status ? "HTTP #{status}" : "an error"}"
       error_code ? "#{text} (#{error_code})" : text
     end
@@ -104,7 +107,13 @@ module CrystalLLM
 
     private def response_body_message : String?
       body = response_body
-      body unless body.nil? || body.empty?
+      return unless body
+
+      case raw = body.raw
+      when String      then raw.empty? ? nil : raw
+      when Array, Hash then raw.empty? ? nil : body.to_json
+      else                  raw.to_s
+      end
     end
   end
 
@@ -199,7 +208,7 @@ module CrystalLLM
     # The name of the rejected parameter, or nil.
     getter parameter : String?
 
-    def initialize(message : String? = nil, *, parameter : String? = nil, response : Crest::Response? = nil,
+    def initialize(message : String? = nil, *, parameter : String? = nil, response : Transport::Response? = nil,
                    provider : String? = nil, provider_message : String? = nil,
                    error_code : String | Int | Nil = nil, redact : Bool? = nil, cause : Exception? = nil)
       @parameter = parameter
@@ -232,9 +241,10 @@ module CrystalLLM
     getter finish_reason : String?
 
     # :nodoc:
-    def initialize(message : String? = nil, *, response : Crest::Response? = nil, finish_reason : String? = nil)
+    def initialize(message : String? = nil, *, response : Transport::Response? = nil, finish_reason : String? = nil,
+                   cause : Exception? = nil)
       @finish_reason = finish_reason
-      super(message || default_message, response: response)
+      super(message || default_message, response: response, cause: cause)
     end
 
     private def default_message : String
@@ -247,8 +257,8 @@ module CrystalLLM
   # still writing a tool call.
   class ToolCallTruncatedError < ToolCallParseError
     # :nodoc:
-    def initialize(message : String? = nil, *, response : Crest::Response? = nil)
-      super(message, response: response, finish_reason: "max_tokens")
+    def initialize(message : String? = nil, *, response : Transport::Response? = nil, cause : Exception? = nil)
+      super(message, response: response, finish_reason: "max_tokens", cause: cause)
     end
 
     private def default_message : String
@@ -306,7 +316,10 @@ module CrystalLLM
     # Returns whether the connection failed because it timed out.
     #
     # ruby_llm checks for `Faraday::TimeoutError` (or a wrapped `Timeout::Error`
-    # / `IO::TimeoutError`); Crystal's HTTP stack raises `IO::TimeoutError`.
+    # / `IO::TimeoutError`). The transport wraps the exception Crystal raised
+    # as the `cause`: a read that waited too long is an `IO::TimeoutError`,
+    # and a connection that timed out opening is a
+    # `Transport::OpenTimeoutError`, which is one too.
     def timeout? : Bool
       cause.is_a?(IO::TimeoutError)
     end

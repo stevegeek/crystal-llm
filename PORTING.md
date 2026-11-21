@@ -24,8 +24,8 @@ complete the tree is in transition:
   `spec_legacy/`; a spec moves back when its subject is ported. The re-port is
   done when `spec_legacy/` is empty.
 - `src/crystal_llm/forward_declarations.cr` is temporary: it declares the part of
-  `Provider`, `Message`, and `Progress` that already-ported code calls. Move its
-  contents into the real files as they are ported, then delete it.
+  `Provider` that already-ported code calls. Move its contents into the real
+  file when it is ported, then delete it.
 - `# TODO(2.0 port): needs <Type> — <what ruby_llm does>` marks every place that
   waits on an unported type. `grep -rn "TODO(2.0 port)" src` lists them.
 - The shard version stays `1.16.0` until the public surface matches 2.2.3.
@@ -33,6 +33,14 @@ complete the tree is in transition:
 Ported so far (the data/value layer): `error`, `support/*`, `configuration`,
 `tokens`, `cost`, `model` + `model/*`, `models` + `models/*`, `accounting/usage`,
 `files/*`, and `models.json` / `aliases.json`.
+
+The value layer is ported too: `message`, `chunk`, `thinking`, `citation`,
+`choice`, `probability`, `content_filter`, `web_source`, `progress`,
+`queued_message`, `tool_call` + `tool_call/collection`, `server_tool_call`,
+`search_results`, `attachment`, `uploaded_file`, `downloaded_file`, `stored_file`,
+and `request_shape` + `request_shape/*`. ruby_llm 2.x deleted `Content` and
+`Content::Raw` (message content is a String, files are `Message#attachments`), so
+`content.cr` is gone.
 
 ### Conventions the 2.x port adds
 
@@ -49,14 +57,26 @@ Ported so far (the data/value layer): `error`, `support/*`, `configuration`,
   the same.
 - **Keyword-only arguments stay keyword-only** (`Tokens.new(input: 10)`,
   `Error.new("message", response: response)`).
+- **An options-Hash constructor becomes keyword arguments plus a Hash overload**:
+  `Message.new(role: :user, content: "Hi")` builds one, and `Message.new(hash)`
+  reads the `Hash(String, JSON::Any)` that `to_h` returns. A value that reads
+  wire data alone has `from_h` (`Citation.from_h`, `Attachment.from_h`).
+- **Bytes travel as a String where ruby_llm uses a binary String**
+  (`Attachment#content`, `DownloadedFile`): it holds the bytes as they are, which
+  need not be valid UTF-8; `to_slice` gives them as `Bytes`.
+- **A streamed tool call keeps its argument text apart**: `ToolCall#arguments` is
+  always a Hash, and the text still arriving is `ToolCall#arguments_fragment`
+  (`ToolCall.new(arguments: "{...")`, `append_arguments_fragment`).
 - **Token counts are `Int64`**, prices and costs `Float64`.
 - **Configuration options** are declared with the `option name : Type = default`
   macro (or `nilable_string_option name`); provider files reopen `Configuration`
   and use the same macros. Each assignment bumps `Configuration#revision`.
 - **Duck-typed collaborators become small base types**: `Instrumenter`,
   `Models::Registry::Store`, `Accounting::Usage::Ledger`,
-  `Accounting::Usage::Owner`, `Provider::CapabilityAugmenter`. Optional methods
-  are detected with `responds_to?`.
+  `Accounting::Usage::Owner`, `Provider::CapabilityAugmenter`,
+  `Message::Conversation`, `QueuedMessage::Queue`,
+  `Attachment::ProviderFileStore`. Optional methods are detected with
+  `responds_to?`.
 - **Fiber storage** (`Fiber[key]` in Ruby) is `Support::FiberLocal(T)`. Crystal
   fibers do not inherit it: code that spawns fibers carries it across with
   `Support::FiberStorage.snapshot` / `.inherit`.
@@ -65,6 +85,69 @@ Ported so far (the data/value layer): `error`, `support/*`, `configuration`,
   variables are `CRYSTAL_LLM_*`, and the cache directory is `crystal_llm`.
 - **Specs** reset global state before each example (`spec/spec_helper.cr`) and
   never touch the network or the user's cache directory.
+
+### Transport (`transport/*`)
+
+The transport layer is ported: `transport/connection`, `error_middleware`,
+`usage_middleware`, `signing_middleware`, `json_response`, `log_formatter`,
+`release_request`, `event_stream_parser`, and `websocket_connection`.
+
+ruby_llm's transport is a **Faraday middleware stack**. Crystal has no Faraday,
+so the port keeps the stack and supplies what Faraday supplied, in Crystal-only
+files that say so in their header:
+
+| Faraday / plugin | CrystalLLM |
+|---|---|
+| `Faraday::Connection` (shared, cached per `Settings`) | `Transport::Connection::Client` |
+| `Faraday::Request` and `RequestOptions` (the block argument) | `Transport::Request` and `Request::Options` (`transport/env.cr`) |
+| `Faraday::Env` | `Transport::Env` (`transport/env.cr`) |
+| `Faraday::Response`, and the hand-built error responses | `Transport::Response` (`transport/env.cr`) |
+| `Faraday::Middleware` | `Transport::Middleware` (`transport/middleware.cr`) |
+| `request :json`, `request :multipart` (faraday-multipart) | `Transport::EncodeRequest`, `Transport::Multipart` |
+| `request :retry` (faraday-retry) | `Transport::Retry` |
+| `response :logger` | `Transport::Logger` writing through `LogFormatter` |
+| `response :raise_error` (`Faraday::ClientError`, ...) | `Transport::RaiseError` raising `Transport::HTTPError` |
+| the adapter (net_http) | `Transport::Adapter`, on the standard library's `HTTP::Client` |
+| `config.ssl` Hash of Faraday SSL options | `Transport::SSLOptions` (`transport/ssl_options.cr`) |
+
+`Connection.build` stacks them in ruby_llm's order, outermost first: logger,
+retry, usage, request encoding, signing, JSON response, errors, adapter.
+
+- **The request context is typed.** ruby_llm passes collaborators through
+  `request.options.context[SOME_KEY]`. Here they are properties of
+  `Request::Options`: `provider`, `signer`, `usage_tracker`, `idempotent?`,
+  `raw_body?`, `stream_progress`, `stream_reset`, `stream_failure`.
+- **`Transport::Response` is the one response type.** `Error#response`,
+  `Message#raw`, what `Connection#get/post/patch/delete` return, and a response
+  some code builds by hand (`Transport::Response.new(status:, body:, headers:)`)
+  are all one. `body` is a `JSON::Any`: the parsed value of a JSON response, a
+  String otherwise (binary included; `body_bytes` gives the bytes), JSON null
+  when empty. `response.env` is the `Env`, as with Faraday.
+- **No `env[:streaming_state]`.** A caller that streams keeps its own state and
+  is told to start over, before every attempt, through
+  `Request::Options#stream_reset`. `on_data` receives `(Bytes, Int64, Env)`.
+- **Network failures.** Faraday's `ConnectionFailed` / `TimeoutError` /
+  `SSLError` are Crystal's `IO::Error` (with `Socket::Error`, `IO::TimeoutError`,
+  `IO::EOFError`) and `OpenSSL::Error`; `ErrorMiddleware` wraps them in a
+  `ConnectionError` whose `cause` is the original. A connection that timed out
+  before it opened is a `Transport::OpenTimeoutError` (an `IO::TimeoutError`),
+  which is how usage accounting tells a request that was never sent.
+- **One connection per request**, as with Faraday's default adapter. What
+  `Connection.cache` shares is the `Client` (the stack and its TLS context), not
+  a socket, so nothing is shared between fibers. There is no `faraday_adapter`.
+- **Proxies**: HTTP proxies, with or without credentials (a CONNECT tunnel for
+  TLS destinations). `socks5://` raises ArgumentError: not ported.
+- **Log filters cannot be timed**: `log_regexp_timeout` is advisory, and
+  `[NOT LOGGED: FILTER TIMED OUT]` is written when the regex engine gives up on
+  its match limit.
+- **WebSockets** use the standard library's `HTTP::WebSocket` for frames over a
+  socket the connection opens itself, so the timeouts hold. Text messages are
+  Strings, binary messages `Bytes`.
+- **The HTTP client shard is gone from the ported code.** `crest` is still in
+  `shard.yml` only because unported 1.16.0 sources name it; drop it with them.
+- **Spec safeguard**: with `CRYSTAL_LLM_BLOCK_EXTERNAL_NETWORK` set (the spec
+  helper sets it) the adapter and the WebSocket connection refuse any host that
+  is not local.
 
 ## Versioning policy
 
@@ -92,7 +175,8 @@ See `docs/specs/2026-06-04-crystal-llm-port-design.md` §11 for the full list. I
 explicit `param` macro for tools (no runtime signature inference); `ToolResult`
 union return; `JSON::Any` on the wire (`alias JSONData = Hash(String, JSON::Any)`);
 typed `with_schema(T)`/`ask_as` + `DynamicTool` escape hatches; explicit-context
-Agent API; symbols-as-runtime-data → `String`/enum. Crest replaces Faraday; SSE
+Agent API; symbols-as-runtime-data → `String`/enum. The standard library's HTTP
+client replaces Faraday (see "Transport" above; 1.16.0 used the `crest` shard); SSE
 parsed in-tree. **Utils.safe_constantize not ported:** Ruby runtime constant lookup
 has no Crystal equivalent; its only consumer is ActiveStorage duck-typing (N/A).
 

@@ -1,0 +1,332 @@
+require "../spec_helper"
+require "../support/transport_helpers"
+
+# Ports spec/ruby_llm/transport/connection_retry_spec.rb @ ruby_llm 2.2.3,
+# against a server on 127.0.0.1 where the Ruby specs stub requests.
+private alias Connection = CrystalLLM::Transport::Connection
+
+private def connection_to(base : String, *, max_retries : Int32 = 1, retry_max_interval : Int32 = 30) : Connection
+  config = TransportSpec.config("#{base}/v1")
+  config.max_retries = max_retries
+  config.retry_max_interval = retry_max_interval
+  Connection.new(TransportSpec.provider(config), config)
+end
+
+private RATE_LIMITED = %({"error":{"message":"Rate limit reached"}})
+
+# Fails the first request with *status* and *headers*, then answers 200.
+private def failing_once(status : Int32, headers : Hash(String, String) = {} of String => String,
+                         body : String = RATE_LIMITED)
+  ->(context : HTTP::Server::Context, count : Int32) do
+    if count == 1
+      TransportSpec.json(context, status, body, headers)
+    else
+      TransportSpec.json(context, 200, "{}")
+    end
+  end
+end
+
+private def always(status : Int32, headers : Hash(String, String) = {} of String => String,
+                   body : String = RATE_LIMITED)
+  ->(context : HTTP::Server::Context, _count : Int32) { TransportSpec.json(context, status, body, headers) }
+end
+
+private def env(method : String = "post") : CrystalLLM::Transport::Env
+  TransportSpec.env(method: method)
+end
+
+describe CrystalLLM::Transport::Connection do
+  describe "retry policy" do
+    it "retries POST requests for transient failures" do
+      Connection.retry_if(env, nil).should be_true
+    end
+
+    it "does not retry a POST once its stream has delivered chunks" do
+      progress = CrystalLLM::Transport::StreamProgress.new
+      progress.started = true
+      request = env
+      request.request.stream_progress = progress
+
+      Connection.retry_if(request, nil).should be_false
+    end
+
+    it "does not retry a POST the caller marked non-idempotent" do
+      request = env
+      request.request.idempotent = false
+
+      Connection.retry_if(request, nil).should be_false
+    end
+
+    it "leaves a PATCH alone" do
+      Connection.retry_if(env("patch"), nil).should be_false
+    end
+
+    it "retries an error without a response while a fallback is ready" do
+      retried = Connection.with_fallback_ready(->(_error : CrystalLLM::Error) { true }) do
+        Connection.retry_if(env, CrystalLLM::RateLimitError.new("Slow down"))
+      end
+
+      retried.should be_true
+    end
+
+    it "stops retrying once the chat is cancelled" do
+      checkpoint = -> { raise CrystalLLM::CancelledError.new; nil }
+
+      expect_raises(CrystalLLM::CancelledError) do
+        CrystalLLM::Support::Cancellation.watch(checkpoint) { Connection.retry_if(env, nil) }
+      end
+    end
+  end
+
+  describe "rate limit retry timing" do
+    it "retries after the provider supplies a delay" do
+      TransportSpec.with_server(failing_once(429, {"x-spec-reset" => "0"})) do |base, requests|
+        connection_to(base).post("chat/completions", JSON.parse("{}")).status.should eq(200)
+        requests.size.should eq(2)
+      end
+    end
+
+    it "gives up immediately when the provider asks to wait longer than retry_max_interval" do
+      TransportSpec.with_server(always(429, {"x-spec-reset" => "360"})) do |base, requests|
+        expect_raises(CrystalLLM::RateLimitError) do
+          connection_to(base, retry_max_interval: 5).post("chat/completions", JSON.parse("{}"))
+        end
+        requests.size.should eq(1)
+      end
+    end
+
+    describe "while a fallback is ready" do
+      it "waits out a retry hint of up to two seconds" do
+        TransportSpec.with_server(failing_once(429, {"Retry-After" => "2"})) do |base, requests|
+          response = Connection.with_fallback_ready(->(_error : CrystalLLM::Error) { true }) do
+            connection_to(base).post("chat/completions", JSON.parse("{}"))
+          end
+
+          response.status.should eq(200)
+          TransportSpec.delays.should eq([2.0])
+          requests.size.should eq(2)
+        end
+      end
+
+      it "leaves a longer retry hint to the fallback" do
+        TransportSpec.with_server(failing_once(429, {"Retry-After" => "2.5"})) do |base, requests|
+          expect_raises(CrystalLLM::RateLimitError) do
+            Connection.with_fallback_ready(->(_error : CrystalLLM::Error) { true }) do
+              connection_to(base).post("chat/completions", JSON.parse("{}"))
+            end
+          end
+          requests.size.should eq(1)
+        end
+      end
+
+      it "reads a retry hint given as an HTTP date" do
+        date = HTTP.format_time(Time.utc + 20.seconds)
+        TransportSpec.with_server(failing_once(429, {"Retry-After" => date})) do |base, requests|
+          expect_raises(CrystalLLM::RateLimitError) do
+            Connection.with_fallback_ready(->(_error : CrystalLLM::Error) { true }) do
+              connection_to(base).post("chat/completions", JSON.parse("{}"))
+            end
+          end
+          requests.size.should eq(1)
+        end
+      end
+
+      it "retries on a retry hint it cannot read" do
+        TransportSpec.with_server(failing_once(429, {"Retry-After" => "soon"})) do |base, requests|
+          response = Connection.with_fallback_ready(->(_error : CrystalLLM::Error) { true }) do
+            connection_to(base).post("chat/completions", JSON.parse("{}"))
+          end
+
+          response.status.should eq(200)
+          requests.size.should eq(2)
+        end
+      end
+
+      it "waits as before when the fallback would not take the error" do
+        TransportSpec.with_server(failing_once(429, {"Retry-After" => "20"})) do |base, requests|
+          ready = ->(error : CrystalLLM::Error) { !error.is_a?(CrystalLLM::RateLimitError) }
+          response = Connection.with_fallback_ready(ready) do
+            connection_to(base).post("chat/completions", JSON.parse("{}"))
+          end
+
+          response.status.should eq(200)
+          TransportSpec.delays.should eq([20.0])
+          requests.size.should eq(2)
+        end
+      end
+
+      it "leaves a failed connection to the fallback" do
+        base = "http://127.0.0.1:#{TransportSpec.closed_port}"
+        accepted = [] of CrystalLLM::Error
+
+        expect_raises(CrystalLLM::ConnectionError) do
+          Connection.with_fallback_ready(->(error : CrystalLLM::Error) { accepted << error; true }) do
+            connection_to(base, max_retries: 3).post("chat/completions", JSON.parse("{}"))
+          end
+        end
+        accepted.size.should eq(1)
+        TransportSpec.delays.should be_empty
+      end
+
+      it "restores the previous fallback when the block returns" do
+        Connection.with_fallback_ready(->(_error : CrystalLLM::Error) { true }) { nil }
+
+        Connection::FALLBACK.get.should be_nil
+      end
+    end
+
+    it "retries a request that fails with a server error" do
+      TransportSpec.with_server(failing_once(500, body: %({"error":{"message":"Internal server error"}}))) do |base, requests|
+        connection_to(base).post("chat/completions", JSON.parse("{}")).status.should eq(200)
+        requests.size.should eq(2)
+      end
+    end
+
+    it "retries transient failures until the server recovers, within max_retries" do
+      handler = ->(context : HTTP::Server::Context, count : Int32) do
+        count <= 2 ? TransportSpec.json(context, 503, %({"error":{"message":"unavailable"}})) : TransportSpec.json(context, 200, "{}")
+      end
+      TransportSpec.with_server(handler) do |base, requests|
+        connection_to(base, max_retries: 3).post("chat/completions", JSON.parse("{}")).status.should eq(200)
+        requests.size.should eq(3)
+      end
+    end
+
+    it "raises the mapped error after max_retries + 1 attempts" do
+      TransportSpec.with_server(always(503)) do |base, requests|
+        expect_raises(CrystalLLM::ServiceUnavailableError) do
+          connection_to(base, max_retries: 2).post("chat/completions", JSON.parse("{}"))
+        end
+        requests.size.should eq(3)
+      end
+    end
+
+    it "does not retry a request the provider refused" do
+      TransportSpec.with_server(always(400, body: %({"error":{"message":"bad request"}}))) do |base, requests|
+        expect_raises(CrystalLLM::BadRequestError, "bad request") do
+          connection_to(base, max_retries: 3).post("chat/completions", JSON.parse("{}"))
+        end
+        requests.size.should eq(1)
+      end
+    end
+
+    it "backs off by retry_interval times retry_backoff_factor, capped at retry_max_interval" do
+      TransportSpec.with_server(always(503)) do |base, _requests|
+        config = TransportSpec.config("#{base}/v1")
+        config.max_retries = 4
+        config.retry_interval = 1.0
+        config.retry_backoff_factor = 3
+        config.retry_max_interval = 10
+        connection = Connection.new(TransportSpec.provider(config), config)
+
+        expect_raises(CrystalLLM::ServiceUnavailableError) { connection.post("chat/completions", JSON.parse("{}")) }
+        TransportSpec.delays.should eq([1.0, 3.0, 9.0, 10.0])
+      end
+    end
+
+    it "adds a random share of retry_interval_randomness to each wait" do
+      TransportSpec.with_server(always(503)) do |base, _requests|
+        config = TransportSpec.config("#{base}/v1")
+        config.max_retries = 3
+        config.retry_interval = 1.0
+        config.retry_backoff_factor = 1
+        config.retry_interval_randomness = 0.5
+        connection = Connection.new(TransportSpec.provider(config), config)
+
+        expect_raises(CrystalLLM::ServiceUnavailableError) { connection.post("chat/completions", JSON.parse("{}")) }
+        TransportSpec.delays.size.should eq(3)
+        TransportSpec.delays.each { |delay| (1.0..1.5).should contain(delay) }
+      end
+    end
+
+    it "raises a ConnectionError after retrying a refused connection" do
+      CrystalLLM::Provider.register(:transport, SpecTransportProvider)
+      base = "http://127.0.0.1:#{TransportSpec.closed_port}"
+
+      error = expect_raises(CrystalLLM::ConnectionError) do
+        connection_to(base).post("chat/completions", JSON.parse("{}"))
+      end
+      error.cause.should be_a(Socket::ConnectError)
+      error.provider.should eq("transport")
+      error.timeout?.should be_false
+      TransportSpec.delays.size.should eq(1)
+    end
+
+    [429, 500, 503, 529].each do |status|
+      it "honors millisecond retry delays for HTTP #{status}" do
+        TransportSpec.with_server(failing_once(status, {"retry-after-ms" => "1500"})) do |base, requests|
+          connection_to(base).post("chat/completions", JSON.parse("{}")).status.should eq(200)
+          TransportSpec.delays.should eq([1.5])
+          requests.size.should eq(2)
+        end
+      end
+    end
+
+    it "does not retry before an excessive millisecond delay has elapsed" do
+      TransportSpec.with_server(always(529, {"retry-after-ms" => "6000"})) do |base, requests|
+        expect_raises(CrystalLLM::OverloadedError) do
+          connection_to(base, retry_max_interval: 5).post("chat/completions", JSON.parse("{}"))
+        end
+        requests.size.should eq(1)
+      end
+    end
+
+    it "honors a RateLimit-Reset header" do
+      TransportSpec.with_server(failing_once(500, {"RateLimit-Reset" => "3"})) do |base, _requests|
+        connection_to(base).post("chat/completions", JSON.parse("{}")).status.should eq(200)
+        TransportSpec.delays.should eq([3.0])
+      end
+    end
+  end
+
+  describe "requests by method" do
+    it "retries a GET and a DELETE on their own" do
+      TransportSpec.with_server(failing_once(500)) do |base, requests|
+        connection_to(base).get("models").status.should eq(200)
+        requests.map(&.method).should eq(%w[GET GET])
+      end
+      TransportSpec.with_server(failing_once(500)) do |base, requests|
+        connection_to(base).delete("files/f").status.should eq(200)
+        requests.map(&.method).should eq(%w[DELETE DELETE])
+      end
+    end
+
+    it "sends a PATCH once" do
+      TransportSpec.with_server(failing_once(500)) do |base, requests|
+        expect_raises(CrystalLLM::ServerError) { connection_to(base).patch("files/f", JSON.parse("{}")) }
+        requests.size.should eq(1)
+      end
+    end
+  end
+
+  describe "job-creating requests" do
+    it "submits once when the first attempt fails with a server error" do
+      TransportSpec.with_server(failing_once(500)) do |base, requests|
+        expect_raises(CrystalLLM::ServerError) do
+          connection_to(base, max_retries: 3).post("batches", JSON.parse("{}"), idempotent: false)
+        end
+        requests.size.should eq(1)
+      end
+    end
+
+    it "submits once when the connection fails" do
+      base = "http://127.0.0.1:#{TransportSpec.closed_port}"
+
+      expect_raises(CrystalLLM::ConnectionError) do
+        connection_to(base, max_retries: 3).post("batches", JSON.parse("{}"), idempotent: false)
+      end
+      TransportSpec.delays.should be_empty
+    end
+  end
+
+  describe CrystalLLM::Transport::Retry do
+    it "reads a retry header as a number, an HTTP date, or 0" do
+      retry = CrystalLLM::Transport::Retry
+      retry.header_seconds(nil).should be_nil
+      retry.header_seconds("2.5").should eq(2.5)
+      retry.header_seconds("12 seconds").should eq(12.0)
+      retry.header_seconds("soon").should eq(0.0)
+      retry.header_seconds(HTTP.format_time(Time.utc + 60.seconds)).not_nil!.should be_close(60.0, 2.0)
+    end
+  end
+end

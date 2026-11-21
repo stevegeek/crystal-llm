@@ -359,10 +359,10 @@ module CrystalLLM
         # Divergence: ruby_llm inspects the exception Faraday wrapped
         # (connection refused, host or network unreachable, name resolution,
         # an open timeout, or a failed TLS handshake). Crystal raises those
-        # directly: `Socket::ConnectError`, `Socket::Addrinfo::Error`, and
-        # `OpenSSL::SSL::Error`. A connect timeout is an `IO::TimeoutError`
-        # like any read timeout, so it cannot be told apart and counts as
-        # possibly sent.
+        # directly, and the transport keeps them as the `cause` of its
+        # ConnectionError: `Socket::ConnectError`, `Socket::Addrinfo::Error`,
+        # `Transport::OpenTimeoutError` (a connection that timed out before
+        # it opened), and `OpenSSL::SSL::Error`.
         private def never_sent?(entry : Entry, error : Exception) : Bool
           return false if entry.same?(@answered)
 
@@ -370,6 +370,7 @@ module CrystalLLM
           return false unless cause
 
           cause.is_a?(Socket::ConnectError) || cause.is_a?(Socket::Addrinfo::Error) ||
+            cause.is_a?(Transport::OpenTimeoutError) ||
             (cause.is_a?(OpenSSL::SSL::Error) && !!(cause.message.try(&.matches?(TLS_HANDSHAKE_FAILURE))))
         end
 
@@ -380,7 +381,7 @@ module CrystalLLM
         private def refused?(entry : Entry, error : Exception) : Bool
           return false unless error.is_a?(Error)
 
-          status = error.response.try(&.status_code)
+          status = error.response.try(&.status)
           return false unless status
 
           (400..499).includes?(status) || ((500..599).includes?(status) && !entry.same?(@answered))

@@ -220,12 +220,17 @@ module CrystalLLM
     # Proxy URL for all requests, such as "http://proxy.example.com:8080".
     option http_proxy : String? = nil
 
-    # TODO(2.0 port): needs Transport::Connection — `option :ssl, nil`, TLS
-    # options for all requests (ruby_llm takes a Hash of Faraday SSL option
-    # keys such as `ca_file` or `verify`; a context copies its strings but
-    # shares objects such as a cert store; WebSocket connections raise
-    # ArgumentError when it is set). Its Crystal type belongs to the transport.
-    # It must also stay out of `inspect`.
+    # TLS options for all requests: a `Transport::SSLOptions`, or a NamedTuple
+    # of its keys, such as `{ca_file: "/certs/internal-ca.pem"}` or
+    # `{verify: false}`. The options are immutable, so a context shares them
+    # safely; a ready `context` given in them is shared too, so give each
+    # configuration its own and leave it unchanged once used. WebSocket
+    # connections raise ArgumentError when it is set.
+    option ssl : Transport::SSLOptions? = nil
+
+    def ssl=(options : NamedTuple)
+      self.ssl = Transport::SSLOptions.from(options)
+    end
 
     # How chats run multiple tool calls from one response: false for
     # sequential execution, true or a mode name for concurrent execution.
