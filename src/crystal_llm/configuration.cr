@@ -128,8 +128,11 @@ module CrystalLLM
     # persist. Default: nil (use `model_registry_file`).
     option model_registry_store : Models::Registry::Store? = nil
 
-    # TODO(2.0 port): needs Batch — `option :batch_store, nil`, the optional
-    # persistence adapter for batches installed by a persistence integration.
+    # The optional persistence adapter for batches, a `Batch::Store`,
+    # installed by a persistence integration.
+    #
+    # :nodoc:
+    option batch_store : Batch::Store? = nil
 
     # TODO(2.0 port): needs MCP — `option :mcp_credential_store, nil`, the
     # store for the OAuth credentials of MCP servers (responds to `read(key)`,

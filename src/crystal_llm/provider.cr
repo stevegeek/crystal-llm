@@ -583,7 +583,7 @@ module CrystalLLM
 
     # :nodoc:
     def transcribe(audio_file : Protocol::FileSource, *, model : Model?, language : String?,
-                   format : String? = nil, timestamps : String | Symbol | Nil = nil,
+                   format : String? = nil, timestamps : Protocol::Timestamps = nil,
                    speaker_names : Array(String)? = nil, speaker_references = nil,
                    provider_options : Protocol::Payload = Protocol::Payload.new, prompt : String? = nil,
                    temperature : Float64? = nil,

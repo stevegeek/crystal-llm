@@ -1,959 +1,932 @@
-# ported from ruby_llm-schema lib/ruby_llm/schema.rb @ 0.4.0
+# ported from the schematist gem, lib/schematist/**/*.rb @ schematist 1.1.0
+#
+# ruby_llm 2.x describes JSON Schemas (tool parameters, the fields a tool asks
+# a person for, structured output) with the external schematist gem. Crystal
+# has no such shard, so its DSL lives here, in-tree, as `CrystalLLM::Schema`.
 require "json"
+require "./support/json_value"
 
 module CrystalLLM
-  # A declarative JSON-Schema DSL, ported from the standalone `ruby_llm-schema`
-  # gem (v0.4.0). It produces the same wire shape ruby_llm sends to providers for
-  # structured output:
+  # A DSL that describes a JSON Schema (Draft 2020-12).
   #
-  #   { name, description, schema: { type: "object", properties, required,
-  #                                  additionalProperties, strict } }
-  #
-  # Usage (a class-body DSL):
-  #
-  #   class Person < CrystalLLM::Schema
-  #     string  "name", description: "Full name"
-  #     integer "age",  required: false, minimum: 0
-  #     object  "address" do |o|
-  #       o.string "city"
+  #     class PersonSchema < CrystalLLM::Schema
+  #       string :name, description: "Full name"
+  #       integer :age, required: false, minimum: 0
+  #       object :address do
+  #         string :city
+  #       end
+  #       array :tags, of: :string
+  #       any_of :nickname do
+  #         string
+  #         null
+  #       end
   #     end
-  #     array "tags", of: :string
-  #   end
   #
-  #   Person.new("person", description: "A person").to_json_schema
+  #     PersonSchema.new.to_json_schema
+  #     chat.with_schema(PersonSchema)
   #
-  # == Divergences from the Ruby gem (documented, idiomatic Crystal) ==
+  # A schema whose shape is only known while the program runs is built with
+  # `Schema.build`, which takes the same DSL in a block.
   #
-  # * The Ruby gem uses `class_eval`/`instance_eval` so the DSL reads as bare
-  #   method calls inside a block. Crystal has no runtime `class_eval` against a
-  #   fresh receiver, so:
-  #     - The *class-body* DSL works via class methods that mutate per-subclass
-  #       class variables. Crystal class variables are isolated per subclass
-  #       (verified), and `macro inherited` resets them for each subclass.
-  #     - *Nested* object / array-of-object schemas take an EXPLICIT builder block
-  #       parameter: `object("addr") { |o| o.string("city") }` rather than the
-  #       Ruby `object("addr") { string("city") }`.
-  # * Wire data is `JSON::Any` (alias `Hash(String, JSON::Any)`), per the port's
-  #   convention — Ruby symbol-keyed hashes become String-keyed `JSON::Any`.
-  # * `Schema.create(&block)` (anonymous runtime class generation) is dropped:
-  #   Crystal cannot synthesize a class at runtime. Define a named subclass.
+  # Divergences from the gem:
   #
-  # == Now ported (this phase, PORTING.md #9) ==
-  #
-  # * Composition: `any_of(name, &block)`, `one_of(name, &block)`,
-  #   `optional(name, &block)` (= `any_of` with a trailing `null`). The block
-  #   takes an explicit member builder (`|m|`) collecting alternative schemas
-  #   into `anyOf` / `oneOf` (Crystal divergence — Ruby uses an `instance_eval`
-  #   context that resolves bare method calls).
-  # * `$defs` / references: `define(name) { |d| ... }` adds a named definition to
-  #   `$defs`; `reference(name)` yields `{"$ref" => "#/$defs/name"}` (and
-  #   `reference(:root)` / `reference("#")` yields `{"$ref" => "#"}`).
-  # * The runtime validator (`validate!` / `valid?`): a faithful port of
-  #   `validator.rb` — DFS-based circular-reference detection over `$defs`. The
-  #   `to_json_schema` / `to_json` entry points run `validate!` first, as Ruby does.
-  #
-  # == Now ported (this phase) — conditionals ==
-  #
-  # * `requires:` keyword on any property declaration (string/number/.../object/
-  #   array/any_of/one_of): the property, when present, requires the listed
-  #   fields — emitted as `dependentRequired`.
-  # * `given(prop: value, ...) { |c| c.requires(...); c.validates(...);
-  #   c.otherwise { |o| ... } }` — an if/then(/else) conditional, emitted as a
-  #   single inline `if`/`then`/`else` when there is one `given`, or wrapped in
-  #   `allOf` when there are several.
-  # * `dependent(prop) { |b| b.requires(...); b.validates(...) }` — a schema-level
-  #   dependency: when `prop` is present the block's constraints apply. Emitted as
-  #   `dependentRequired` (when only `requires`) or `dependentSchemas`.
-  #
-  # Crystal divergence: Ruby uses `instance_eval` so the conditional block reads
-  # as bare `requires`/`validates`/`otherwise` calls. Here the block takes an
-  # explicit builder/context parameter (`|c|`, `|b|`, `|o|`).
+  # - Schematist evaluates DSL blocks with `class_eval` / `instance_eval`. Here
+  #   a block runs with the object it describes as its implicit receiver
+  #   (`with ... yield`), so it reads the same; the object is also the block's
+  #   parameter for code that prefers `object(:address) { |o| o.string :city }`.
+  # - Ruby builds an anonymous class for every nested block and for
+  #   `Schema.create`. Crystal cannot create classes at run time: a nested
+  #   block describes a `Schema::Definition`, and `Schema.build` returns a
+  #   Schema instance.
+  # - Names are Strings in the document, and may be given as Symbols or
+  #   Strings. Schema fragments are `Hash(String, JSON::Any)`.
+  # - Values declared as Procs, which the gem resolves for each instance when
+  #   it renders, are not ported: there is no `instance_exec` to resolve them
+  #   with.
   class Schema
-    # Per-subclass DSL state. Class variables are isolated per subclass in
-    # Crystal; `macro inherited` re-initializes them so each subclass starts clean.
-    @@builder = Builder.new
-    @@schema_name : String? = nil
-    @@description : String? = nil
-    @@additional_properties = false
-    @@strict : Bool? = true
-    @@definitions = {} of String => JSON::Any
-    # `given` conditionals (each an if/then[/else] schema fragment) and
-    # `dependent`/`requires:` dependencies (property name => builder).
-    @@conditions = [] of Hash(String, JSON::Any)
-    @@dependencies = {} of String => ConditionalBuilder
+    # A schema fragment.
+    alias Node = Hash(String, JSON::Any)
 
-    macro inherited
-      @@builder = Builder.new
-      @@schema_name = nil
-      @@description = nil
-      @@additional_properties = false
-      @@strict = true
-      @@definitions = {} of String => JSON::Any
-      @@conditions = [] of Hash(String, JSON::Any)
-      @@dependencies = {} of String => CrystalLLM::Schema::ConditionalBuilder
-    end
+    PRIMITIVE_TYPES = %w[string number integer boolean null]
 
-    # The accumulated properties for this schema class.
-    def self.properties : Hash(String, JSON::Any)
-      @@builder.properties
-    end
+    # Annotations describe a schema for humans and tools. They carry no
+    # validation weight.
+    ANNOTATIONS = {
+      "title"       => "title",
+      "description" => "description",
+      "default"     => "default",
+      "examples"    => "examples",
+      "deprecated"  => "deprecated",
+      "read_only"   => "readOnly",
+      "write_only"  => "writeOnly",
+    }
 
-    # The names of required properties, in declaration order.
-    def self.required_properties : Array(String)
-      @@builder.required
-    end
+    # Core keywords identify a schema and point at other schemas.
+    CORE_KEYWORDS = {
+      "id"             => "$id",
+      "anchor"         => "$anchor",
+      "comment"        => "$comment",
+      "dynamic_anchor" => "$dynamicAnchor",
+      "dynamic_ref"    => "$dynamicRef",
+      "vocabulary"     => "$vocabulary",
+    }
 
-    # Override the schema name used in the output envelope.
-    def self.schema_name(name : String) : Nil
-      @@schema_name = name
-    end
+    DRAFT_2020_12 = "https://json-schema.org/draft/2020-12/schema"
 
-    def self.schema_name : String?
-      @@schema_name
-    end
+    # Base error class for all schema-related errors.
+    class Error < Exception; end
 
-    # Override the schema-level description.
-    def self.description(value : String) : Nil
-      @@description = value
-    end
-
-    def self.description : String?
-      @@description
-    end
-
-    # Whether the object permits properties beyond those declared (default false).
-    def self.additional_properties(value : Bool) : Nil
-      @@additional_properties = value
-    end
-
-    def self.additional_properties : Bool
-      @@additional_properties
-    end
-
-    # Whether strict mode is emitted (default true; `nil` omits the key).
-    def self.strict(value : Bool?) : Nil
-      @@strict = value
-    end
-
-    def self.strict : Bool?
-      @@strict
-    end
-
-    # --- Primitive DSL (class-body) -----------------------------------------
-
-    # `enum:` is a Crystal keyword, so it is declared with a quoted external name;
-    # callers still write `string "x", enum: [...]`.
-    def self.string(name : String, description : String? = nil, required : Bool = true,
-                    "enum" enum_values : Array(String)? = nil, min_length : Int32? = nil,
-                    max_length : Int32? = nil, pattern : String? = nil,
-                    format : String? = nil, requires : Array(String)? = nil) : Nil
-      @@builder.string(name, description: description, required: required, enum_values: enum_values,
-        min_length: min_length, max_length: max_length, pattern: pattern, format: format)
-      register_requires(name, requires)
-    end
-
-    def self.number(name : String, description : String? = nil, required : Bool = true,
-                    minimum : Float64? = nil, maximum : Float64? = nil,
-                    multiple_of : Float64? = nil, requires : Array(String)? = nil) : Nil
-      @@builder.number(name, description: description, required: required,
-        minimum: minimum, maximum: maximum, multiple_of: multiple_of)
-      register_requires(name, requires)
-    end
-
-    def self.integer(name : String, description : String? = nil, required : Bool = true,
-                     minimum : Int32? = nil, maximum : Int32? = nil,
-                     multiple_of : Int32? = nil, requires : Array(String)? = nil) : Nil
-      @@builder.integer(name, description: description, required: required,
-        minimum: minimum, maximum: maximum, multiple_of: multiple_of)
-      register_requires(name, requires)
-    end
-
-    def self.boolean(name : String, description : String? = nil, required : Bool = true,
-                     requires : Array(String)? = nil) : Nil
-      @@builder.boolean(name, description: description, required: required)
-      register_requires(name, requires)
-    end
-
-    def self.null(name : String, description : String? = nil, required : Bool = true,
-                  requires : Array(String)? = nil) : Nil
-      @@builder.null(name, description: description, required: required)
-      register_requires(name, requires)
-    end
-
-    # --- Complex DSL (class-body) -------------------------------------------
-
-    # Nested object. Takes an explicit builder block (Crystal divergence).
-    def self.object(name : String, description : String? = nil, required : Bool = true,
-                    requires : Array(String)? = nil, &block : Builder ->) : Nil
-      @@builder.object(name, description: description, required: required, &block)
-      register_requires(name, requires)
-    end
-
-    # Array of primitives (`of: :string`) or of objects (via builder block).
-    def self.array(name : String, description : String? = nil, required : Bool = true,
-                   of : Symbol? = nil, min_items : Int32? = nil, max_items : Int32? = nil,
-                   requires : Array(String)? = nil, &block : Builder ->) : Nil
-      @@builder.array(name, description: description, required: required, of: of,
-        min_items: min_items, max_items: max_items, &block)
-      register_requires(name, requires)
-    end
-
-    # Array of primitives only (no item block).
-    def self.array(name : String, description : String? = nil, required : Bool = true,
-                   of : Symbol? = nil, min_items : Int32? = nil, max_items : Int32? = nil,
-                   requires : Array(String)? = nil) : Nil
-      @@builder.array(name, description: description, required: required, of: of,
-        min_items: min_items, max_items: max_items)
-      register_requires(name, requires)
-    end
-
-    # --- Composition DSL (class-body) ---------------------------------------
-
-    # `any_of`: the value validates against AT LEAST ONE member schema. The block
-    # receives a member builder; each `m.string` / `m.object { ... }` /
-    # `m.reference(...)` appends an alternative to the `anyOf` list.
-    def self.any_of(name : String, description : String? = nil, required : Bool = true,
-                    requires : Array(String)? = nil, &block : MemberBuilder ->) : Nil
-      @@builder.any_of(name, description: description, required: required, &block)
-      register_requires(name, requires)
-    end
-
-    # `one_of`: the value validates against EXACTLY ONE member schema.
-    def self.one_of(name : String, description : String? = nil, required : Bool = true,
-                    requires : Array(String)? = nil, &block : MemberBuilder ->) : Nil
-      @@builder.one_of(name, description: description, required: required, &block)
-      register_requires(name, requires)
-    end
-
-    # `optional`: sugar for `any_of` whose members are the block's members plus a
-    # trailing `null` (mirrors the Ruby gem). Always emitted as required so the
-    # key must be present, but may be null.
-    def self.optional(name : String, description : String? = nil, &block : MemberBuilder ->) : Nil
-      @@builder.optional(name, description: description, &block)
-    end
-
-    # --- Definitions / references DSL (class-body) --------------------------
-
-    # `define`: register a reusable named object schema under `$defs`. The block
-    # builds the object's properties (and may itself use `reference`).
-    def self.define(name : String, description : String? = nil, &block : Builder ->) : Nil
-      nested = Builder.new
-      block.call(nested)
-      schema = {} of String => JSON::Any
-      schema["type"] = JSON::Any.new("object")
-      schema["properties"] = JSON::Any.new(nested.properties)
-      schema["required"] = JSON::Any.new(nested.required.map { |req| JSON::Any.new(req) })
-      schema["additionalProperties"] = JSON::Any.new(false)
-      schema["description"] = JSON::Any.new(description) if description
-      @@definitions[name] = JSON::Any.new(schema)
-    end
-
-    # The accumulated `$defs` definitions for this schema class.
-    def self.definitions : Hash(String, JSON::Any)
-      @@definitions
-    end
-
-    # `reference`: a `$ref` pointer. `reference(:root)` / `reference("#")` points
-    # at the document root; any other name points at `#/$defs/<name>`.
-    def self.reference(name : String) : Hash(String, JSON::Any)
-      if name == "#" || name == "root"
-        {"$ref" => JSON::Any.new("#")}
-      else
-        {"$ref" => JSON::Any.new("#/$defs/#{name}")}
+    # Raised when an invalid schema type is specified.
+    class InvalidSchemaTypeError < Error
+      def initialize(type)
+        super("Unknown schema type: #{type}")
       end
     end
 
-    # --- Conditionals DSL (class-body) --------------------------------------
+    # Raised when an invalid array type is specified.
+    class InvalidArrayTypeError < Error; end
 
-    # The accumulated `given` conditions (if/then[/else] fragments).
-    def self.conditions : Array(Hash(String, JSON::Any))
-      @@conditions
-    end
+    # Raised when an invalid object type is specified.
+    class InvalidObjectTypeError < Error; end
 
-    # The accumulated `requires:`/`dependent` dependencies (property => builder).
-    def self.dependencies : Hash(String, ConditionalBuilder)
-      @@dependencies
-    end
+    # Raised when a schema definition is invalid.
+    class InvalidSchemaError < Error; end
 
-    # Register a `requires:` dependency: when `property` is present the listed
-    # fields are required (emitted as `dependentRequired`). Mirrors the Ruby
-    # `add_property(..., requires:)` path. No-op when `fields` is nil/empty.
-    protected def self.register_requires(property : String, fields : Array(String)?) : Nil
-      return if fields.nil? || fields.empty?
-      builder = ConditionalBuilder.new
-      builder.requires(fields)
-      @@dependencies[property] = builder
-    end
+    # Raised when schema validation fails.
+    class ValidationError < Error; end
 
-    # `dependent(property) { |b| ... }`: a schema-level dependency. When
-    # `property` is present, the block's `requires`/`validates` constraints
-    # apply. Emitted as `dependentRequired` (requires-only) or `dependentSchemas`.
-    def self.dependent(property : String, &block : ConditionalBuilder ->) : Nil
-      builder = ConditionalBuilder.new
-      block.call(builder)
-      @@dependencies[property] = builder
-    end
+    # Raised when maximum limits are exceeded.
+    class LimitExceededError < Error; end
 
-    # `given(conditions) { |c| ... }`: an if/then[/else] conditional. The
-    # `conditions` map is property name => the value that must match (coerced
-    # like the Ruby `coerce_condition`: an Array becomes `enum`, a Hash is used
-    # verbatim, anything else becomes `const`). The block's `c.requires` /
-    # `c.validates` build the `then`; `c.otherwise { |o| ... }` builds the
-    # `else`. Raises when `conditions` is empty (mirrors Ruby's ArgumentError).
-    def self.given(conditions : Hash(String, JSON::Any), &block : ConditionalContext ->) : Nil
-      raise InvalidSchemaError.new("given requires at least one property condition") if conditions.empty?
+    # The names of every method that declares a schema, used to generate the
+    # delegators of the class-level DSL and of conditional branches.
+    #
+    # :nodoc:
+    TYPE_METHODS = %w[string number integer boolean null object array tuple any_of one_of all_of none_of]
 
-      if_props = {} of String => JSON::Any
-      required = [] of JSON::Any
-      conditions.each do |prop, value|
-        if_props[prop] = coerce_condition(value)
-        required << JSON::Any.new(prop)
-      end
-      if_schema = {} of String => JSON::Any
-      if_schema["properties"] = JSON::Any.new(if_props)
-      if_schema["required"] = JSON::Any.new(required)
+    # --- Schema builders (schematist's DSL::SchemaBuilders) -------------------
 
-      then_builder = ConditionalBuilder.new
-      else_builder = ConditionalBuilder.new
-      context = ConditionalContext.new(then_builder, else_builder)
-      block.call(context)
+    # :nodoc:
+    module Builders
+      extend self
 
-      condition = {} of String => JSON::Any
-      condition["if"] = JSON::Any.new(if_schema)
-      condition["then"] = JSON::Any.new(then_builder.to_schema)
-      condition["else"] = JSON::Any.new(else_builder.to_schema) unless else_builder.empty?
+      STRING_KEYWORDS = {
+        "enum" => "enum", "const" => "const", "description" => "description", "min_length" => "minLength",
+        "max_length" => "maxLength", "pattern" => "pattern", "format" => "format",
+        "content_encoding" => "contentEncoding", "content_media_type" => "contentMediaType",
+      }
+      NUMERIC_KEYWORDS = {
+        "description" => "description", "format" => "format", "minimum" => "minimum", "maximum" => "maximum",
+        "greater_than" => "exclusiveMinimum", "less_than" => "exclusiveMaximum", "multiple_of" => "multipleOf",
+        "enum" => "enum", "const" => "const",
+      }
+      BOOLEAN_KEYWORDS = {"description" => "description", "enum" => "enum", "const" => "const"}
+      NULL_KEYWORDS    = {"description" => "description", "enum" => "enum"}
+      OBJECT_KEYWORDS  = {
+        "min_properties" => "minProperties", "max_properties" => "maxProperties",
+        "unevaluated_properties" => "unevaluatedProperties",
+      }
+      ARRAY_KEYWORDS = {
+        "min_items" => "minItems", "max_items" => "maxItems", "unique" => "uniqueItems",
+        "unevaluated_items" => "unevaluatedItems",
+      }
+      COMPOSITION_KEYWORDS = {
+        "unevaluated_properties" => "unevaluatedProperties", "unevaluated_items" => "unevaluatedItems",
+      }
 
-      @@conditions << condition
-    end
-
-    # Coerce a `given` condition value into a JSON-Schema constraint fragment,
-    # mirroring Ruby's `coerce_condition`. Array => `{enum: ...}`, a hash (passed
-    # as a `JSON::Any` object) => used verbatim, otherwise => `{const: value}`.
-    private def self.coerce_condition(value : JSON::Any) : JSON::Any
-      if arr = value.as_a?
-        JSON::Any.new({"enum" => JSON::Any.new(arr)})
-      elsif value.as_h?
-        value
-      else
-        JSON::Any.new({"const" => value})
-      end
-    end
-
-    # Merge `given` conditions and `requires:`/`dependent` dependencies into the
-    # produced schema hash. Faithful port of `Conditionals#merge_conditions`:
-    # a single condition is merged inline, several wrap in `allOf`; dependencies
-    # with only `requires` go to `dependentRequired`, others to `dependentSchemas`.
-    protected def self.merge_conditions(schema : Hash(String, JSON::Any)) : Nil
-      if conditions.size == 1
-        conditions.first.each { |key, value| schema[key] = value }
-      elsif conditions.size > 1
-        schema["allOf"] = JSON::Any.new(conditions.map { |cond| JSON::Any.new(cond) })
+      def string_schema(options : Node = Node.new, block : Block? = nil) : Node
+        primitive("string", STRING_KEYWORDS, options, block)
       end
 
-      unless dependencies.empty?
-        dependent_required = {} of String => JSON::Any
-        dependent_schemas = {} of String => JSON::Any
+      def number_schema(options : Node = Node.new, block : Block? = nil) : Node
+        primitive("number", NUMERIC_KEYWORDS, options, block)
+      end
 
-        dependencies.each do |property, builder|
+      def integer_schema(options : Node = Node.new, block : Block? = nil) : Node
+        primitive("integer", NUMERIC_KEYWORDS, options, block)
+      end
+
+      def boolean_schema(options : Node = Node.new, block : Block? = nil) : Node
+        primitive("boolean", BOOLEAN_KEYWORDS, options, block)
+      end
+
+      def null_schema(options : Node = Node.new, block : Block? = nil) : Node
+        primitive("null", NULL_KEYWORDS, options, block)
+      end
+
+      # An object described by `of:` (a reference or a Schema) or by the
+      # definition its block filled, with what the block returned.
+      def object_schema(options : Node, of, nested : Definition?, returned = nil) : Node
+        description = options["description"]?
+        schema =
+          if of
+            described(object_reference(of), description)
+          elsif nested
+            built_object(nested, returned, description)
+          else
+            raise InvalidObjectTypeError.new("An object needs a block or an `of:` schema to describe it.")
+          end
+        take(schema, options, OBJECT_KEYWORDS)
+        annotate(schema, options, OBJECT_KEYWORDS.keys + ["description"])
+      end
+
+      def array_schema(options : Node, of, block : Block?) : Node
+        schema = Node{"type" => JSON::Any.new("array")}
+        take(schema, options, {"description" => "description"})
+        schema["items"] = array_items(of, block)
+        take(schema, options, ARRAY_KEYWORDS)
+        annotate(schema, options, ARRAY_KEYWORDS.keys + ["description"], block)
+      end
+
+      def tuple_schema(options : Node, of, block : Block) : Node
+        schemas = block.schemas
+        tail = of ? array_items(of, nil) : nil
+        max_items = present(options["max_items"]?)
+        unevaluated_items = present(options["unevaluated_items"]?)
+        # A tuple is exactly its prefix unless it is given somewhere for the
+        # rest to go.
+        closed = tail.nil? && unevaluated_items.nil? && max_items.nil?
+
+        schema = Node{"type" => JSON::Any.new("array")}
+        take(schema, options, {"description" => "description"})
+        schema["prefixItems"] = JSON::Any.new(schemas.dup)
+        schema["items"] = tail if tail
+        schema["minItems"] = present(options["min_items"]?) || JSON::Any.new(schemas.size.to_i64)
+        if closed
+          schema["maxItems"] = JSON::Any.new(schemas.size.to_i64)
+        elsif max_items
+          schema["maxItems"] = max_items
+        end
+        schema["unevaluatedItems"] = unevaluated_items if unevaluated_items
+        annotate(schema, options, %w[description min_items max_items unevaluated_items], block)
+      end
+
+      def any_of_schema(options : Node, block : Block) : Node
+        composition("anyOf", JSON::Any.new(block.schemas.dup), options, block)
+      end
+
+      def one_of_schema(options : Node, block : Block) : Node
+        composition("oneOf", JSON::Any.new(block.schemas.dup), options, block)
+      end
+
+      def all_of_schema(options : Node, block : Block) : Node
+        composition("allOf", JSON::Any.new(block.schemas.dup), options, block)
+      end
+
+      def none_of_schema(options : Node, block : Block) : Node
+        schemas = block.schemas
+        negated = schemas.size == 1 ? schemas.first : JSON::Any.new(Node{"anyOf" => JSON::Any.new(schemas.dup)})
+        composition("not", negated, options, block)
+      end
+
+      # A pointer to a definition, or to the document itself for `:root`.
+      def reference(schema_name : String | Symbol) : Node
+        if schema_name.to_s == "root"
+          Node{"$ref" => JSON::Any.new("#")}
+        else
+          Node{"$ref" => JSON::Any.new("#/$defs/#{schema_name}")}
+        end
+      end
+
+      # What a definition means as a schema: whatever it declared itself to
+      # be, or an object built from its properties.
+      def schema_for(definition : Definition) : Node
+        schema = definition.self_schema.try(&.dup) || object_node(definition)
+        merge_schema_keywords(schema, definition)
+      end
+
+      # Merges everything a definition collects beyond its properties:
+      # annotations, core keywords, key constraints, conditionals. Annotations
+      # are defaults, so an option passed to the enclosing builder wins.
+      def merge_schema_keywords(schema : Node, definition : Definition) : Node
+        merged = definition.annotations.merge(schema)
+        merged.merge!(definition.core_keywords)
+        merged.merge!(definition.object_keywords)
+        merge_conditions(merged, definition)
+      end
+
+      def schema_to_inline_schema(schema : Schema.class) : Node
+        inline_schema(schema.definition, nil)
+      end
+
+      def schema_to_inline_schema(schema : Schema) : Node
+        inline_schema(schema.definition, schema.instance_description)
+      end
+
+      private def inline_schema(definition : Definition, description : String?) : Node
+        schema = object_node(definition)
+        description ||= definition.annotations["description"]?.try(&.as_s?)
+        schema["description"] = JSON::Any.new(description) if description
+        merge_schema_keywords(schema, definition)
+      end
+
+      private def object_node(definition : Definition) : Node
+        Node{
+          "type"                 => JSON::Any.new("object"),
+          "properties"           => JSON::Any.new(definition.properties.dup),
+          "required"             => JSON::Any.new(definition.required_properties.map { |name| JSON::Any.new(name) }),
+          "additionalProperties" => definition.additional_properties,
+        }
+      end
+
+      private def merge_conditions(schema : Node, definition : Definition) : Node
+        conditions = definition.conditions
+        if conditions.size == 1
+          schema.merge!(conditions.first)
+        elsif conditions.size > 1
+          schema["allOf"] = JSON::Any.new(conditions.map { |condition| JSON::Any.new(condition) })
+        end
+
+        dependent_required = Node.new
+        dependent_schemas = Node.new
+        definition.dependencies.each do |property, builder|
           if builder.validations_empty?
-            dependent_required[property] =
-              JSON::Any.new(builder.required_fields.map { |field| JSON::Any.new(field) })
+            dependent_required[property] = JSON::Any.new(builder.required_fields.map { |name| JSON::Any.new(name) })
           else
             dependent_schemas[property] = JSON::Any.new(builder.to_schema)
           end
         end
-
         schema["dependentRequired"] = JSON::Any.new(dependent_required) unless dependent_required.empty?
         schema["dependentSchemas"] = JSON::Any.new(dependent_schemas) unless dependent_schemas.empty?
-      end
-    end
-
-    # --- Validation ----------------------------------------------------------
-
-    # Run structural validation (currently: circular-reference detection over
-    # `$defs`). Raises `ValidationError` on a cycle. Mirrors `validator.rb`.
-    def self.validate! : Nil
-      Validator.new(definitions).validate!
-    end
-
-    def self.valid? : Bool
-      Validator.new(definitions).valid?
-    end
-
-    # --- Instance side -------------------------------------------------------
-
-    getter name : String
-    getter instance_description : String?
-
-    def initialize(name : String? = nil, description : String? = nil)
-      @name = name || self.class.schema_name || self.class.name
-      @instance_description = description
-    end
-
-    # Run structural validation for this schema (delegates to the class). Mirrors
-    # the Ruby gem's instance `validate!` / `valid?`.
-    def validate! : Nil
-      self.class.validate!
-    end
-
-    def valid? : Bool
-      self.class.valid?
-    end
-
-    # Produce the gem's output envelope as `Hash(String, JSON::Any)`.
-    #
-    # As in the Ruby gem, this validates the schema first (raising on a circular
-    # `$ref`) and emits `$defs` when any definitions are present.
-    #
-    # Conditional (`allOf`/`if`/`then`/`else`/`dependent*`) merging IS ported:
-    # `merge_conditions` (below) folds `given`/`requires:`/`dependent` into the
-    # output schema.
-    def to_json_schema : Hash(String, JSON::Any)
-      validate!
-
-      schema = {} of String => JSON::Any
-      schema["type"] = JSON::Any.new("object")
-      schema["properties"] = JSON::Any.new(self.class.properties)
-      schema["required"] = JSON::Any.new(
-        self.class.required_properties.map { |req| JSON::Any.new(req) }
-      )
-      schema["additionalProperties"] = JSON::Any.new(self.class.additional_properties)
-      # Mirror Ruby's `schema_hash[:strict] = strict unless strict.nil?`: only
-      # `nil` omits the key. `strict false` must still emit `"strict": false`
-      # (a truthiness check would wrongly drop it).
-      unless (s = self.class.strict).nil?
-        schema["strict"] = JSON::Any.new(s)
-      end
-      unless self.class.definitions.empty?
-        schema["$defs"] = JSON::Any.new(self.class.definitions)
-      end
-
-      self.class.merge_conditions(schema)
-
-      result = {} of String => JSON::Any
-      result["name"] = JSON::Any.new(@name)
-      desc = @instance_description || self.class.description
-      result["description"] = desc ? JSON::Any.new(desc) : JSON::Any.new(nil)
-      result["schema"] = JSON::Any.new(schema)
-      result
-    end
-
-    def to_json(*_args) : String
-      to_json_schema.to_json
-    end
-
-    # --- Runtime builder (recovers ruby_llm's `Schema.create`) ---------------
-
-    # Build a schema from a RUNTIME block, when the shape is not known at compile
-    # time. This recovers the capability of ruby_llm's `RubyLLM::Schema.create`
-    # (which we could not port as anonymous-class generation — Crystal has no
-    # runtime class synthesis). The block receives a `RuntimeBuilder` whose DSL
-    # mirrors the class-body DSL (`string` / `integer` / `number` / `boolean` /
-    # `null` / `object { |o| ... }` / `array(of:)`), and the result responds to
-    # `to_json_schema` / `to_json` — usable wherever a compiled `Schema` is (e.g.
-    # `chat.with_schema(...)`). Mirrors the blessed `DynamicTool` escape hatch.
-    #
-    #   schema = CrystalLLM::Schema.build("person", description: "A person") do |s|
-    #     s.string  "city"
-    #     s.integer "age", required: false
-    #     s.object  "addr" { |o| o.string "street" }
-    #     s.array   "tags", of: :string
-    #   end
-    #   schema.to_json_schema
-    def self.build(name : String? = nil, description : String? = nil,
-                   additional_properties : Bool = false, strict : Bool? = true,
-                   &block : RuntimeBuilder ->) : RuntimeBuilder
-      builder = RuntimeBuilder.new(name, description, additional_properties, strict)
-      block.call(builder)
-      builder
-    end
-
-    # The object returned by `Schema.build`. Delegates property accumulation to an
-    # internal `Builder` (the same one the class-body DSL uses), and emits the
-    # gem's `{name, description, schema}` envelope from `to_json_schema`.
-    class RuntimeBuilder
-      @builder : Builder
-
-      def initialize(@name : String? = nil, @description : String? = nil,
-                     @additional_properties : Bool = false, @strict : Bool? = true)
-        @builder = Builder.new
-      end
-
-      # Primitive properties.
-      def string(name : String, description : String? = nil, required : Bool = true,
-                 enum_values : Array(String)? = nil, min_length : Int32? = nil,
-                 max_length : Int32? = nil, pattern : String? = nil,
-                 format : String? = nil) : Nil
-        @builder.string(name, description: description, required: required,
-          enum_values: enum_values, min_length: min_length, max_length: max_length,
-          pattern: pattern, format: format)
-      end
-
-      def number(name : String, description : String? = nil, required : Bool = true,
-                 minimum : Float64? = nil, maximum : Float64? = nil,
-                 multiple_of : Float64? = nil) : Nil
-        @builder.number(name, description: description, required: required,
-          minimum: minimum, maximum: maximum, multiple_of: multiple_of)
-      end
-
-      def integer(name : String, description : String? = nil, required : Bool = true,
-                  minimum : Int32? = nil, maximum : Int32? = nil,
-                  multiple_of : Int32? = nil) : Nil
-        @builder.integer(name, description: description, required: required,
-          minimum: minimum, maximum: maximum, multiple_of: multiple_of)
-      end
-
-      def boolean(name : String, description : String? = nil, required : Bool = true) : Nil
-        @builder.boolean(name, description: description, required: required)
-      end
-
-      def null(name : String, description : String? = nil, required : Bool = true) : Nil
-        @builder.null(name, description: description, required: required)
-      end
-
-      # Nested object (explicit builder block, as in the class-body DSL).
-      def object(name : String, description : String? = nil, required : Bool = true,
-                 &block : Builder ->) : Nil
-        @builder.object(name, description: description, required: required, &block)
-      end
-
-      # Array of primitives (`of:`) or of objects (item block).
-      def array(name : String, description : String? = nil, required : Bool = true,
-                of : Symbol? = nil, min_items : Int32? = nil, max_items : Int32? = nil,
-                &block : Builder ->) : Nil
-        @builder.array(name, description: description, required: required, of: of,
-          min_items: min_items, max_items: max_items, &block)
-      end
-
-      def array(name : String, description : String? = nil, required : Bool = true,
-                of : Symbol? = nil, min_items : Int32? = nil, max_items : Int32? = nil) : Nil
-        @builder.array(name, description: description, required: required, of: of,
-          min_items: min_items, max_items: max_items)
-      end
-
-      # Produce the gem's `{name, description, schema}` envelope, identical in
-      # shape to a compiled `Schema#to_json_schema`.
-      def to_json_schema : Hash(String, JSON::Any)
-        schema = {} of String => JSON::Any
-        schema["type"] = JSON::Any.new("object")
-        schema["properties"] = JSON::Any.new(@builder.properties)
-        schema["required"] = JSON::Any.new(@builder.required.map { |req| JSON::Any.new(req) })
-        schema["additionalProperties"] = JSON::Any.new(@additional_properties)
-        unless (s = @strict).nil?
-          schema["strict"] = JSON::Any.new(s)
-        end
-
-        result = {} of String => JSON::Any
-        result["name"] = @name ? JSON::Any.new(@name) : JSON::Any.new(nil)
-        result["description"] = @description ? JSON::Any.new(@description) : JSON::Any.new(nil)
-        result["schema"] = JSON::Any.new(schema)
-        result
-      end
-
-      def to_json(*_args) : String
-        to_json_schema.to_json
-      end
-    end
-
-    # Builds property hashes for a schema scope (the class body, or a nested
-    # object / array-item). Each `object`/`array` block receives a fresh Builder.
-    class Builder
-      getter properties : Hash(String, JSON::Any)
-      getter required : Array(String)
-
-      def initialize
-        @properties = {} of String => JSON::Any
-        @required = [] of String
-      end
-
-      def string(name : String, description : String? = nil, required : Bool = true,
-                 enum_values : Array(String)? = nil, min_length : Int32? = nil,
-                 max_length : Int32? = nil, pattern : String? = nil,
-                 format : String? = nil) : Nil
-        h = {"type" => JSON::Any.new("string")} of String => JSON::Any
-        h["description"] = JSON::Any.new(description) if description
-        h["enum"] = JSON::Any.new(enum_values.map { |e| JSON::Any.new(e) }) if enum_values
-        h["minLength"] = JSON::Any.new(min_length.to_i64) if min_length
-        h["maxLength"] = JSON::Any.new(max_length.to_i64) if max_length
-        h["pattern"] = JSON::Any.new(pattern) if pattern
-        h["format"] = JSON::Any.new(format) if format
-        add(name, h, required)
-      end
-
-      def number(name : String, description : String? = nil, required : Bool = true,
-                 minimum : Float64? = nil, maximum : Float64? = nil,
-                 multiple_of : Float64? = nil) : Nil
-        h = {"type" => JSON::Any.new("number")} of String => JSON::Any
-        h["description"] = JSON::Any.new(description) if description
-        h["minimum"] = numeric_constraint(minimum) if minimum
-        h["maximum"] = numeric_constraint(maximum) if maximum
-        h["multipleOf"] = numeric_constraint(multiple_of) if multiple_of
-        add(name, h, required)
-      end
-
-      def integer(name : String, description : String? = nil, required : Bool = true,
-                  minimum : Int32? = nil, maximum : Int32? = nil,
-                  multiple_of : Int32? = nil) : Nil
-        h = {"type" => JSON::Any.new("integer")} of String => JSON::Any
-        h["description"] = JSON::Any.new(description) if description
-        h["minimum"] = JSON::Any.new(minimum.to_i64) if minimum
-        h["maximum"] = JSON::Any.new(maximum.to_i64) if maximum
-        h["multipleOf"] = JSON::Any.new(multiple_of.to_i64) if multiple_of
-        add(name, h, required)
-      end
-
-      def boolean(name : String, description : String? = nil, required : Bool = true) : Nil
-        h = {"type" => JSON::Any.new("boolean")} of String => JSON::Any
-        h["description"] = JSON::Any.new(description) if description
-        add(name, h, required)
-      end
-
-      def null(name : String, description : String? = nil, required : Bool = true) : Nil
-        h = {"type" => JSON::Any.new("null")} of String => JSON::Any
-        h["description"] = JSON::Any.new(description) if description
-        add(name, h, required)
-      end
-
-      # Nested object via an explicit builder block (Crystal divergence — see the
-      # class docs). When called with no name from an array item, returns the
-      # inline object schema instead of adding a property.
-      def object(name : String, description : String? = nil, required : Bool = true,
-                 &block : Builder ->) : Nil
-        add(name, object_schema(description, &block), required)
-      end
-
-      # Build an inline object schema (used for array-of-object items).
-      def object(description : String? = nil, &block : Builder ->) : Nil
-        @items = object_schema(description, &block)
-      end
-
-      # Array of primitives or of objects. With a block, the block builds the
-      # single item schema (call `item.object { ... }` or `item.string`).
-      def array(name : String, description : String? = nil, required : Bool = true,
-                of : Symbol? = nil, min_items : Int32? = nil, max_items : Int32? = nil,
-                &block : Builder ->) : Nil
-        item_builder = Builder.new
-        block.call(item_builder)
-        items = item_builder.taken_item
-        raise InvalidSchemaError.new("array '#{name}' block did not produce an item schema") unless items
-        add(name, array_schema(items, description, min_items, max_items), required)
-      end
-
-      # Array of primitives via `of:` (no block).
-      def array(name : String, description : String? = nil, required : Bool = true,
-                of : Symbol? = nil, min_items : Int32? = nil, max_items : Int32? = nil) : Nil
-        raise InvalidSchemaError.new("array '#{name}' requires `of:` or a block") unless of
-        items = primitive_schema(of)
-        add(name, array_schema(items, description, min_items, max_items), required)
-      end
-
-      # --- Composition -------------------------------------------------------
-
-      # `any_of`: collect member schemas from the block into an `anyOf` list.
-      def any_of(name : String, description : String? = nil, required : Bool = true,
-                 &block : MemberBuilder ->) : Nil
-        add(name, composition_schema("anyOf", description, &block), required)
-      end
-
-      # `one_of`: collect member schemas from the block into a `oneOf` list.
-      def one_of(name : String, description : String? = nil, required : Bool = true,
-                 &block : MemberBuilder ->) : Nil
-        add(name, composition_schema("oneOf", description, &block), required)
-      end
-
-      # `optional`: `anyOf` of the block's members plus a trailing `null` member.
-      def optional(name : String, description : String? = nil, &block : MemberBuilder ->) : Nil
-        add(name, composition_schema("anyOf", description) do |member|
-          block.call(member)
-          member.null
-        end, required: true)
-      end
-
-      private def composition_schema(key : String, description : String?,
-                                     &block : MemberBuilder ->) : Hash(String, JSON::Any)
-        member = MemberBuilder.new
-        block.call(member)
-        members = member.members
-        raise InvalidSchemaError.new("#{key} block did not produce any member schemas") if members.empty?
-        h = {} of String => JSON::Any
-        h["description"] = JSON::Any.new(description) if description
-        h[key] = JSON::Any.new(members.map { |schema| JSON::Any.new(schema) })
-        h
-      end
-
-      # The item schema captured by an array-item block (`item.object`/`item.string`).
-      @items : Hash(String, JSON::Any)? = nil
-
-      def taken_item : Hash(String, JSON::Any)?
-        @items
-      end
-
-      # Used by array-item blocks to capture a primitive item schema.
-      {% for prim in %w[string integer number boolean null] %}
-        def {{prim.id}} : Nil
-          @items = primitive_schema(:{{prim.id}})
-        end
-      {% end %}
-
-      private def object_schema(description : String?, &block : Builder ->) : Hash(String, JSON::Any)
-        nested = Builder.new
-        block.call(nested)
-        h = {"type" => JSON::Any.new("object")} of String => JSON::Any
-        h["properties"] = JSON::Any.new(nested.properties)
-        h["required"] = JSON::Any.new(nested.required.map { |req| JSON::Any.new(req) })
-        h["additionalProperties"] = JSON::Any.new(false)
-        h["description"] = JSON::Any.new(description) if description
-        h
-      end
-
-      private def array_schema(items : Hash(String, JSON::Any), description : String?,
-                               min_items : Int32?, max_items : Int32?) : Hash(String, JSON::Any)
-        h = {"type" => JSON::Any.new("array")} of String => JSON::Any
-        h["description"] = JSON::Any.new(description) if description
-        h["items"] = JSON::Any.new(items)
-        h["minItems"] = JSON::Any.new(min_items.to_i64) if min_items
-        h["maxItems"] = JSON::Any.new(max_items.to_i64) if max_items
-        h
-      end
-
-      private def primitive_schema(type : Symbol) : Hash(String, JSON::Any)
-        case type
-        when :string, :number, :integer, :boolean, :null
-          {"type" => JSON::Any.new(type.to_s)} of String => JSON::Any
-        else
-          raise InvalidArrayTypeError.new("Invalid array type: #{type.inspect}. " \
-                                          "Must be a primitive type (:string, :number, :integer, :boolean, :null).")
-        end
-      end
-
-      # ruby_llm-schema emits an integer-valued numeric constraint (e.g.
-      # `minimum: 0`) as a JSON Integer, not a Float. A Float64 constraint that is
-      # integer-valued therefore serializes as `0` rather than `0.0`; a genuinely
-      # fractional value (e.g. `0.5`) stays a Float.
-      private def numeric_constraint(value : Float64) : JSON::Any
-        if value.finite? && value == value.to_i64
-          JSON::Any.new(value.to_i64)
-        else
-          JSON::Any.new(value)
-        end
-      end
-
-      private def add(name : String, definition : Hash(String, JSON::Any), required : Bool) : Nil
-        @properties[name] = JSON::Any.new(definition)
-        if required
-          @required << name unless @required.includes?(name)
-        else
-          @required.delete(name)
-        end
-      end
-    end
-
-    # Collects alternative member schemas for `any_of` / `one_of` / `optional`.
-    #
-    # Crystal divergence: the Ruby gem's `collect_schemas_from_block` runs the
-    # block in an `instance_eval` context whose bare `string` / `object` / ...
-    # calls each push a schema. Here the block takes an explicit member builder
-    # (`|m|`) and each `m.string` / `m.object { ... }` / `m.reference(...)`
-    # appends one alternative.
-    class MemberBuilder
-      getter members : Array(Hash(String, JSON::Any))
-
-      def initialize
-        @members = [] of Hash(String, JSON::Any)
-        @scratch = Builder.new
-      end
-
-      # Primitive members. Names are irrelevant inside a composition, so these
-      # take only constraint options (the produced schema has no property name).
-      def string(description : String? = nil, enum_values : Array(String)? = nil,
-                 min_length : Int32? = nil, max_length : Int32? = nil,
-                 pattern : String? = nil, format : String? = nil) : Nil
-        @scratch.string("__m", description: description, enum_values: enum_values,
-          min_length: min_length, max_length: max_length, pattern: pattern, format: format)
-        take_scratch
-      end
-
-      def number(description : String? = nil, minimum : Float64? = nil,
-                 maximum : Float64? = nil, multiple_of : Float64? = nil) : Nil
-        @scratch.number("__m", description: description, minimum: minimum,
-          maximum: maximum, multiple_of: multiple_of)
-        take_scratch
-      end
-
-      def integer(description : String? = nil, minimum : Int32? = nil,
-                  maximum : Int32? = nil, multiple_of : Int32? = nil) : Nil
-        @scratch.integer("__m", description: description, minimum: minimum,
-          maximum: maximum, multiple_of: multiple_of)
-        take_scratch
-      end
-
-      def boolean(description : String? = nil) : Nil
-        @scratch.boolean("__m", description: description)
-        take_scratch
-      end
-
-      def null(description : String? = nil) : Nil
-        @scratch.null("__m", description: description)
-        take_scratch
-      end
-
-      # Inline object member.
-      def object(description : String? = nil, &block : Builder ->) : Nil
-        @scratch.object("__m", description: description, &block)
-        take_scratch
-      end
-
-      # Inline array member (primitives via `of:`, objects via the item block).
-      def array(description : String? = nil, of : Symbol? = nil,
-                min_items : Int32? = nil, max_items : Int32? = nil,
-                &block : Builder ->) : Nil
-        @scratch.array("__m", description: description, of: of,
-          min_items: min_items, max_items: max_items, &block)
-        take_scratch
-      end
-
-      def array(description : String? = nil, of : Symbol? = nil,
-                min_items : Int32? = nil, max_items : Int32? = nil) : Nil
-        @scratch.array("__m", description: description, of: of,
-          min_items: min_items, max_items: max_items)
-        take_scratch
-      end
-
-      # A `$ref` member pointing at a `$defs` entry (or the document root).
-      def reference(name : String) : Nil
-        if name == "#" || name == "root"
-          @members << {"$ref" => JSON::Any.new("#")}
-        else
-          @members << {"$ref" => JSON::Any.new("#/$defs/#{name}")}
-        end
-      end
-
-      # Move the just-built `__m` property out of the scratch builder and onto the
-      # members list as a bare schema (stripping the synthetic property name).
-      private def take_scratch : Nil
-        prop = @scratch.properties["__m"]
-        @members << prop.as_h.dup
-        @scratch = Builder.new
-      end
-    end
-
-    # Builds the `then`/`else` (and `dependent`) sub-schema fragments for the
-    # conditionals DSL. Faithful port of `Conditionals::ConditionalBuilder`:
-    # `requires` accumulates required field names; `validates` accumulates a
-    # per-field constraint map. `to_schema` emits `{required, properties}`.
-    #
-    # Crystal divergence: `validates` values are `JSON::Any` (wire convention)
-    # and the option set is passed via named args rather than a Ruby `**options`
-    # splat — unknown options are a compile error rather than a runtime raise.
-    class ConditionalBuilder
-      @required = [] of String
-      @validations = {} of String => JSON::Any
-
-      # Mark fields as required when the condition holds.
-      def requires(*fields : String) : Nil
-        fields.each { |field| @required << field }
-      end
-
-      # :ditto: (Array form, used by the `requires:` keyword path.)
-      def requires(fields : Array(String)) : Nil
-        fields.each { |field| @required << field }
-      end
-
-      # Add a constraint set for `field`. Each non-nil option maps to its
-      # JSON-Schema key (mirrors Ruby's `VALIDATES_KEY_MAP`). `not_value` becomes
-      # `{"not" => {"const" => value}}`; `type` is stringified.
-      def validates(field : String, type : String? = nil, const : JSON::Any? = nil,
-                    "enum" enum_values : Array(JSON::Any)? = nil, not_value : JSON::Any? = nil,
-                    min_length : Int32? = nil, max_length : Int32? = nil,
-                    pattern : String? = nil, minimum : (Int32 | Float64)? = nil,
-                    maximum : (Int32 | Float64)? = nil) : Nil
-        constraints = {} of String => JSON::Any
-        constraints["type"] = JSON::Any.new(type) if type
-        constraints["const"] = const if const
-        constraints["enum"] = JSON::Any.new(enum_values) if enum_values
-        constraints["not"] = JSON::Any.new({"const" => not_value}) if not_value
-        constraints["minLength"] = JSON::Any.new(min_length.to_i64) if min_length
-        constraints["maxLength"] = JSON::Any.new(max_length.to_i64) if max_length
-        constraints["pattern"] = JSON::Any.new(pattern) if pattern
-        constraints["minimum"] = numeric(minimum) if minimum
-        constraints["maximum"] = numeric(maximum) if maximum
-        @validations[field] = JSON::Any.new(constraints)
-      end
-
-      # The fragment `{required: [...], properties: {...}}` (omitting empties).
-      def to_schema : Hash(String, JSON::Any)
-        schema = {} of String => JSON::Any
-        schema["required"] = JSON::Any.new(@required.map { |req| JSON::Any.new(req) }) unless @required.empty?
-        schema["properties"] = JSON::Any.new(@validations) unless @validations.empty?
         schema
       end
 
+      private def primitive(type : String, keywords : Hash(String, String), options : Node, block : Block?) : Node
+        schema = Node{"type" => JSON::Any.new(type)}
+        take(schema, options, keywords)
+        annotate(schema, options, keywords.keys, block)
+      end
+
+      private def composition(keyword : String, schemas : JSON::Any, options : Node, block : Block) : Node
+        schema = Node.new
+        take(schema, options, {"description" => "description"})
+        schema[keyword] = schemas
+        take(schema, options, COMPOSITION_KEYWORDS)
+        annotate(schema, options, COMPOSITION_KEYWORDS.keys + ["description"], block)
+      end
+
+      private def built_object(nested : Definition, returned, description : JSON::Any?) : Node
+        # A block that returned a reference, or a Schema, and declared no
+        # property stands for what it returned.
+        if nested.properties.empty?
+          if returned.is_a?(Node) && returned["$ref"]?
+            return described(returned.dup, description)
+          elsif returned.is_a?(Schema.class) || returned.is_a?(Schema)
+            return described(schema_to_inline_schema(returned), description)
+          end
+        end
+
+        # The keyword wins over an annotation set inside the block.
+        described(schema_for(nested), description)
+      end
+
+      private def array_items(of, block : Block?) : JSON::Any
+        if block
+          block.schemas.first? || raise InvalidArrayTypeError.new("An array block needs to declare the schema of its items.")
+        else
+          JSON::Any.new(items_of(of))
+        end
+      end
+
+      private def items_of(of : Symbol | String) : Node
+        case name = of.to_s
+        when "string"  then string_schema
+        when "number"  then number_schema
+        when "integer" then integer_schema
+        when "boolean" then boolean_schema
+        when "null"    then null_schema
+        else                reference(name)
+        end
+      end
+
+      private def items_of(of : Schema.class | Schema) : Node
+        schema_to_inline_schema(of)
+      end
+
+      private def items_of(of) : Node
+        raise InvalidArrayTypeError.new("Invalid array type: #{of.inspect}. Must be a primitive type (:string, " \
+                                        ":number, etc.), a symbol reference, a Schema class, or a Schema instance.")
+      end
+
+      private def object_reference(of : Symbol | String) : Node
+        reference(of)
+      end
+
+      private def object_reference(of : Schema.class | Schema) : Node
+        schema_to_inline_schema(of)
+      end
+
+      private def object_reference(of) : Node
+        raise InvalidObjectTypeError.new("Invalid object type: #{of.inspect}. Must be a symbol reference, a " \
+                                         "Schema class, or a Schema instance.")
+      end
+
+      private def described(schema : Node, description : JSON::Any?) : Node
+        schema["description"] = description if description && !description.raw.nil?
+        schema
+      end
+
+      private def present(value : JSON::Any?) : JSON::Any?
+        value unless value.nil? || value.raw.nil?
+      end
+
+      # Copies the options *keywords* names into *schema*, under their JSON
+      # Schema names, in the order of *keywords*.
+      private def take(schema : Node, options : Node, keywords : Hash(String, String)) : Nil
+        keywords.each do |option, keyword|
+          value = present(options[option]?)
+          schema[keyword] = value if value
+        end
+      end
+
+      # Annotations set inside the block are defaults; options and keyword
+      # annotations win over them.
+      private def annotate(schema : Node, options : Node, known : Array(String), block : Block? = nil) : Node
+        annotated = block ? block.keywords.merge(schema) : schema
+        options.each do |option, value|
+          next if known.includes?(option)
+
+          keyword = ANNOTATIONS[option]? || raise ArgumentError.new("unknown keyword: :#{option}")
+          annotated[keyword] = value
+        end
+        annotated
+      end
+    end
+
+    # --- The type methods (schematist's DSL::PrimitiveTypes / ComplexTypes) ---
+
+    # The methods that declare a schema, shared by the two places they can be
+    # written: where they declare a property (`Definition`) and where they
+    # list schemas (`Block`). Each hands what it built to `emit`.
+    #
+    # :nodoc:
+    module Types
+      {% for type in PRIMITIVE_TYPES %}
+        def {{ type.id }}(name : String | Symbol | Nil = nil, *, required : Bool = true, requires = nil, **options) : Nil
+          emit(name, Builders.{{ type.id }}_schema(Support::JSONValue.object(**options)), required, requires)
+        end
+
+        def {{ type.id }}(name : String | Symbol | Nil = nil, *, required : Bool = true, requires = nil, **options, &) : Nil
+          block = Block.new
+          with block yield block
+          emit(name, Builders.{{ type.id }}_schema(Support::JSONValue.object(**options), block), required, requires)
+        end
+      {% end %}
+
+      def object(name : String | Symbol | Nil = nil, *, of = nil, reference = nil, required : Bool = true,
+                 requires = nil, **options) : Nil
+        emit(name, Builders.object_schema(Support::JSONValue.object(**options), of || reference, nil), required, requires)
+      end
+
+      def object(name : String | Symbol | Nil = nil, *, of = nil, reference = nil, required : Bool = true,
+                 requires = nil, **options, &) : Nil
+        nested = Definition.new
+        returned = with nested yield nested
+        schema = Builders.object_schema(Support::JSONValue.object(**options), of || reference, nested, returned)
+        emit(name, schema, required, requires)
+      end
+
+      def array(name : String | Symbol | Nil = nil, *, of = nil, required : Bool = true, requires = nil,
+                **options) : Nil
+        emit(name, Builders.array_schema(Support::JSONValue.object(**options), of, nil), required, requires)
+      end
+
+      def array(name : String | Symbol | Nil = nil, *, of = nil, required : Bool = true, requires = nil,
+                **options, &) : Nil
+        block = Block.new
+        with block yield block
+        emit(name, Builders.array_schema(Support::JSONValue.object(**options), of, block), required, requires)
+      end
+
+      def tuple(name : String | Symbol | Nil = nil, *, of = nil, required : Bool = true, requires = nil,
+                **options, &) : Nil
+        block = Block.new
+        with block yield block
+        emit(name, Builders.tuple_schema(Support::JSONValue.object(**options), of, block), required, requires)
+      end
+
+      {% for type in %w[any_of one_of all_of none_of] %}
+        def {{ type.id }}(name : String | Symbol | Nil = nil, *, required : Bool = true, requires = nil, **options, &) : Nil
+          block = Block.new
+          with block yield block
+          emit(name, Builders.{{ type.id }}_schema(Support::JSONValue.object(**options), block), required, requires)
+        end
+      {% end %}
+    end
+
+    # What the block of an array, a tuple, a composition, or a primitive
+    # collects: the schemas declared in it, and the keywords set on the schema
+    # the block belongs to.
+    #
+    #     array :tags do
+    #       string min_length: 1
+    #     end
+    class Block
+      include Types
+
+      getter schemas = [] of JSON::Any
+      getter keywords = Node.new
+
+      # Constrains what an array contains.
+      def contains(*, min : Int? = nil, max : Int? = nil, &) : Nil
+        block = Block.new
+        with block yield block
+        @keywords["contains"] = block.schemas.first
+        @keywords["minContains"] = JSON::Any.new(min.to_i64) if min
+        @keywords["maxContains"] = JSON::Any.new(max.to_i64) if max
+      end
+
+      # The schema that accepts every value.
+      def any_schema : Nil
+        @schemas << JSON::Any.new(true)
+      end
+
+      # The schema that accepts no value.
+      def no_schema : Nil
+        @schemas << JSON::Any.new(false)
+      end
+
+      # Adds a schema fragment verbatim.
+      def raw(schema) : Nil
+        @schemas << Support::JSONValue.any(schema)
+      end
+
+      # Describes the content of a string that carries encoded data.
+      def content_schema(&) : Nil
+        block = Block.new
+        with block yield block
+        @keywords["contentSchema"] = block.schemas.first
+      end
+
+      # Annotations and core keywords set here describe the schema the block
+      # belongs to, not the schemas declared inside it.
+      {% for name, keyword in {title: "title", description: "description", default: "default", examples: "examples",
+                               deprecated: "deprecated", read_only: "readOnly", write_only: "writeOnly", id: "$id",
+                               anchor: "$anchor", comment: "$comment", dynamic_anchor: "$dynamicAnchor",
+                               dynamic_ref: "$dynamicRef", vocabulary: "$vocabulary"} %}
+        def {{ name.id }}(value) : Nil
+          @keywords[{{ keyword }}] = Support::JSONValue.any(value)
+        end
+      {% end %}
+
+      private def emit(name, schema : Node, required : Bool, requires) : Nil
+        @schemas << JSON::Any.new(schema)
+      end
+    end
+
+    # What a schema class is in the gem: the properties, definitions,
+    # annotations, and conditionals a schema declares. A Schema subclass has
+    # one, and so has every nested `object`, `define`, and conditional block.
+    class Definition
+      include Types
+
+      getter properties = Node.new
+      getter required_properties = [] of String
+      getter definitions = Node.new
+      getter annotations = Node.new
+      getter core_keywords = Node.new
+      getter object_keywords = Node.new
+      getter conditions = [] of Node
+      getter dependencies = {} of String => ConditionalBuilder
+
+      # The name set with `name`, or nil.
+      getter schema_name : String? = nil
+
+      @self_schema : Node? = nil
+      @additional_properties : JSON::Any? = nil
+
+      # Sets the name the document is titled with.
+      def name(name : String | Symbol) : String
+        @schema_name = name.to_s
+      end
+
+      {% for name, keyword in {title: "title", description: "description", default: "default", examples: "examples",
+                               deprecated: "deprecated", read_only: "readOnly", write_only: "writeOnly"} %}
+        # Sets the annotation, or returns it without an argument.
+        def {{ name.id }}(value) : JSON::Any
+          @annotations[{{ keyword }}] = Support::JSONValue.any(value)
+        end
+
+        # :ditto:
+        def {{ name.id }} : JSON::Any?
+          @annotations[{{ keyword }}]?
+        end
+      {% end %}
+
+      {% for name, keyword in {id: "$id", anchor: "$anchor", comment: "$comment", dynamic_anchor: "$dynamicAnchor",
+                               dynamic_ref: "$dynamicRef", vocabulary: "$vocabulary"} %}
+        # Sets the core keyword, or returns it without an argument.
+        def {{ name.id }}(value) : JSON::Any
+          @core_keywords[{{ keyword }}] = Support::JSONValue.any(value)
+        end
+
+        # :ditto:
+        def {{ name.id }} : JSON::Any?
+          @core_keywords[{{ keyword }}]?
+        end
+      {% end %}
+
+      {% for name, keyword in {min_properties: "minProperties", max_properties: "maxProperties",
+                               unevaluated_properties: "unevaluatedProperties",
+                               unevaluated_items: "unevaluatedItems"} %}
+        # Sets the object keyword, or returns it without an argument.
+        def {{ name.id }}(value) : JSON::Any
+          @object_keywords[{{ keyword }}] = Support::JSONValue.any(value)
+        end
+
+        # :ditto:
+        def {{ name.id }} : JSON::Any?
+          @object_keywords[{{ keyword }}]?
+        end
+      {% end %}
+
+      # The schema this definition is, when it is not an object built from
+      # properties. Set by calling a type without a name: `string enum: %w[a b]`
+      # rather than `string :status`.
+      def self_schema(definition : Node) : Node
+        @self_schema = definition
+      end
+
+      # :ditto:
+      def self_schema : Node?
+        @self_schema
+      end
+
+      # Whether properties beyond the declared ones are allowed: false unless
+      # set, true, or a schema they must match.
+      def additional_properties(value) : JSON::Any
+        @additional_properties = Support::JSONValue.any(value)
+      end
+
+      # :ditto:
+      def additional_properties : JSON::Any
+        @additional_properties || JSON::Any.new(false)
+      end
+
+      # :nodoc:
+      def additional_properties_set? : Bool
+        !@additional_properties.nil?
+      end
+
+      # Emits a schema fragment verbatim, for the corners of JSON Schema this
+      # DSL does not cover: as the property *name*, or as what this
+      # definition is when given the fragment alone.
+      def raw(name : String | Symbol, schema, *, required : Bool = true, requires = nil) : Nil
+        emit(name, Support::JSONValue.any(schema).as_h, required, requires)
+      end
+
+      # :ditto:
+      def raw(schema : Hash | NamedTuple) : Nil
+        self_schema(Support::JSONValue.any(schema).as_h)
+        nil
+      end
+
+      # Declares a property that may be null: any of the block's schemas, or
+      # null.
+      def optional(name : String | Symbol, *, description : String? = nil, &) : Nil
+        block = Block.new
+        with block yield block
+        block.null
+        emit(name, Builders.any_of_schema(Support::JSONValue.object(description: description), block), true, nil)
+      end
+
+      # Adds a named definition to `$defs`, for `reference` to point at.
+      def define(name : String | Symbol, &) : Nil
+        nested = Definition.new
+        with nested yield nested
+        @definitions[name.to_s] = JSON::Any.new(Builders.schema_for(nested))
+      end
+
+      # Returns a pointer to the definition *schema_name*, or to the document
+      # itself for `:root`.
+      def reference(schema_name : String | Symbol) : Node
+        Builders.reference(schema_name)
+      end
+
+      # Constrains the properties whose names match *pattern*, as JSON
+      # Schema's patternProperties.
+      def keys_matching(pattern : Regex | String, &) : Nil
+        block = Block.new
+        with block yield block
+        patterns = @object_keywords["patternProperties"]?.try(&.as_h) || Node.new
+        patterns[pattern.is_a?(Regex) ? pattern.source : pattern] = block.schemas.first
+        @object_keywords["patternProperties"] = JSON::Any.new(patterns)
+      end
+
+      # Constrains every property name, as JSON Schema's propertyNames.
+      def keys(&) : Nil
+        block = Block.new
+        with block yield block
+        @object_keywords["propertyNames"] = block.schemas.first
+      end
+
+      # Applies the block's constraints when *property* is present.
+      def dependent(property : String | Symbol, &) : Nil
+        builder = ConditionalBuilder.new
+        with builder yield builder
+        @dependencies[property.to_s] = builder
+      end
+
+      # Applies the block's constraints when the properties have the given
+      # values, and those of its `otherwise` block when they do not:
+      #
+      #     given(status: "shipped") { requires :tracking_number }
+      def given(**properties : **T, &) : Nil forall T
+        raise ArgumentError.new("given requires a condition") if properties.empty?
+
+        conditions = Node.new
+        {% for name in T.keys %}
+          conditions[{{ name.stringify }}] = JSON::Any.new(Definition.coerce_condition(properties[{{ name.symbolize }}]))
+        {% end %}
+        if_schema = Node{
+          "properties" => JSON::Any.new(conditions),
+          "required"   => JSON::Any.new(conditions.keys.map { |name| JSON::Any.new(name) }),
+        }
+        add_condition(if_schema) { |context| with context yield context }
+      end
+
+      # Applies the block's constraints when the document matches *condition*,
+      # a schema: `given({required: %w[tax_id]}) { ... }`.
+      def given(condition : Hash | NamedTuple, &) : Nil
+        add_condition(Support::JSONValue.any(condition).as_h) { |context| with context yield context }
+      end
+
+      private def add_condition(if_schema : Node, &) : Nil
+        then_builder = ConditionalBuilder.new
+        else_builder = ConditionalBuilder.new
+        context = ConditionalContext.new(then_builder, else_builder)
+        yield context
+
+        condition = Node{"if" => JSON::Any.new(if_schema), "then" => JSON::Any.new(then_builder.to_schema)}
+        condition["else"] = JSON::Any.new(else_builder.to_schema) unless else_builder.empty?
+        @conditions << condition
+      end
+
+      # :nodoc:
+      def self.coerce_condition(value : Array) : Node
+        Node{"enum" => Support::JSONValue.any(value)}
+      end
+
+      # :nodoc:
+      def self.coerce_condition(value : Regex) : Node
+        Node{"pattern" => JSON::Any.new(value.source)}
+      end
+
+      # :nodoc:
+      def self.coerce_condition(value : Hash | NamedTuple) : Node
+        Support::JSONValue.any(value).as_h
+      end
+
+      # :nodoc:
+      def self.coerce_condition(value) : Node
+        Node{"const" => Support::JSONValue.any(value)}
+      end
+
+      # Raises ValidationError when the definitions refer to each other in a
+      # circle.
+      def validate! : Nil
+        Validator.new(self).validate!
+      end
+
+      def valid? : Bool
+        Validator.new(self).valid?
+      end
+
+      # Declares a property when given a name, and what this schema is when
+      # not.
+      private def emit(name : String | Symbol | Nil, schema : Node, required : Bool, requires) : Nil
+        if name.nil?
+          self_schema(schema)
+        else
+          add_property(name.to_s, schema, required, requires)
+        end
+      end
+
+      private def add_property(name : String, schema : Node, required : Bool, requires) : Nil
+        @properties[name] = JSON::Any.new(schema)
+        if required
+          @required_properties << name unless @required_properties.includes?(name)
+        else
+          @required_properties.delete(name)
+        end
+        return if requires.nil?
+
+        builder = ConditionalBuilder.new
+        builder.requires(requires)
+        @dependencies[name] = builder
+      end
+    end
+
+    # A branch of a conditional. Backed by a definition, so anything that can
+    # be written in a schema can be written in a branch: nested objects,
+    # arrays, composition, references, raw fragments. `requires` and
+    # `validates` stay as shorthands for the two common cases.
+    class ConditionalBuilder
+      VALIDATES_KEY_MAP = {
+        "type" => "type", "const" => "const", "enum" => "enum", "not_value" => "not", "min_length" => "minLength",
+        "max_length" => "maxLength", "pattern" => "pattern", "minimum" => "minimum", "maximum" => "maximum",
+      }
+
+      # :nodoc:
+      getter definition = Definition.new
+
+      @required = [] of String
+      @validations = Node.new
+
+      # Requires properties without saying anything else about them.
+      def requires(*fields : String | Symbol) : Nil
+        fields.each { |field| @required << field.to_s }
+      end
+
+      # :ditto:
+      def requires(fields : Enumerable) : Nil
+        fields.each { |field| @required << field.to_s }
+      end
+
+      def validates(field : String | Symbol, **options : **T) : Nil forall T
+        constraints = Node.new
+        {% for key in T.keys %}
+          {% unless VALIDATES_KEY_MAP[key.stringify] %}
+            raise ArgumentError.new("unknown validates option: :{{ key }}")
+          {% end %}
+          constraints[{{ VALIDATES_KEY_MAP[key.stringify] || "" }}] =
+            ConditionalBuilder.constraint({{ key.stringify }}, options[{{ key.symbolize }}])
+        {% end %}
+        @validations[field.to_s] = JSON::Any.new(constraints)
+      end
+
+      # :nodoc:
+      def self.constraint(key : String, value : Regex) : JSON::Any
+        JSON::Any.new(value.source)
+      end
+
+      # :nodoc:
+      def self.constraint(key : String, value) : JSON::Any
+        case key
+        when "type"      then JSON::Any.new(value.to_s)
+        when "not_value" then JSON::Any.new(Node{"const" => Support::JSONValue.any(value)})
+        else                  Support::JSONValue.any(value)
+        end
+      end
+
+      def to_schema : Node
+        if self_schema = @definition.self_schema
+          return self_schema.dup
+        end
+
+        schema = Node.new
+        properties = branch_properties
+        required = branch_required
+        schema["properties"] = JSON::Any.new(properties) unless properties.empty?
+        schema["required"] = JSON::Any.new(required.map { |name| JSON::Any.new(name) }) unless required.empty?
+        schema["additionalProperties"] = @definition.additional_properties if @definition.additional_properties_set?
+        Builders.merge_schema_keywords(schema, @definition)
+      end
+
       def empty? : Bool
-        @required.empty? && @validations.empty?
+        to_schema.empty?
       end
 
       def required_fields : Array(String)
-        @required.dup
+        branch_required
       end
 
+      # A branch that only lists required properties becomes
+      # dependentRequired rather than dependentSchemas, which is the smaller
+      # thing to say when it is all that is meant.
       def validations_empty? : Bool
-        @validations.empty?
+        to_schema.keys == ["required"]
       end
 
-      private def numeric(value : Int32 | Float64) : JSON::Any
-        case value
-        in Int32   then JSON::Any.new(value.to_i64)
-        in Float64 then JSON::Any.new(value)
-        end
+      private def branch_properties : Node
+        @validations.merge(@definition.properties)
+      end
+
+      private def branch_required : Array(String)
+        (@definition.required_properties + @required).uniq
       end
     end
 
-    # The block context for `given` — splits `requires`/`validates` onto the
-    # `then` builder and routes `otherwise { |o| ... }` to the `else` builder.
-    # Faithful port of `Conditionals::ConditionalContext`.
+    # What the block of `given` runs in: everything describes the then
+    # branch, and `otherwise` the else branch.
     class ConditionalContext
+      # :nodoc:
+      getter then_builder : ConditionalBuilder
+
       def initialize(@then_builder : ConditionalBuilder, @else_builder : ConditionalBuilder)
       end
 
-      def requires(*fields : String) : Nil
-        @then_builder.requires(*fields)
+      def otherwise(&) : Nil
+        with @else_builder yield @else_builder
       end
 
-      def validates(field : String, type : String? = nil, const : JSON::Any? = nil,
-                    "enum" enum_values : Array(JSON::Any)? = nil, not_value : JSON::Any? = nil,
-                    min_length : Int32? = nil, max_length : Int32? = nil,
-                    pattern : String? = nil, minimum : (Int32 | Float64)? = nil,
-                    maximum : (Int32 | Float64)? = nil) : Nil
-        @then_builder.validates(field, type: type, const: const, enum: enum_values,
-          not_value: not_value, min_length: min_length, max_length: max_length,
-          pattern: pattern, minimum: minimum, maximum: maximum)
+      def requires(*fields : String | Symbol) : Nil
+        @then_builder.requires(fields)
       end
 
-      def otherwise(&block : ConditionalBuilder ->) : Nil
-        block.call(@else_builder)
+      def validates(field : String | Symbol, **options) : Nil
+        @then_builder.validates(field, **options)
       end
     end
 
-    # Structural validator, ported from `validator.rb`. Operates on the produced
-    # `$defs` map and detects circular references via a 3-colour DFS.
+    # Everything else in a conditional is the ordinary schema DSL, evaluated
+    # against the branch's definition (`method_missing` in the gem).
     #
-    # Crystal divergence: the Ruby validator is constructed from the schema class
-    # and reads `@schema_class.definitions`; here it takes the already-produced
-    # `definitions` hash (`Hash(String, JSON::Any)`) directly so it has no back
-    # reference to class state.
+    # :nodoc:
+    macro delegate_dsl(target, prefix = "")
+      {% for method in TYPE_METHODS %}
+        def {{ prefix.id }}{{ method.id }}(*arguments, **options)
+          {{ target }}.{{ method.id }}(*arguments, **options)
+        end
+
+        def {{ prefix.id }}{{ method.id }}(*arguments, **options, &)
+          {{ target }}.{{ method.id }}(*arguments, **options) { |context| with context yield context }
+        end
+      {% end %}
+
+      {% for method in %w[title description default examples deprecated read_only write_only id anchor comment
+                         dynamic_anchor dynamic_ref vocabulary min_properties max_properties unevaluated_properties
+                         unevaluated_items additional_properties self_schema raw reference] %}
+        def {{ prefix.id }}{{ method.id }}(*arguments, **options)
+          {{ target }}.{{ method.id }}(*arguments, **options)
+        end
+      {% end %}
+
+      {% for method in %w[optional define keys_matching keys dependent given] %}
+        def {{ prefix.id }}{{ method.id }}(*arguments, **options, &)
+          {{ target }}.{{ method.id }}(*arguments, **options) { |context| with context yield context }
+        end
+      {% end %}
+    end
+
+    class ConditionalBuilder
+      Schema.delegate_dsl @definition
+    end
+
+    class ConditionalContext
+      Schema.delegate_dsl @then_builder.definition
+    end
+
+    # Checks that the definitions of a schema do not refer to each other in a
+    # circle.
     class Validator
-      enum Mark
+      private enum Mark
         White # unvisited
-        Gray  # on the current DFS path
-        Black # fully processed
+        Gray  # being processed
+        Black # processed
       end
 
-      def initialize(@definitions : Hash(String, JSON::Any))
+      def initialize(@definition : Definition)
       end
 
       def validate! : Nil
-        validate_circular_references!
-        # Future structural validations can be added here.
+        definitions = @definition.definitions
+        return if definitions.empty?
+
+        marks = {} of String => Mark
+        definitions.each_key do |node|
+          visit(node, definitions, marks) if marks.fetch(node, Mark::White).white?
+        end
       end
 
       def valid? : Bool
@@ -963,75 +936,168 @@ module CrystalLLM
         false
       end
 
-      private def validate_circular_references! : Nil
-        return if @definitions.empty?
-
-        marks = {} of String => Mark
-        @definitions.each_key do |node|
-          visit(node, marks) if marks.fetch(node, Mark::White).white?
-        end
-      end
-
-      private def visit(node : String, marks : Hash(String, Mark)) : Nil
+      private def visit(node : String, definitions : Node, marks : Hash(String, Mark)) : Nil
         mark = marks.fetch(node, Mark::White)
         return if mark.black?
         raise ValidationError.new("Circular reference detected involving '#{node}'") if mark.gray?
 
         marks[node] = Mark::Gray
-
-        if definition = @definitions[node]?
-          if (props = definition.as_h?) && (properties = props["properties"]?)
-            properties.as_h.each_value do |property|
-              extract_references(property).each do |adjacent|
-                visit(adjacent, marks)
-              end
-            end
-          end
-        end
-
+        # A definition is any schema, not only an object with properties, so
+        # the whole thing is searched for references.
+        extract_references(definitions[node]?).each { |adjacent| visit(adjacent, definitions, marks) }
         marks[node] = Mark::Black
       end
 
-      # Recursively collect the `$defs` names referenced by a property schema.
-      private def extract_references(property : JSON::Any) : Array(String)
+      private def extract_references(property : JSON::Any?) : Array(String)
         references = [] of String
-
-        if hash = property.as_h?
-          if ref = hash["$ref"]?
-            if ref_str = ref.as_s?
-              name = ref_str.split("/").last?
-              references << name if name && name != "#" && !name.empty?
-            end
+        if hash = property.try(&.as_h?)
+          if reference = hash["$ref"]?.try(&.as_s?)
+            reference.split("/").last?.try { |name| references << name }
           else
-            hash.each_value do |value|
-              references.concat(extract_references(value))
-            end
+            hash.each_value { |value| references.concat(extract_references(value)) }
           end
-        elsif arr = property.as_a?
-          arr.each do |item|
-            references.concat(extract_references(item))
-          end
+        elsif array = property.try(&.as_a?)
+          array.each { |item| references.concat(extract_references(item)) }
         end
-
         references
       end
     end
 
-    # --- Errors (ported from ruby_llm/schema/errors.rb) ----------------------
+    # --- The class-level DSL ---------------------------------------------------
 
-    # Base error for schema problems.
-    class Error < Exception; end
+    @@definition = Definition.new
 
-    # Raised when an invalid array element type is requested.
-    class InvalidArrayTypeError < Error; end
+    macro inherited
+      @@definition = ::CrystalLLM::Schema::Definition.new
+    end
 
-    # Raised when an invalid object type is requested.
-    class InvalidObjectTypeError < Error; end
+    # What this schema class declares.
+    def self.definition : Definition
+      @@definition
+    end
 
-    # Raised when a schema definition is malformed.
-    class InvalidSchemaError < Error; end
+    Schema.delegate_dsl definition, "self."
 
-    # Raised when runtime validation fails (see `Validator`, e.g. a circular `$ref`).
-    class ValidationError < Error; end
+    # Sets the name the document is titled with, or returns it: the class
+    # name unless one was set.
+    def self.name(name : String | Symbol) : String
+      definition.name(name)
+    end
+
+    # :ditto:
+    def self.name : String
+      definition.schema_name || super
+    end
+
+    def self.properties : Node
+      definition.properties
+    end
+
+    def self.required_properties : Array(String)
+      definition.required_properties
+    end
+
+    def self.definitions : Node
+      definition.definitions
+    end
+
+    def self.annotations : Node
+      definition.annotations
+    end
+
+    def self.core_keywords : Node
+      definition.core_keywords
+    end
+
+    def self.object_keywords : Node
+      definition.object_keywords
+    end
+
+    def self.conditions : Array(Node)
+      definition.conditions
+    end
+
+    def self.dependencies : Hash(String, ConditionalBuilder)
+      definition.dependencies
+    end
+
+    def self.validate! : Nil
+      definition.validate!
+    end
+
+    def self.valid? : Bool
+      definition.valid?
+    end
+
+    # Builds a schema from a block written in the DSL, for a shape that is
+    # only known while the program runs (the gem's `Schema.create`, which
+    # returns a class, and its `schema` helper).
+    #
+    #     schema = CrystalLLM::Schema.build("person") do
+    #       string :name
+    #       integer :age, required: false
+    #     end
+    #     schema.to_json_schema
+    def self.build(name : String? = nil, *, description : String? = nil, &) : Schema
+      definition = Definition.new
+      with definition yield definition
+      Schema.new(definition, name || definition.schema_name || "Schema", description)
+    end
+
+    # --- Instances (schematist's JsonOutput) -----------------------------------
+
+    # What the schema declares.
+    getter definition : Definition
+
+    # The name the document is titled with.
+    getter name : String
+
+    # The description given to this instance, which wins over the class's.
+    getter instance_description : String?
+
+    def initialize(name : String? = nil, *, description : String? = nil)
+      @definition = self.class.definition
+      @name = name || self.class.name
+      @instance_description = description
+    end
+
+    # :nodoc:
+    protected def initialize(@definition : Definition, @name : String, @instance_description : String?)
+    end
+
+    def validate! : Nil
+      @definition.validate!
+    end
+
+    def valid? : Bool
+      @definition.valid?
+    end
+
+    # A Draft 2020-12 JSON Schema document, ready for any JSON Schema
+    # validator.
+    def to_json_schema : Node
+      validate!
+
+      document = Builders.schema_for(@definition)
+      document["$defs"] = JSON::Any.new(@definition.definitions.dup) unless @definition.definitions.empty?
+
+      class_description = document.delete("description")
+      title = document.delete("title")
+      header = Node{"$schema" => JSON::Any.new(DRAFT_2020_12), "title" => title || JSON::Any.new(@name)}
+      if description = @instance_description
+        header["description"] = JSON::Any.new(description)
+      elsif class_description
+        header["description"] = class_description
+      end
+      header.merge(document)
+    end
+
+    def to_json(*_arguments) : String
+      to_json_schema.to_pretty_json
+    end
+
+    def to_json(json : JSON::Builder) : Nil
+      to_json_schema.to_json(json)
+    end
   end
 end

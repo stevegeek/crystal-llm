@@ -118,6 +118,10 @@ module CrystalLLM
     # A file given to an operation.
     alias FileSource = Attachment | Attachment::Source
 
+    # The timestamp granularities a transcription asks for: one ("word"), or
+    # several where the provider takes them.
+    alias Timestamps = String | Symbol | Array(String) | Array(Symbol) | Nil
+
     # The Provider this protocol talks through.
     getter provider : Provider
 
@@ -310,7 +314,8 @@ module CrystalLLM
       not_implemented("video_job_url")
     end
 
-    def parse_video_job_status(response : Transport::Response, *, job : VideoJob) : VideoJob
+    # Reads the state a poll of *job* reports.
+    def parse_video_job_status(response : Transport::Response, *, job : VideoJob) : VideoJob::State
       not_implemented("parse_video_job_status")
     end
 
@@ -891,7 +896,7 @@ module CrystalLLM
       attachment
     end
 
-    def refresh_video_job(job : VideoJob) : VideoJob
+    def refresh_video_job(job : VideoJob) : VideoJob::State
       unsupported_operation("refresh_video_job") do
         parse_video_job_status @connection.get(video_job_url(job)), job: job
       end
@@ -941,7 +946,7 @@ module CrystalLLM
 
     # Returns the provider options that ask for *timestamps*, to merge under
     # the caller's own. The default takes none.
-    def render_transcription_options(*, timestamps : String | Symbol | Nil, format : String? = nil,
+    def render_transcription_options(*, timestamps : Timestamps, format : String? = nil,
                                      streaming : Bool = false) : Payload
       return Payload.new if timestamps.nil?
 
@@ -1124,6 +1129,17 @@ module CrystalLLM
     end
 
     def find_research_job(id : String) : ResearchJob
+      raise Error.new("#{slug} doesn't support research")
+    end
+
+    # Fetches the state of a research job. *timeout* limits the request, in
+    # seconds.
+    def refresh_research_job(job : ResearchJob, *, timeout : Float64? = nil) : ResearchJob::State
+      raise Error.new("#{slug} doesn't support research")
+    end
+
+    # Asks the provider to cancel a research job and returns its state.
+    def cancel_research_job(job : ResearchJob, *, timeout : Float64? = nil) : ResearchJob::State
       raise Error.new("#{slug} doesn't support research")
     end
 

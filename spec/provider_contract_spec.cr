@@ -42,6 +42,7 @@ end
 # Ports spec/ruby_llm/provider_contract_spec.rb @ ruby_llm 2.2.3.
 describe CrystalLLM::Provider do
   it_behaves_like_a_provider FakeLLM::Provider
+  it_behaves_like_a_provider CrystalLLM::Providers::OpenAI
 
   it "keeps every operation in the protocol registry" do
     CrystalLLM::Provider.responds_to?(:batch_protocols).should be_false

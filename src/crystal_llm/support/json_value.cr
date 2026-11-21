@@ -55,6 +55,25 @@ module CrystalLLM
         value.try(&.as_h?)
       end
 
+      # Ruby's `Hash#dig` over wire data: follows String keys through objects
+      # and integer indexes through arrays, and is nil as soon as a step is
+      # missing, JSON null, or not a container (`JSON::Any#dig?` raises on the
+      # last).
+      #
+      #     JSONValue.dig?(data, "choices", 0, "message")
+      def dig?(value : JSON::Any | Hash(String, JSON::Any) | Nil, *path : String | Int) : JSON::Any?
+        current : JSON::Any? = value.is_a?(Hash) ? JSON::Any.new(value) : value
+        path.each do |step|
+          return nil unless current
+
+          current = case step
+                    in String then current.as_h?.try(&.[step]?)
+                    in Int    then current.as_a?.try(&.[step]?)
+                    end
+        end
+        presence(current)
+      end
+
       # Ruby truthiness: everything but nil and false.
       def truthy?(value : JSON::Any?) : Bool
         raw = value.try(&.raw)

@@ -1,56 +1,41 @@
-# ported from lib/ruby_llm/providers/openai/models.rb @ ruby_llm 1.16.0
-#
-# Divergences:
-# - `response.body` is a raw String (Crest); JSON.parse it here.
-# - `Time.at(created)` -> `Time.unix(created)`.
-# - Capabilities is a class (provider_completion.cr); the helper class is passed in.
-# - Model::Info is built via `.build` (the keyword native-value constructor); pricing
-#   arrives as a `Hash(String, JSON::Any)` and is wrapped in Pricing.
+# ported from lib/ruby_llm/providers/openai/models.rb @ ruby_llm 2.2.3
 require "json"
-require "../openai"
 
 module CrystalLLM
   module Providers
     class OpenAI < Provider
-      def models_url : String
-        "models"
-      end
+      # Provider-owned model catalog reconciliation.
+      module Models
+        SNAPSHOT_BASES = {
+          "gpt-3.5-turbo-0125"     => "gpt-3.5-turbo",
+          "gpt-3.5-turbo-1106"     => "gpt-3.5-turbo",
+          "gpt-4-0314"             => "gpt-4",
+          "gpt-4-0613"             => "gpt-4",
+          "gpt-4-turbo-2024-04-09" => "gpt-4-turbo",
+          "o1-2024-12-17"          => "o1",
+          "o3-mini-2025-01-31"     => "o3-mini",
+        }
 
-      def parse_list_models_response(response : Crest::Response, slug : String,
-                                     capabilities : CrystalLLM::Capabilities.class) : Array(Model::Info)
-        body = response.body
-        return [] of Model::Info if body.empty?
-
-        data = JSON.parse(body)
-        rows = data["data"]?.try(&.as_a?) || [] of JSON::Any
-
-        rows.compact_map do |row_any|
-          row = row_any.as_h? || next
-          model_id = row["id"]?.try(&.as_s?) || next
-
-          created_at = nil
-          if created = row["created"]?
-            if epoch = created.as_i64?
-              created_at = Time.unix(epoch)
-            end
+        def self.models_dev_alias(model_id : String, models_dev_by_key : Hash(String, Model),
+                                  provider_model : Model? = nil) : Model?
+          if base_id = SNAPSHOT_BASES[model_id]?
+            source = models_dev_by_key["openai:#{base_id}"]?
+            return snapshot_of(source, model_id) if source
           end
 
-          metadata = {
-            "object"   => row["object"]? || JSON::Any.new(nil),
-            "owned_by" => row["owned_by"]? || JSON::Any.new(nil),
-          } of String => JSON::Any
+          match = model_id.match(/\A(.+)-(\d{4}-\d{2}-\d{2})\z/)
+          return unless match
 
-          Model::Info.build(
-            id: model_id,
-            name: model_id,
-            provider: slug,
-            created_at: created_at,
-            context_window: capabilities.context_window_for(model_id),
-            max_output_tokens: capabilities.max_tokens_for(model_id),
-            capabilities: capabilities.critical_capabilities_for(model_id),
-            pricing: Model::Pricing.new(capabilities.pricing_for(model_id)),
-            metadata: metadata
-          )
+          source = models_dev_by_key["openai:#{match[1]}"]?
+          created_at = source.try(&.created_at)
+          return unless source && created_at
+          return unless created_at.to_s("%Y-%m-%d") == match[2]
+
+          snapshot_of(source, model_id)
+        end
+
+        private def self.snapshot_of(source : Model, model_id : String) : Model
+          Model.new(source.to_h.merge({"id" => JSON::Any.new(model_id)}))
         end
       end
     end

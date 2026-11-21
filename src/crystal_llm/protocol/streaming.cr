@@ -316,10 +316,12 @@ module CrystalLLM
         {500, "Failed to parse error: #{data}"}
       end
 
-      private def raise_stream_error(raw_data : String, parsed_data : JSON::Any, env : Transport::Env) : Nil
+      # *env* is nil for an error a provider reports in the body of a plain
+      # response, outside any stream.
+      private def raise_stream_error(raw_data : String, parsed_data : JSON::Any, env : Transport::Env?) : Nil
         status = parse_streaming_error(raw_data).try(&.[0])
         error_response = build_stream_error_response(parsed_data, env, status)
-        env.streaming_error_response = error_response
+        env.streaming_error_response = error_response if env
         Transport::ErrorMiddleware.parse_error(provider: self, response: error_response)
       end
 
@@ -330,13 +332,16 @@ module CrystalLLM
         log_body_debug { "#{error_message}: #{error.message}" }
       end
 
-      private def build_stream_error_response(parsed_data : JSON::Any, env : Transport::Env,
+      private def build_stream_error_response(parsed_data : JSON::Any, env : Transport::Env?,
                                               status : Int32?) : Transport::Response
-        env.merge(status: failed_http_status(env) || status || 500, body: parsed_data).response
+        error_status = failed_http_status(env) || status || 500
+        return Transport::Response.new(status: error_status, body: parsed_data) unless env
+
+        env.merge(status: error_status, body: parsed_data).response
       end
 
-      private def failed_http_status(env : Transport::Env) : Int32?
-        status = env.status
+      private def failed_http_status(env : Transport::Env?) : Int32?
+        status = env.try(&.status)
         status if status && status >= 400
       end
     end

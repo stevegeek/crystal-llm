@@ -70,11 +70,13 @@ module CrystalLLM
       # What an event payload may hold.
       #
       # TODO(2.0 port): extend this union as the types events carry are
-      # ported (Chat, Tool, Provider instances, operation results such as
-      # Embedding, ...).
+      # ported (Chat, Tool, Provider instances, ...). The results of the
+      # standalone operations are in it.
       alias Value = String | Int32 | Int64 | Float64 | Bool | Nil | JSON::Any | Array(String) |
                     Hash(String, JSON::Any) | Tokens | Cost | Model | Accounting::Usage::Owner | Exception |
-                    Message | Array(Message) | ToolCall | ToolCall::Collection
+                    Message | Array(Message) | ToolCall | ToolCall::Collection | Embedding | Moderation | Image |
+                    Array(Image) | Video | VideoJob | Speech | Transcription | OCR | Rerank | Judgment | Tokenization |
+                    Tool
 
       # An event payload. The block given to `instrument` may add to it.
       alias Payload = Hash(String, Value)

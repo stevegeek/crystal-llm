@@ -1,0 +1,75 @@
+# ported from lib/ruby_llm/chat/tool_search.rb @ ruby_llm 2.2.3
+module CrystalLLM
+  class Chat
+    # Deferred tool registration and the tool set rendered for the request.
+    # A provider with tool search of its own gets every tool, the deferred
+    # ones marked. Any other gets the tools that are not deferred, a
+    # `tool_search` tool, and the deferred tools the conversation has loaded
+    # with it or called, in the order it first did, so every request repeats
+    # the one before it and adds to its end.
+    #
+    # A Chat mixin: besides its own methods it reads these members of the
+    # class that includes it.
+    #
+    # - `tools : Hash(String, Tool)`, the chat's tools by qualified name
+    # - `deferred_tools : Hash(String, Tool)`, the ones of them that wait
+    #   for tool search (`Chat#deferred_tools`)
+    # - `messages : Array(Message)`, the transcript
+    # - `@tool_deferrals : Hash(String, Bool)`, whether each tool, by
+    #   qualified name, was registered as deferred
+    # - `@provider : Provider`, `@model : Model`, and
+    #   `@protocol : String | Symbol | Nil`, the protocol the chat asked for
+    #
+    # :nodoc:
+    module ToolSearch
+      @tool_search_tool : Tools::Search? = nil
+
+      # TODO(2.0 port): needs MCP — ruby_llm also names the tools of the
+      # chat's MCP servers here: for each `server` of `mcp`, every tool of
+      # `MCP::Outages.tools(server)` is deferred when
+      # `@mcp_deferrals[server.name]` says so, or when it is nil and
+      # `server.defers?(tool)`.
+      private def deferred_tool_names : Array(String)
+        @tool_deferrals.compact_map { |name, deferred| name if deferred }
+      end
+
+      private def request_tools : Hash(String, Tool)
+        deferred = deferred_tool_names
+        return searched_request_tools(deferred) if searching_tools_here?(deferred)
+
+        tools.to_h { |name, tool| {name, deferred.includes?(name) ? Tool::Deferred.new(tool).as(Tool) : tool} }
+      end
+
+      private def searched_request_tools(deferred : Array(String)) : Hash(String, Tool)
+        all = tools
+        loaded = loaded_tool_names(deferred).select { |name| all.has_key?(name) }
+        requested = all.reject { |name, _| deferred.includes?(name) }
+        loaded.each { |name| requested[name] = all[name] }
+        requested
+      end
+
+      private def tool_search_tool : Tools::Search?
+        return nil unless searching_tools_here?(deferred_tool_names)
+
+        @tool_search_tool ||= Tools::Search.new(-> { deferred_tools })
+      end
+
+      private def searching_tools_here?(deferred : Array(String)) : Bool
+        !deferred.empty? && !@provider.tool_search?(@model, protocol: @protocol)
+      end
+
+      private def loaded_tool_names(deferred : Array(String)) : Array(String)
+        results = {} of String? => String?
+        messages.each { |message| results[message.tool_call_id] = message.content if message.tool_result? }
+        calls = messages.select(&.tool_call?).flat_map(&.tool_calls.values)
+        calls.flat_map { |tool_call| names_loaded_by(tool_call, results) }.uniq & deferred
+      end
+
+      private def names_loaded_by(tool_call : ToolCall, results : Hash(String?, String?)) : Array(String)
+        return [tool_call.qualified_name] unless tool_call.qualified_name == Tools::Search.tool_name
+
+        Tools::Search.loaded_names(results[tool_call.id]?)
+      end
+    end
+  end
+end

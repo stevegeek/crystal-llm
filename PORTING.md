@@ -24,9 +24,9 @@ complete the tree is in transition:
   `spec_legacy/`; a spec moves back when its subject is ported. The re-port is
   done when `spec_legacy/` is empty.
 - `src/crystal_llm/forward_declarations.cr` is temporary: it declares the least
-  of each type that ported code names and a later stage ports (Tool, Context,
-  the operation results such as Embedding and Image, `Batch::Result`). The real
-  file replaces its declaration: delete the declaration in the same change.
+  of each type that ported code names and a later stage ports (Context,
+  Chat). The real file replaces its declaration: delete the declaration in
+  the same change.
 - `# TODO(2.0 port): needs <Type> — <what ruby_llm does>` marks every place that
   waits on an unported type. `grep -rn "TODO(2.0 port)" src` lists them.
 - The shard version stays `1.16.0` until the public surface matches 2.2.3.
@@ -42,6 +42,10 @@ The value layer is ported too: `message`, `chunk`, `thinking`, `citation`,
 and `request_shape` + `request_shape/*`. ruby_llm 2.x deleted `Content` and
 `Content::Raw` (message content is a String, files are `Message#attachments`), so
 `content.cr` is gone.
+
+Tools are ported as well: `tool`, `tools/search`, `question`,
+`input_required_error`, `support/rescuable`, the `chat/tool_*` files, and
+`schema` (see "Tools, questions, and schemas").
 
 ### Conventions the 2.x port adds
 
@@ -358,8 +362,12 @@ Nil`) and give argument text as `arguments: "<text>"`, which
 `parse_request_shape(payload) : RequestShape?` with the `shape_*` helpers of
 `Protocol::RequestShapes` (kinds, speakers, and rules are Strings).
 
-**Tools.** Until `tool.rb` is ported, Protocol relies on `Tool#name`,
-`#namespace`, `#qualified_name`, and `Tool::Flattened.wrap(tool)`. Provider
+**Tools.** A protocol renders a tool from `tool.name`, `#description`,
+`#parameters_schema` (a `Hash(String, JSON::Any)?`: ruby_llm's `||` fallback
+stays), `#provider_options`, `#namespace`, `#namespace_description`, and
+`#qualified_name`; `Tool::Flattened.wrap(tool)` answers as the tool under its
+qualified name, and `tool.is_a?(Tool::Deferred)` marks one that waits for the
+provider's tool search. See "Tools, questions, and schemas" below. Provider
 tools (`with_provider_tools`) are `Tools::ProviderTools::Entry` hashes; a
 protocol that supports them returns its alias table from `server_tool_aliases`.
 
@@ -387,6 +395,284 @@ objects parsed from the canned reply. `crystal build --no-codegen` only checks
 code something calls, so specs are what compile a protocol: call every
 operation and every hook.
 
+**OpenAI-compatible providers** (`protocols/chat_completions` +
+`chat_completions/*`, `providers/openai` + `openai/*`) are ported.
+`spec/support/openai_provider.cr` is their spec helper (`OpenAISpec`). A
+provider on this wire format follows `providers/openai.cr`, and where its
+dialect differs it subclasses the protocol:
+
+```crystal
+class CrystalLLM::Providers::Acme < CrystalLLM::Provider
+  class ChatCompletions < Protocols::ChatCompletions
+    include Providers::Acme::Chat # the provider's mixins, as upstream
+
+    private def max_output_tokens_field(model : Model) : String
+      "max_tokens"
+    end
+  end
+
+  protocol :chat_completions, Acme::ChatCompletions
+end
+```
+
+- Inside `ChatCompletions` and its subclasses the names `Chat`, `Models`,
+  `Moderation`, `Rerank`, `Speech`, `Tools`, and `Transcription` are its
+  mixins. Write the top-level types in full (`CrystalLLM::Speech`), and a
+  provider's own mixin too (`Providers::Acme::Chat`).
+- ruby_llm's `module_function` helpers are private methods of the protocol.
+  An override keeps the signature and the return type: the base's code is
+  compiled against every subclass, so a helper that returns another type in
+  one of them stops the base from compiling. `parse_completion_usage`
+  returns `Chat::Usage`; `render_message` a `Payload`; `render_content` a
+  `Media::Content` (a String, an Array of parts, or nil).
+- `Media`, `Tools`, `ContentFilters`, and the predicates of `Images` can
+  also be called on the module, as ruby_llm's providers do:
+  `Protocols::ChatCompletions::Media.render_parts(content, attachments) {
+  |attachment| ... }`. A provider restricts attachments by overriding
+  `render_content(content : String?, attachments : Array(Attachment) = [] of
+  Attachment) : Media::Content` and `supported_attachment?(attachment :
+  Attachment) : Bool`, passing `document_attachments: :none` and the like
+  to `Media`. Called on the module, `Media` sends an "original" image as
+  "high"; the protocol's own `render_content` asks the provider's
+  `original_image_detail?`.
+- Wire data is read with `Support::JSONValue.dig?(data, "choices", 0,
+  "message")` (nil for anything missing, unlike `JSON::Any#dig?`), and the
+  protocol's `truthy_value(value)` and `json_list(value)` stand for Ruby's
+  `value || other` and `Array(value)`.
+- An error a 2xx body reports is raised with `raise_stream_error(data.to_json,
+  data, nil)`, as upstream; `parse_streaming_error` maps its type or code to
+  a status.
+- An upload is built with `upload_form(provider_options, model: model, file:
+  file_part, ...)`, which leaves out nil fields. Assign into a
+  `Transport::Multipart::Form`; `merge` returns a Hash of another type.
+- Read a private helper in a spec through a seam (`render_payload`,
+  `parse_completion_body`, `build_chunk`), or through a private subclass in
+  the spec file that calls it.
+
+**The Responses family** (`protocols/responses` + `responses/*`,
+`protocols/files`, `protocols/openai/{files,batches,decisions}`,
+`providers/openai/responses`) is ported, and shows the patterns a protocol
+built on another one follows:
+
+- A protocol that subclasses a ported one (`Responses < ChatCompletions`)
+  overrides its helpers with the same parameter and return types
+  (`ChatCompletions::Media::Content` and `Part`, `Hash(String, JSON::Any)` for
+  `tool_for`), because the parent's code is compiled for the subclass too. A
+  helper ruby_llm repeats word for word in the submodule is inherited instead.
+- Every submodule file reopens the class with its superclass
+  (`class Responses < ChatCompletions`), and the top file requires the parent,
+  then the submodules, then includes them.
+- A `module_function` helper another protocol calls on the module
+  (`Responses::Chat.parse_usage`, `Responses::Media.render_image`) is a `def
+  self.` on the module, and the instance method of that name delegates to it.
+- Rendered items and replayed raw items are both `JSON::Any` with String keys;
+  where ruby_llm tells them apart by Symbol and String keys, the port decides
+  before rendering (`Responses::Tools#namespace_searched_calls` works on the
+  messages).
+- A Files API subclasses `Protocols::Files` and overrides its private seams:
+  `files_url`, `render_upload_fields` (a `Transport::Multipart::Form`),
+  `upload_file_field`, `parse_upload_response`, `parse_file_response`,
+  `upload_headers`, and `file_headers`.
+- A batch module includes `Protocols::OpenAI::Batches` and defines
+  `batch_endpoint`, `validate_batch_requests!`, and
+  `parse_batch_completion_response(body)`; the batch file is named
+  `crystal_llm_batch.jsonl`.
+- `annotation` is a Crystal keyword: wire data of that name is read into a
+  variable called something else.
+
+### Standalone operations and their results
+
+Ported: `accounting/operation`, `embedding`, `embedding_request`, `moderation`,
+`image`, `video`, `video_job`, `speech`, `speech_chunk`, `transcription` +
+`transcription/{segment,wav_audio}`, `transcription_chunk`, `ocr`, `rerank`,
+`tokenization`, `cached_content`, `research_job`, `judgment`, `score`, `batch`,
+and, because they need them, `fallback` and `chat/tool_call_ids`. The
+module-level entry points (`CrystalLLM.embed`, `.paint`, `.transcribe`, ...)
+forward to the class-level ones (`Embedding.embed`, ...).
+
+- **Constructors keep ruby_llm's keywords** (`Embedding.new(vectors:, model:,
+  sparse_vectors:, input_tokens:, reported_cost:)`), so a protocol builds a
+  result as upstream does. A `raw:` or other provider value is stored as
+  `JSON::Any` and may be given as one, as a Hash, or as a NamedTuple; counts
+  take any integer.
+- **Bytes are `Bytes`** (`Image#to_blob`, `Speech#data`, `Video#data`,
+  `SpeechChunk#data`); the constructors also take a String holding them.
+- **An entry point's `provider_options:` and `metadata:`** take a NamedTuple
+  or a Hash (`provider_options: {speed: 1.5}`) and become
+  `Hash(String, JSON::Any)`.
+- **A streaming entry point takes a block or `on_chunk:`**
+  (`Speech.speak`, `Transcription.transcribe`).
+- **`Accounting::Operation(T)`** is generic in the result: `details:` and
+  `report:` are `Proc(Event, T, Nil)`, `default:` names the configuration
+  option (`:default_embedding_model`), and `run(**fields) { |provider,
+  model| ... }` takes a captured block. A result type an event carries must
+  be in `Support::Instrumentation::Value`.
+- **`Image.paint` has two forms**: without `count:` it returns an Image (the
+  first, when the provider sent several; Error when it sent none), with
+  `count:` an `Array(Image)`.
+- **Job states are structs.** What a protocol reads from a poll is a
+  `VideoJob::State` (`parse_video_job_status`, `refresh_video_job`) or a
+  `ResearchJob::State` (`refresh_research_job`, `cancel_research_job`),
+  where ruby_llm returns a Hash: `VideoJob::State.new(status: :completed,
+  raw: body, error: ..., reported_cost: ..., tokens: ...)`.
+- **Batches.** A request and a batch's description stay
+  `Hash(String, JSON::Any)` (keys in `batch.cr`'s header; a reported cost
+  travels as `Cost#to_h`); one answer is a `Batch::Result` (ruby_llm's
+  `[index, result, failure_status, billed]`). A batch module includes
+  `Batch::Helpers` and returns `parsed_batch_result(index, custom_id, body) {
+  ... }` or `Batch::Result.new(index:, failure_status: batch_failure(...))`.
+  `Configuration#batch_store` is a `Batch::Store`; a persistence record that
+  stands for a chat includes `Batch::ChatRecord`.
+- **Until `chat.rb` is ported**, `forward_declarations.cr` declares the `Chat`
+  that Batch and Fallback name, with the members Batch reads.
+- **Specs** drive the entry points through `spec/support/fake_operations.cr`:
+  `FakeOps.with_server(replies) { |requests| CrystalLLM.embed("Hi", model:
+  "embed-1", provider: :fakeops) }` speaks every operation, and
+  `FakeOps.record` returns an instrumenter that keeps each event.
+
+### Tools, questions, and schemas (`tool`, `tools/search`, `question`, `chat/tool_*`, `schema`)
+
+Ported: `tool`, `tools/search`, `question`, `input_required_error`,
+`support/rescuable`, `chat/tool_call_ids`, `chat/tool_call_state`,
+`chat/tool_concurrency`, `chat/tool_search`, `chat/tool_sequences`, and
+`schema` (the in-tree counterpart of the schematist gem).
+
+**Defining a tool** reads as in ruby_llm, with types on `execute`:
+
+```crystal
+class Weather < CrystalLLM::Tool
+  description "Gets current weather for a location"
+  parameter :units, description: "metric or imperial" # optional: describes an argument
+
+  def execute(latitude : Float64, longitude : Float64, units : String = "metric")
+    {temperature: 21.5, units: units} # any value: see Tool.result
+  end
+end
+
+Weather.new.call(latitude: 52.52, longitude: 13.405)     # keywords, or
+Weather.new.call(tool_call.arguments, tool_call: tool_call) # the Hash the model sent
+```
+
+- **The `execute` signature is read while compiling**, where ruby_llm reads
+  `method(:execute).parameters` at run time. `Tool#call` validates the
+  argument names as ruby_llm does (`{"error" => "Invalid tool arguments:
+  missing keyword: x"}`, `unknown keyword: y`), converts each JSON value to
+  the argument's type (`String`, integers, floats, `Bool`, `Array(T)`,
+  `Hash(String, T)`, enums, nilable types, unions, `JSON::Any`, anything with
+  `from_json`), and calls `execute`. A value of the wrong type is an
+  `Invalid tool arguments: <name> must be <type>` result (Crystal-only). An
+  argument without a restriction receives the `JSON::Any`.
+- **Inferred parameters carry the JSON Schema type of the Crystal type**
+  (ruby_llm infers "string" for every keyword; an untyped argument still is
+  one). A `parameter` declared without `type:` takes the type of the `execute`
+  argument of its name. `parameters` takes a schema Hash, a `Schema` class or
+  instance, or a block in the Schema DSL, and is authoritative as upstream.
+- `tool_call` is the reserved argument that receives the ToolCall. A Ruby
+  `**extra` is an argument restricted to `Tool::Rest`; a splat in `execute`
+  is a compile error that says so.
+- **Results**: `Tool.result(value)` normalizes what `execute` or a handler
+  returns into `ToolResult` (`String | JSON::Any | Attachment | SearchResults |
+  Array(Attachment | JSON::Any) | Tool::Halt`). Hashes, NamedTuples, numbers,
+  and nil become `JSON::Any`; an Array that holds an Attachment keeps its
+  parts. `Tool.split_result(result)` returns `{text, attachments}` for the
+  tool result message, raising ArgumentError for a mix that is not Strings and
+  Attachments, as upstream.
+- **`halt` raises** `Tool::HaltSignal` (Crystal has no `throw`); `Tool#call`,
+  and `Tool.halting { }` for a caller, turn it into the `Tool::Halt` result. A
+  tool must not rescue `Exception` around `halt`.
+- **`ask`** returns a `String?` (free text or `choices:`), `true`/nil (`url:`),
+  or a `Hash(String, JSON::Any)?` (a block of fields, in the Schema DSL).
+  Outside a chat it raises `InputRequiredError`, whose `to_h` is the state a
+  chat saves; `Tool#resume_call(state, arguments, tool_call:)` runs the call
+  again with the answers.
+- **`rescue_from`** (`Support::Rescuable`, shared with Agent and MCP) is a
+  macro: a block handler becomes a method of the class, a `with:` handler is
+  called with the exception or with nothing as it declares, class names given
+  as Strings resolve when the handlers are compiled (an unknown name never
+  matches), and the errors ruby_llm raises at declaration are compile errors.
+  `rescue_handler_for(exception, within:)` returns the handler's method name
+  or nil. `Tool#rescue_with_handler` returns a `ToolResult`.
+- Class-level declarations are copied to a subclass when it is defined
+  (`Tool.declarations`). `Tool::Deferred` and `Tool::Flattened` are Tools that
+  forward the tool surface to the tool they wrap (`#tool`).
+- `DynamicTool.new(name, description, schema) { |arguments| ... }` remains for
+  a tool whose shape is only known while the program runs. A tool whose
+  arguments are only known then (MCP) overrides `call`, `name`, `description`,
+  and `parameters_schema`.
+- Not ported yet, marked in `tool.cr`: Tasks (`Tool#resume`, `Tool#task`, the
+  "task" branch of `resume_call`) and `MCP::Result` results.
+
+**Schemas.** ruby_llm 2.x dropped its schema DSL for the schematist gem. There
+is no such shard, so `src/crystal_llm/schema.cr` is `CrystalLLM::Schema`, a
+port of schematist 1.1.0, and the one way to describe a schema: tool
+`parameters`, the fields of `Tool#ask`, and `Chat#with_schema`.
+
+```crystal
+class PersonSchema < CrystalLLM::Schema
+  string :name, description: "Full name"
+  integer :age, required: false
+  object :address do
+    string :city
+  end
+  array :tags, of: :string
+end
+
+PersonSchema.new.to_json_schema                   # a Draft 2020-12 document
+CrystalLLM::Schema.build { string :city }         # at run time (schematist's Schema.create)
+```
+
+- Blocks run with the object they describe as their receiver (`with ... yield`),
+  so nested blocks read as in Ruby; the object is also the block's parameter.
+- `to_json_schema` returns the schematist document (`$schema`, `title`, then
+  the schema itself: no `{name, description, schema}` envelope and no `strict`
+  key, which the 1.16.0 port emitted). `Tool::SchemaDefinition` strips
+  `$schema` and `title` for tool parameters, as upstream.
+- `with_schema` (Chat) should take what upstream takes: a `Hash(String,
+  JSON::Any)`, a `Schema` class or instance, or anything with `to_json_schema`.
+- Not ported from schematist: values given as Procs that are resolved for each
+  instance, and the deprecation warning of `object reference:` (it is accepted
+  as `of:`).
+
+**What Chat provides.** The pieces above name the smallest contracts they need
+from the chat, which is ported after them:
+
+- `Question::Conversation` (include it in Chat): `answer(question : Question,
+  value : JSON::Any?, values : Hash(String, JSON::Any))`, `decline(question :
+  Question, note : JSON::Any?)`, `approve(question : Question, *, remember :
+  Bool)`. `Question#answer(value = nil, **values)` converts its arguments and
+  calls these; `Chat#answer(question_or_id, value = nil, **values)` is the
+  public form on top.
+- `Chat::ToolSequences` and `Chat::ToolSearch` are modules of private methods.
+  Their headers list the members they read: `tools`, `deferred_tools`,
+  `messages`, `@provider`, `@model`, `@protocol`, `@tool_deferrals`,
+  `input_pending?(call)`, and `execution_decision(call)`.
+- Running a call, as `Chat#invoke_tool` and `Chat#rescuing_tool` do upstream
+  (`spec/support/tool_helpers.cr` has it whole):
+
+  ```crystal
+  result = Tool.asking(tool, input) do
+    Tool.halting do
+      begin
+        input ? tool.resume_call(input, arguments, tool_call: tool_call) : tool.call(arguments, tool_call: tool_call)
+      rescue error : InputRequiredError | CancelledError | Tool::HaltSignal
+        raise error
+      rescue error : Exception
+        tool.rescue_with_handler(error)
+      end
+    end
+  end
+  ```
+
+  `InputRequiredError#to_h` is the input to save for the paused call.
+- `Chat::ToolConcurrency.run("fibers", tool_calls, exclusive:, paused:,
+  workers:, on_result:, config:) { |tool_call| ... }` is generic over what the
+  block returns, returns `Array({ToolCall, T}?)` (nil for a call whose round
+  never ran), and raises ArgumentError for a mode that is not "fibers" (ruby_llm
+  returns nil). Each call runs with the caller's `Support::FiberStorage`.
+- `Chat::ToolCallState` keys by `ToolCall#id`; inputs are `Hash(String,
+  JSON::Any)`, decline notes `JSON::Any`, and a remembered identity is
+  `{namespace, name}`. `dup` copies it for a copy of the chat.
+
 ## Versioning policy
 
 - **At parity: adopt matching version numbers.** Once the public surface matches a
@@ -410,7 +696,8 @@ operation and every hook.
 ## Key Crystal divergences
 
 See `docs/specs/2026-06-04-crystal-llm-port-design.md` §11 for the full list. In short:
-explicit `param` macro for tools (no runtime signature inference); `ToolResult`
+tool arguments read from the `execute` signature while compiling (1.16.0 used an
+explicit `param` macro; see "Tools, questions, and schemas"); `ToolResult`
 union return; `JSON::Any` on the wire (`alias JSONData = Hash(String, JSON::Any)`);
 typed `with_schema(T)`/`ask_as` + `DynamicTool` escape hatches; explicit-context
 Agent API; symbols-as-runtime-data → `String`/enum. The standard library's HTTP

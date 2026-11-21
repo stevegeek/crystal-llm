@@ -72,7 +72,7 @@ class ProviderSpecOps < CrystalLLM::Protocol
                provider_options : Payload = Payload.new) : CrystalLLM::Moderation
     ProviderSpecLog.record(self, "moderate", input: input, model: model, with: sources,
       provider_options: provider_options)
-    CrystalLLM::Moderation.new(id: "modr_1", model: model)
+    CrystalLLM::Moderation.new(id: "modr_1", model: model, results: [] of CrystalLLM::Moderation::Result)
   end
 
   def paint(prompt : String, *, model : String?, size : String?, count : Int32? = nil, with sources = nil,
@@ -92,7 +92,7 @@ class ProviderSpecOps < CrystalLLM::Protocol
 
   def find_video_job(id : String, *, model : String?) : CrystalLLM::VideoJob
     ProviderSpecLog.record(self, "find_video_job", id: id, model: model)
-    CrystalLLM::VideoJob.new(id: id, protocol: self, model: model, status: "succeeded")
+    CrystalLLM::VideoJob.new(id: id, protocol: self, model: model, status: "completed")
   end
 
   def speak(input : String, *, model : String?, voice : String?, format : String?,
@@ -127,21 +127,21 @@ class ProviderSpecOps < CrystalLLM::Protocol
           provider_options : Payload = Payload.new) : CrystalLLM::OCR
     ProviderSpecLog.record(self, "ocr", file: file.to_s, model: model, pages: pages,
       provider_options: provider_options)
-    CrystalLLM::OCR.new(model: model)
+    CrystalLLM::OCR.new(pages: nil, model: model)
   end
 
   def rerank(query : String, documents : Array(String), *, model : String?, top_n : Int32? = nil,
              provider_options : Payload = Payload.new) : CrystalLLM::Rerank
     ProviderSpecLog.record(self, "rerank", query: query, documents: documents, model: model, top_n: top_n,
       provider_options: provider_options)
-    CrystalLLM::Rerank.new(model: model)
+    CrystalLLM::Rerank.new(results: [] of CrystalLLM::Rerank::Result, model: model)
   end
 
   def judge(input : JSON::Any | String | Nil, *, questions : Payload, model : String?, with sources = nil,
             provider_options : Payload = Payload.new) : CrystalLLM::Judgment
     ProviderSpecLog.record(self, "judge", input: input, questions: questions, model: model, with: sources,
       provider_options: provider_options)
-    CrystalLLM::Judgment.new(model: model)
+    CrystalLLM::Judgment.new(answers: {} of String => CrystalLLM::Judgment::Answer, model: model)
   end
 
   def cache_content(content : String?, *, model : String?, ttl : CrystalLLM::Message::CacheTTL? = nil,
@@ -177,12 +177,12 @@ class ProviderSpecResearch < CrystalLLM::Protocol
                           provider_options : Payload = Payload.new) : CrystalLLM::ResearchJob
     ProviderSpecLog.record(self, "create_research_job", prompt: prompt, agent: agent, with: sources,
       provider_tools: provider_tools.try(&.size), provider_options: provider_options)
-    CrystalLLM::ResearchJob.new(id: "research_1")
+    CrystalLLM::ResearchJob.new(id: "research_1", provider: slug, agent: agent, protocol: self, status: "pending")
   end
 
   def find_research_job(id : String) : CrystalLLM::ResearchJob
     ProviderSpecLog.record(self, "find_research_job", id: id)
-    CrystalLLM::ResearchJob.new(id: id)
+    CrystalLLM::ResearchJob.new(id: id, provider: slug, agent: nil, protocol: self, status: "pending")
   end
 end
 
@@ -1446,7 +1446,7 @@ describe CrystalLLM::Provider do
       provider.animate_later(nil, model: model).id.should eq("video_1")
       found = provider.find_video_job("video_9", model: model)
 
-      found.status.should eq("succeeded")
+      found.status.should eq("completed")
       last_call.arguments.should eq(%(id: "video_9", model: "op-1"))
       ProviderSpecLog.requests.map(&.operation).uniq!.should eq(["animate"])
     end

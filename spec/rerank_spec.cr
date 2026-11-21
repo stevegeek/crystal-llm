@@ -1,0 +1,58 @@
+require "./spec_helper"
+require "./support/fake_operations"
+
+describe CrystalLLM::Rerank do
+  it "orders documents by relevance and resolves them from the request" do
+    reply = FakeLLM.json({model: "rerank-1", results: [{index: 1, score: 0.9}, {index: 0, score: 0.2}],
+                          usage: {input: 12, search_units: 1, cost: 0.002}})
+    FakeOps.with_server(reply) do |requests|
+      rerank = CrystalLLM.rerank("What is the capital of the United States?",
+        ["Carson City is the capital city of the American state of Nevada.",
+         "Washington, D.C. is the capital of the United States. It is a federal district."],
+        model: "rerank-1", provider: :fakeops)
+
+      rerank.results.first.document.to_s.should contain("Washington")
+      (rerank.results.first.score > rerank.results.last.score).should be_true
+      rerank.results.map(&.index).should eq([1, 0])
+      rerank.model.should eq("rerank-1")
+      rerank.raw.try(&.["model"]).should eq("rerank-1")
+      {rerank.tokens.input, rerank.tokens.search_units, rerank.tokens.reported_cost}.should eq({12, 1, 0.002})
+      rerank.cost.total.should eq(0.002)
+      rerank.crystal_llm_usage_entries.map(&.operation).should eq(["rerank"])
+      rerank.inspect.should eq(%(#<CrystalLLM::Rerank model: "rerank-1", results: 2>))
+      {requests.first.method, requests.first.resource}.should eq({"POST", "/v1/rerank"})
+    end
+  end
+
+  it "limits results with top_n and passes provider options" do
+    FakeOps.with_server(FakeLLM.json({results: [{index: 0, score: 0.9}, {index: 2, score: 0.8}]})) do |requests|
+      rerank = CrystalLLM::Rerank.rerank("ruby",
+        ["Ruby is a programming language", "Paris is in France", "Rails is a Ruby framework"],
+        model: "rerank-1", provider: :fakeops, top_n: 2, provider_options: {return_documents: false})
+
+      rerank.results.size.should eq(2)
+      FakeOps.body(requests.first).should eq(JSON.parse(%({"model": "rerank-1", "query": "ruby",
+        "documents": ["Ruby is a programming language", "Paris is in France", "Rails is a Ruby framework"],
+        "top_n": 2, "return_documents": false})))
+    end
+  end
+
+  it "raises clearly for providers without a rerank endpoint" do
+    FakeLLM.register
+    CrystalLLM.config.fake_api_key = "fake-key"
+
+    expect_raises(CrystalLLM::Error, /doesn't support reranking/) do
+      CrystalLLM.rerank("query", ["doc"], model: "fake-1", provider: :fake, assume_model_exists: true)
+    end
+  end
+
+  it "reports the usage it was built with" do
+    result = CrystalLLM::Rerank::Result.new(index: 1, document: "doc", score: 1)
+    rerank = CrystalLLM::Rerank.new(results: [result], model: "an-unknown-rerank-model", input_tokens: 3,
+      search_units: 2, reported_cost: 0.5)
+
+    rerank.results.should eq([CrystalLLM::Rerank::Result.new(index: 1, document: "doc", score: 1.0)])
+    {rerank.tokens.input, rerank.tokens.search_units, rerank.cost.total}.should eq({3, 2, 0.5})
+    CrystalLLM::Rerank.new(results: [result], model: "an-unknown-rerank-model").cost.total.should be_nil
+  end
+end

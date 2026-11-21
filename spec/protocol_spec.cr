@@ -17,7 +17,8 @@ private class ProtocolSpecFull < FakeLLM::Chat
   end
 
   def parse_moderation_response(response : CrystalLLM::Transport::Response, *, model : String?) : CrystalLLM::Moderation
-    CrystalLLM::Moderation.new(id: response.body["id"]?.try(&.as_s?), model: model)
+    CrystalLLM::Moderation.new(id: response.body["id"]?.try(&.as_s?), model: model,
+      results: [] of CrystalLLM::Moderation::Result)
   end
 
   def render_image_payload(prompt : String, *, model : String?, size : String?, count : Int32? = nil,
@@ -65,9 +66,8 @@ private class ProtocolSpecFull < FakeLLM::Chat
   end
 
   def parse_video_job_status(response : CrystalLLM::Transport::Response, *,
-                             job : CrystalLLM::VideoJob) : CrystalLLM::VideoJob
-    CrystalLLM::VideoJob.new(id: job.id, protocol: self, model: job.model, status: response.body["status"].as_s,
-      duration: job.duration, resolution: job.resolution)
+                             job : CrystalLLM::VideoJob) : CrystalLLM::VideoJob::State
+    CrystalLLM::VideoJob::State.new(status: response.body["status"].as_s, raw: response.body)
   end
 
   def download_video(job : CrystalLLM::VideoJob) : CrystalLLM::Video
@@ -125,7 +125,7 @@ private class ProtocolSpecFull < FakeLLM::Chat
   end
 
   def parse_ocr_response(response : CrystalLLM::Transport::Response, *, model : String?) : CrystalLLM::OCR
-    CrystalLLM::OCR.new(model: response.body["model"]?.try(&.as_s?) || model)
+    CrystalLLM::OCR.new(pages: response.body["pages"]?, model: response.body["model"]?.try(&.as_s?) || model)
   end
 
   def render_rerank_payload(query : String, documents : Array(String), *, model : String?, top_n : Int32? = nil,
@@ -139,7 +139,7 @@ private class ProtocolSpecFull < FakeLLM::Chat
 
   def parse_rerank_response(response : CrystalLLM::Transport::Response, *, model : String?,
                             documents : Array(String) = [] of String) : CrystalLLM::Rerank
-    CrystalLLM::Rerank.new(model: "#{model}:#{documents.size}")
+    CrystalLLM::Rerank.new(results: [] of CrystalLLM::Rerank::Result, model: "#{model}:#{documents.size}")
   end
 
   def render_judgment_payload(input : JSON::Any | String | Nil, *, questions : Payload, model : String?,
@@ -155,7 +155,8 @@ private class ProtocolSpecFull < FakeLLM::Chat
 
   def parse_judgment_response(response : CrystalLLM::Transport::Response, *,
                               questions : Payload) : CrystalLLM::Judgment
-    CrystalLLM::Judgment.new(model: "#{response.body["model"].as_s}:#{questions.keys.join(",")}")
+    CrystalLLM::Judgment.new(answers: {} of String => CrystalLLM::Judgment::Answer,
+      model: "#{response.body["model"].as_s}:#{questions.keys.join(",")}")
   end
 
   def render_tokenization_payload(text : String, *, model : String?) : Payload
@@ -1552,7 +1553,6 @@ describe CrystalLLM::Protocol do
 
         {job.id, job.model, job.status, job.duration, job.resolution}
           .should eq({"video_1", "fake-video", "queued", 8_i64, "720p"})
-        job.protocol.should be(protocol)
         {requests.first.method, requests.first.resource}.should eq({"POST", "/v1/videos"})
         body(requests.first).should eq(JSON.parse(%({"model": "fake-video", "prompt": "a ruby spinning",
           "duration": "8s", "resolution": "720p", "seed": 7})))
@@ -1684,8 +1684,7 @@ describe CrystalLLM::Protocol do
 
         refreshed = protocol.refresh_video_job(job)
 
-        {refreshed.id, refreshed.status, refreshed.model, refreshed.duration}
-          .should eq({"video_1", "completed", "fake-video", 8_i64})
+        {refreshed.status, refreshed.raw}.should eq({"completed", JSON.parse(%({"status": "completed"}))})
         {requests.first.method, requests.first.resource}.should eq({"GET", "/v1/videos/video_1"})
         job.status.should eq("pending")
       end
@@ -1705,7 +1704,7 @@ describe CrystalLLM::Protocol do
         protocol = ProtocolSpecFull.new(provider)
         video = protocol.download_video(CrystalLLM::VideoJob.new(id: "video_1", protocol: protocol))
 
-        video.to_blob.should eq("mp4 bytes")
+        String.new(video.to_blob).should eq("mp4 bytes")
         requests.first.resource.should eq("/v1/videos/video_1/content")
       end
     end
