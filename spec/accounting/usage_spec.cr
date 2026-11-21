@@ -9,6 +9,7 @@ private def priced_model(id = "priced", provider = "alpha") : CrystalLLM::Model
 end
 
 private def tracker(operation = "chat", model : CrystalLLM::Model? = priced_model, **options) : Usage::Tracker
+  CrystalLLM.config.spec_alpha_api_key ||= "test-key"
   Usage::Tracker.new(**options, operation: operation, provider: SpecAlphaProvider.new(CrystalLLM.config),
     model: model, config: CrystalLLM.config)
 end

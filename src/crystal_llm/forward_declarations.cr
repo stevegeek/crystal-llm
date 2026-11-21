@@ -1,354 +1,249 @@
-# TODO(2.0 port): TEMPORARY FILE. Delete it when `provider.rb` is ported;
-# `spec_legacy/` empty means this file is gone.
+# TODO(2.0 port): TEMPORARY FILE. Each declaration below goes away when the
+# file named beside it is ported; `spec_legacy/` empty means this file is gone.
 #
-# The data and value layers (Model, Models, Cost, Accounting::Usage, Message,
-# Thinking) call into Provider, which is ported in a later stage. This file
-# declares the part of it they call, so the layers compile and can be
-# specified. Everything here is reopenable and is meant to be MOVED into the
-# real file, not kept beside it.
+# Provider and Protocol are ported, and their signatures name types that are
+# ported in later stages: Tool, the standalone operation results, and the
+# batch result. This file declares the least of each that Protocol itself
+# reads, so the base compiles and can be specified. Everything here is
+# reopenable: the real file REPLACES the declaration (delete it here in the
+# same change), keeping the members listed, which Protocol relies on.
 require "json"
 
 module CrystalLLM
-  # TODO(2.0 port): needs Provider — a partial port of the CLASS-LEVEL registry
-  # of lib/ruby_llm/provider.rb @ 2.2.3, limited to what Model, Models, Cost,
-  # Accounting::Usage, Message, and Thinking call. When provider.rb is ported,
-  # move these definitions there and finish them:
-  #
-  # - `Provider#initialize` must also run `ensure_configured!` and build the
-  #   `Transport::Connection`.
-  # - `Provider#list_models` must delegate to `listing_protocol.list_models`.
-  # - `Provider.register` must also declare the provider's configuration
-  #   options plus a `<slug>_protocol` option (in this shard: the provider file
-  #   reopens `Configuration` and declares them with `option`).
-  # - `Provider.answer_text` and `Provider.web_sources` must ask the
-  #   provider's protocols (see the notes on them below).
-  # - `configuration_options`, `protocol`/`protocols`, and the rest of the
-  #   class and instance surface are not declared here at all.
-  class Provider
-    # A provider's narrow model-capability augmenter. ruby_llm duck-types it
-    # (a module answering `augment(capabilities, model_id:, modalities:)`); a
-    # Crystal augmenter is a module that `extend`s this one.
-    module CapabilityAugmenter
-      abstract def augment(capabilities : Array(String), *, model_id : String?,
-                           modalities : Hash(String, JSON::Any)) : Array(String)
+  # TODO(2.0 port): needs Tool (tool.rb). Protocol reads `name`, `namespace`,
+  # and `qualified_name`, and wraps a namespaced tool in `Tool::Flattened`,
+  # which answers as the tool under its qualified name and without a
+  # namespace (ruby_llm: a SimpleDelegator, so it must also forward the rest
+  # of the tool's surface to the tool it wraps).
+  class Tool
+    # The name the model calls the tool by.
+    def name : String
+      Support::Utils.underscore(self.class.name.split("::").last).sub(/_tool\z/, "")
     end
 
-    @@providers = {} of String => Provider.class
-    @@slugs = {} of Provider.class => String
-    @@model_registry_files = {} of String => String
+    # The namespace the tool is grouped under, or nil.
+    def namespace : String?
+      nil
+    end
 
-    # The Configuration the provider was built with.
+    def qualified_name : String
+      (namespace = self.namespace) ? "#{namespace}_#{name}" : name
+    end
+
+    class Flattened < Tool
+      getter tool : Tool
+
+      def initialize(@tool : Tool)
+      end
+
+      def self.wrap(tool : Tool) : Tool
+        new(tool)
+      end
+
+      def name : String
+        @tool.qualified_name
+      end
+
+      def namespace : String?
+        nil
+      end
+
+      def qualified_name : String
+        name
+      end
+    end
+  end
+
+  # TODO(2.0 port): needs Context (context.rb). UploadedFile reads `config`.
+  class Context
     getter config : Configuration
 
     def initialize(@config : Configuration)
     end
+  end
 
-    # Returns the provider slug, delegating to `Provider.slug`.
-    def slug : String
-      self.class.slug
+  # TODO(2.0 port): needs Embedding (embedding.rb). Protocol reads `vectors`.
+  class Embedding
+    include Accounting::Usage::Result
+
+    getter vectors : Array(Float64) | Array(Array(Float64))
+    getter model : String?
+
+    def initialize(*, @vectors : Array(Float64) | Array(Array(Float64)), @model : String?)
+    end
+  end
+
+  # TODO(2.0 port): needs Moderation (moderation.rb).
+  class Moderation
+    include Accounting::Usage::Result
+
+    getter id : String?
+    getter model : String?
+
+    def initialize(*, @id : String?, @model : String?)
+    end
+  end
+
+  # TODO(2.0 port): needs Image (image.rb). Protocol assigns `config`.
+  class Image
+    include Accounting::Usage::Result
+
+    getter url : String?
+    getter model : String?
+    property config : Configuration?
+
+    def initialize(*, @url : String? = nil, @model : String? = nil)
+    end
+  end
+
+  # TODO(2.0 port): needs Video (video.rb). Protocol reads `url` and
+  # `to_blob` to extend a video.
+  class Video
+    getter url : String?
+    getter model : String?
+
+    def initialize(*, @url : String? = nil, @data : String? = nil, @model : String? = nil)
     end
 
-    # Returns the human-readable provider name.
-    def name : String
-      self.class.display_name
+    # The video's bytes, as a String.
+    def to_blob : String
+      @data || ""
+    end
+  end
+
+  # TODO(2.0 port): needs VideoJob (video_job.rb). Protocol builds one with
+  # `id:`, `protocol:`, and `model:`, and calls `refresh`, which asks the
+  # protocol for the job's state with `Protocol#refresh_video_job`.
+  class VideoJob
+    getter id : String
+    getter protocol : Protocol
+    getter model : String?
+    property status : String
+    getter duration : Int64 | Float64 | Nil
+    getter resolution : String?
+
+    def initialize(*, @id : String, @protocol : Protocol, @model : String? = nil, status : String | Symbol = "pending",
+                   @duration : Int64 | Float64 | Nil = nil, @resolution : String? = nil)
+      @status = status.to_s
     end
 
-    def list_models : Array(Model)
-      raise NotImplementedError.new("#{self.class}#list_models")
+    def refresh : VideoJob
+      @protocol.refresh_video_job(self)
     end
+  end
 
-    # The instance methods below are what `Transport::Connection` and
-    # `Transport::ErrorMiddleware` call on a provider. They are ported from
-    # provider.rb @ 2.2.3 as they stand there; move them with the rest.
+  # TODO(2.0 port): needs Speech (speech.rb). Protocol reads `format` and
+  # `mime_type`.
+  class Speech
+    include Accounting::Usage::Result
 
-    # Returns the base URL that relative endpoint paths resolve against.
-    # The base implementation raises NotImplementedError, so every subclass
-    # must define it.
-    #
-    #     def api_base : String
-    #       @config.acme_api_base || "https://api.acme.ai/v1"
-    #     end
-    def api_base : String
-      raise NotImplementedError.new("#{self.class}#api_base")
+    getter data : Bytes
+    getter model : String?
+    getter voice : String?
+    getter format : String
+    getter mime_type : String?
+
+    def initialize(*, @data : Bytes, @model : String?, @voice : String? = nil, @format : String = "mp3",
+                   @mime_type : String? = nil)
     end
+  end
 
-    # Returns the headers merged into every request. The default is an
-    # empty hash. Override to supply authentication.
-    #
-    #     def headers : Hash(String, String)
-    #       {"Authorization" => "Bearer #{@config.acme_api_key}"}
-    #     end
-    def headers : Hash(String, String)
-      {} of String => String
+  # TODO(2.0 port): needs SpeechChunk (speech_chunk.rb).
+  class SpeechChunk
+    getter data : Bytes
+    getter format : String
+    getter mime_type : String?
+
+    def initialize(*, @data : Bytes, @format : String, @mime_type : String? = nil)
     end
+  end
 
-    # Returns how many seconds the service asked us to wait before retrying
-    # a rate-limited request, or nil when the response carries no timing
-    # information. The retry middleware already honors the standard
-    # `Retry-After` header; override this to read provider-specific
-    # rate-limit headers or the error body.
-    #
-    #     def retry_delay(response : Transport::Response) : Float64?
-    #       response.response_headers.try(&.["x-acme-ratelimit-reset"]?).try(&.to_f64?)
-    #     end
-    def retry_delay(response : Transport::Response) : Float64?
-      nil
+  # TODO(2.0 port): needs Transcription (transcription.rb).
+  class Transcription
+    include Accounting::Usage::Result
+
+    getter text : String
+    getter model : String?
+
+    def initialize(*, @text : String, @model : String?)
     end
+  end
 
-    # What the provider wrote about the error in *response*, or nil.
-    #
-    # Divergence: ruby_llm returns whatever the body holds. Here the base
-    # implementation returns a String; an override may return a `JSON::Any`,
-    # which the transport renders as JSON text.
-    #
-    # :nodoc:
-    def parse_error(response : Transport::Response) : String?
-      body = parse_error_body(response)
-      return unless body
+  # TODO(2.0 port): needs TranscriptionChunk (transcription_chunk.rb).
+  class TranscriptionChunk
+    getter type : String
+    getter delta : String?
+    getter text : String?
 
-      if part = body.as_h?
-        error_part_message(JSON::Any.new(part))
-      elsif parts = body.as_a?
-        messages = parts.compact_map { |item| error_part_message(item) }.reject(&.empty?)
-        messages.empty? ? nil : messages.join(". ")
-      else
-        Support::JSONValue.string?(body)
-      end
+    def initialize(*, type : String | Symbol, @delta : String? = nil, @text : String? = nil)
+      @type = type.to_s
     end
+  end
 
-    # Returns the status a response sent as a success really means, for a
-    # provider that reports failures in a 2xx body, or nil.
-    #
-    # :nodoc:
-    def error_status(response : Transport::Response) : Int32?
-      nil
+  # TODO(2.0 port): needs OCR (ocr.rb).
+  class OCR
+    include Accounting::Usage::Result
+
+    getter model : String?
+
+    def initialize(*, @model : String?)
     end
+  end
 
-    # Returns the provider's code for an error *response*, such as
-    # "invalid_request_error", from the body's `code`, `status`, or `type`
-    # under `error`, or its `code` or `type`, or nil. Override when the
-    # provider names its errors elsewhere.
-    #
-    # :nodoc:
-    def parse_error_code(response : Transport::Response) : String?
-      body = parse_error_body(response)
-      body = body.as_a.find(&.as_h?) if body && body.as_a?
-      fields = body.try(&.as_h?)
-      return unless fields
+  # TODO(2.0 port): needs Rerank (rerank.rb).
+  class Rerank
+    include Accounting::Usage::Result
 
-      candidates = [] of JSON::Any?
-      if error = fields["error"]?.try(&.as_h?)
-        candidates << error["code"]? << error["status"]? << error["type"]?
-      end
-      candidates << fields["code"]?
-      candidates << fields["type"]? unless fields["type"]?.try(&.as_s?) == "error"
-      candidates.compact_map { |candidate| candidate.try(&.as_s?) }.find(&.matches?(Error::ERROR_CODE))
+    getter model : String?
+
+    def initialize(*, @model : String?)
     end
+  end
 
-    private def try_parse_json(maybe_json : JSON::Any) : JSON::Any
-      text = maybe_json.as_s?
-      return maybe_json unless text
+  # TODO(2.0 port): needs Judgment (judgment.rb).
+  class Judgment
+    include Accounting::Usage::Result
 
-      JSON.parse(text)
-    rescue JSON::ParseException
-      maybe_json
+    getter model : String?
+
+    def initialize(*, @model : String?)
     end
+  end
 
-    private def parse_error_body(response : Transport::Response) : JSON::Any?
-      body = response.body
-      raw = body.raw
-      return if raw.nil?
-      return if (raw.is_a?(String) || raw.is_a?(Array) || raw.is_a?(Hash)) && raw.empty?
+  # TODO(2.0 port): needs Tokenization (tokenization.rb).
+  class Tokenization
+    getter ids : Array(Int64)
+    getter model : String?
 
-      try_parse_json(body)
+    def initialize(*, @ids : Array(Int64), @model : String?)
     end
+  end
 
-    private def error_part_message(part : JSON::Any) : String?
-      fields = part.as_h?
-      return Support::JSONValue.string?(part) unless fields
+  # TODO(2.0 port): needs CachedContent (cached_content.rb).
+  class CachedContent
+    getter name : String
 
-      error = fields["error"]?
-      if text = error.try(&.as_s?)
-        return text
-      end
-
-      detail = fields["detail"]?
-      messages = [error, part, detail].compact_map do |source|
-        source.try(&.as_h?).try(&.["message"]?)
-      end
-      (messages + [detail]).compact_map { |message| message.try(&.as_s?) }.first? ||
-        validation_detail_message(detail)
+    def initialize(*, @name : String)
     end
+  end
 
-    private def validation_detail_message(detail : JSON::Any?) : String?
-      errors = detail.try(&.as_a?)
-      return unless errors
+  # TODO(2.0 port): needs ResearchJob (research_job.rb).
+  class ResearchJob
+    getter id : String
 
-      messages = errors.compact_map { |error| format_validation_error(error) }
-      messages.empty? ? nil : messages.join("; ")
+    def initialize(*, @id : String)
     end
+  end
 
-    private def format_validation_error(error : JSON::Any) : String?
-      fields = error.as_h?
-      return unless fields
-
-      location = Support::JSONValue.strings(fields["loc"]?).join(".")
-      text = [location, Support::JSONValue.string?(fields["msg"]?)].compact.reject(&.empty?).join(": ")
-      text.empty? ? nil : text
-    end
-
-    # Returns the provider slug, a short lowercase string that identifies the
-    # provider. Set by `register`, or derived from the class name.
-    def self.slug : String
-      @@slugs[self]? || name.split("::").last.downcase
-    end
-
-    def self.slug=(slug : String)
-      @@slugs[self] = slug
-    end
-
-    # Returns the human-readable provider name, derived from the class name.
-    def self.display_name : String
-      name.split("::").last
-    end
-
-    # Returns the provider's capability augmenter, or nil when models.dev and
-    # the provider listing are sufficient.
-    def self.capabilities : CapabilityAugmenter?
-      nil
-    end
-
-    # Returns the thinking options that turn thinking off for *model_id*, or
-    # nil when the provider has no off control beyond the model registry.
-    #
-    # :nodoc:
-    def self.thinking_off_control(model_id : String) : Hash(String, JSON::Any)?
-      nil
-    end
-
-    # Returns the part of *message* that holds its answer, or nil when no
-    # protocol of the provider marks parts of a turn as intermediate.
-    #
-    # TODO(2.0 port): needs Protocol — ruby_llm returns the first non-nil
-    # `protocol.parse_answer_text(message)` among the provider's protocols
-    # that define it.
-    #
-    # :nodoc:
-    def self.answer_text(message : Message) : String?
-      nil
-    end
-
-    # Returns the pages hosted web searches used for *message*.
-    #
-    # TODO(2.0 port): needs Protocol — ruby_llm concatenates
-    # `protocol.parse_web_sources(message)` over the provider's protocols
-    # that define it.
-    #
-    # :nodoc:
-    def self.web_sources(message : Message) : Array(WebSource)
-      [] of WebSource
-    end
-
-    # The factor a cache write with lifetime *ttl* costs over the input price,
-    # or nil when the provider prices every lifetime alike.
-    def self.cache_write_input_multiplier(model_id : String, ttl : String) : Float64?
-      nil
-    end
-
-    def self.models_dev_alias(model_id : String, models_dev_by_key : Hash(String, Model),
-                              provider_model : Model? = nil) : Model?
-      nil
-    end
-
-    # The id registered for a models.dev entry.
-    def self.models_dev_model_id(id : String) : String
-      id
-    end
-
-    # The models.dev provider ids whose catalogs list this provider's models.
-    def self.models_dev_provider_ids : Array(String)
-      [] of String
-    end
-
-    # Returns the configuration keys that must be set before the provider is
-    # usable.
-    def self.configuration_requirements : Array(String)
-      [] of String
-    end
-
-    # Returns whether the provider talks to a locally hosted service.
-    def self.local? : Bool
-      false
-    end
-
-    def self.remote? : Bool
-      !local?
-    end
-
-    # Returns whether the provider accepts model ids missing from the model
-    # registry.
-    def self.assume_models_exist? : Bool
-      false
-    end
-
-    # Returns whether *operation* requires an inference model.
-    def self.model_required?(*, operation : String) : Bool
-      true
-    end
-
-    def self.configured?(config : Configuration) : Bool
-      configuration_requirements.all? { |requirement| config.configured?(requirement) }
-    end
-
-    # Registers *provider_class* under the slug *name*. A provider may pass
-    # the path to its own model catalog as *models*.
-    def self.register(name : String | Symbol, provider_class : Provider.class, *, models : String? = nil) : Nil
-      slug = name.to_s
-      provider_class.slug = slug
-      @@providers[slug] = provider_class
-      if models
-        @@model_registry_files[slug] = models
-      else
-        @@model_registry_files.delete(slug)
-      end
-    end
-
-    def self.resolve(name : String | Symbol) : Provider.class | Nil
-      @@providers[name.to_s]?
-    end
-
-    def self.resolve!(name : String | Symbol) : Provider.class
-      @@providers[name.to_s]? ||
-        raise Error.new("Unknown provider: #{name.inspect}. Available providers: #{@@providers.keys.join(", ")}")
-    end
-
-    # Resolves *model_id* to the id the registry stores it under for this
-    # provider.
-    def self.resolve_registry_id(model_id : String, models : Models, config : Configuration? = nil) : String
-      model_id
-    end
-
-    # Returns the id of the model that the deployment named *model_id* runs,
-    # or nil when the provider has no deployments.
-    def self.deployed_model_id(model_id : String, config : Configuration? = nil) : String?
-      nil
-    end
-
-    # Returns the global registry of providers, mapping slugs to classes.
-    def self.providers : Hash(String, Provider.class)
-      @@providers
-    end
-
-    def self.model_registry_files : Hash(String, String)
-      @@model_registry_files
-    end
-
-    def self.configured_providers(config : Configuration) : Array(Provider.class)
-      @@providers.values.select(&.configured?(config))
-    end
-
-    def self.configured_remote_providers(config : Configuration) : Array(Provider.class)
-      @@providers.values.select { |provider| provider.remote? && provider.configured?(config) }
-    end
+  # TODO(2.0 port): needs Batch (batch.rb). A batch protocol returns one
+  # `Batch::Result` per answered request: ruby_llm's
+  # `[index, result, failure_status, billed]` Array, where `result` is the
+  # Message or Embedding (nil when the request failed), `failure_status` is
+  # "failed" or "cancelled", and `billed` is the usage a failed request was
+  # still charged (`{tokens:, model:}`).
+  class Batch
+    record Billed, tokens : Tokens, model : String?
+    record Result, index : Int32, result : Message | Embedding | Nil = nil, failure_status : String? = nil,
+      billed : Billed? = nil
   end
 end

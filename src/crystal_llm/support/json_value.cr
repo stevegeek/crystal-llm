@@ -80,6 +80,74 @@ module CrystalLLM
       def from(value : JSON::Any) : JSON::Any
         value
       end
+
+      # Builds a JSON object from keyword arguments, converting every value
+      # with `any`. The terse way to write a payload:
+      #
+      #     JSONValue.object(model: "m", stream: true, messages: [{role: "user", content: "Hi"}])
+      #
+      # A key that is not an identifier is given as a String-keyed Hash to
+      # `any` instead, or assigned afterwards.
+      def object(**fields) : Hash(String, JSON::Any)
+        hash = {} of String => JSON::Any
+        fields.each { |key, value| hash[key.to_s] = any(value) }
+        hash
+      end
+
+      # Converts a Crystal value into a `JSON::Any`, recursively: a
+      # NamedTuple or Hash becomes an object (keys by `to_s`), an Array or
+      # Tuple an array, a Symbol a String, any integer an Int64, and any float
+      # a Float64. A `JSON::Any` is kept as it is.
+      def any(value : JSON::Any) : JSON::Any
+        value
+      end
+
+      # :ditto:
+      def any(value : String | Bool | Nil | Int64 | Float64) : JSON::Any
+        JSON::Any.new(value)
+      end
+
+      # :ditto:
+      def any(value : Symbol) : JSON::Any
+        JSON::Any.new(value.to_s)
+      end
+
+      # :ditto:
+      def any(value : Int) : JSON::Any
+        JSON::Any.new(value.to_i64)
+      end
+
+      # :ditto:
+      def any(value : Float) : JSON::Any
+        JSON::Any.new(value.to_f64)
+      end
+
+      # :ditto:
+      def any(value : Array | Tuple) : JSON::Any
+        list = [] of JSON::Any
+        value.each { |item| list << any(item) }
+        JSON::Any.new(list)
+      end
+
+      # :ditto:
+      def any(value : Hash) : JSON::Any
+        hash = {} of String => JSON::Any
+        value.each { |key, item| hash[key.to_s] = any(item) }
+        JSON::Any.new(hash)
+      end
+
+      # :ditto:
+      def any(value : NamedTuple) : JSON::Any
+        hash = {} of String => JSON::Any
+        value.each { |key, item| hash[key.to_s] = any(item) }
+        JSON::Any.new(hash)
+      end
+
+      # Ruby's `Hash#compact`: a copy of *hash* without the keys whose value
+      # is JSON null. Nested objects are left alone.
+      def compact(hash : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
+        hash.reject { |_, value| value.raw.nil? }
+      end
     end
   end
 end

@@ -23,9 +23,10 @@ complete the tree is in transition:
 - `spec/` holds only specs whose subject is at 2.2.3. Everything else waits in
   `spec_legacy/`; a spec moves back when its subject is ported. The re-port is
   done when `spec_legacy/` is empty.
-- `src/crystal_llm/forward_declarations.cr` is temporary: it declares the part of
-  `Provider` that already-ported code calls. Move its contents into the real
-  file when it is ported, then delete it.
+- `src/crystal_llm/forward_declarations.cr` is temporary: it declares the least
+  of each type that ported code names and a later stage ports (Tool, Context,
+  the operation results such as Embedding and Image, `Batch::Result`). The real
+  file replaces its declaration: delete the declaration in the same change.
 - `# TODO(2.0 port): needs <Type> — <what ruby_llm does>` marks every place that
   waits on an unported type. `grep -rn "TODO(2.0 port)" src` lists them.
 - The shard version stays `1.16.0` until the public surface matches 2.2.3.
@@ -148,6 +149,243 @@ retry, usage, request encoding, signing, JSON response, errors, adapter.
 - **Spec safeguard**: with `CRYSTAL_LLM_BLOCK_EXTERNAL_NETWORK` set (the spec
   helper sets it) the adapter and the WebSocket connection refuse any host that
   is not local.
+
+### Providers and protocols (`provider`, `protocol`, `protocol/*`)
+
+The base is ported: `provider`, `protocol`, `protocol/streaming`,
+`binary_streaming`, `stream_accumulator`, `cache_lifetime`, `native_content`,
+`replayed_arguments`, `request_shapes` (+ `request_shapes/analysis`),
+`stored_uploads`, `tool_namespaces`, `unsupported_operations`, and
+`tools/provider_tools`. This section is the how-to for porting a concrete
+provider (`providers/**`) or wire format (`protocols/**`).
+
+**File layout.** As upstream: `lib/ruby_llm/providers/acme.rb` ->
+`src/crystal_llm/providers/acme.cr` (`CrystalLLM::Providers::Acme < Provider`),
+`lib/ruby_llm/protocols/chat_completions.rb` + `protocols/chat_completions/*.rb`
+-> `src/crystal_llm/protocols/chat_completions.cr` + `.../chat_completions/*.cr`
+(`CrystalLLM::Protocols::ChatCompletions < Protocol`, its mixin modules
+`include`d as upstream). Add the `require`s to `src/crystal_llm.cr`, after
+`provider`. A module that upstream mixes into a protocol stays a module; its
+methods read `@provider`, `@config`, `@connection`, and `@model` as they do in
+Ruby.
+
+**Registering a provider.**
+
+```crystal
+# The options `register` defines at runtime upstream are declared here.
+class CrystalLLM::Configuration
+  nilable_string_option acme_api_key
+  nilable_string_option acme_api_base
+  nilable_string_option acme_protocol # the `<slug>_protocol` override
+end
+
+module CrystalLLM
+  module Providers
+    class Acme < Provider
+      protocol :responses, Acme::Responses, batches: Protocols::Responses::Batches
+      protocol :chat_completions, Protocols::ChatCompletions
+      protocol :files, Protocols::Acme::Files
+
+      def api_base : String
+        configured_api_base("acme_api_base", "https://api.acme.ai/v1", endpoints: /\/chat\/completions\z/)
+      end
+
+      def headers : Hash(String, String)
+        {"Authorization" => "Bearer #{@config.acme_api_key}"}
+      end
+
+      def protocol_for(model : Model?, request : Request) : Protocol.class
+        return fetch_protocol("chat_completions") if request.operation == "embed"
+
+        super
+      end
+
+      def self.configuration_options : Array(String)
+        %w[acme_api_key acme_api_base]
+      end
+
+      def self.configuration_requirements : Array(String)
+        %w[acme_api_key]
+      end
+    end
+  end
+
+  Provider.register :acme, Providers::Acme
+end
+```
+
+- `protocol name, Klass` registers a protocol; the first is the default.
+  `batches: Mod` composes a batch module: the macro defines
+  `<Provider>::<Name>WithBatches < Klass` including `Mod` (Ruby builds that
+  class at runtime). A provider subclass does not inherit its parent's
+  protocols.
+- `protocols` is a `Hash(String, Protocol.class)`; `fetch_protocol("name")`
+  raises for an unknown name, `protocols["name"]?` does not.
+- What Ruby passes to `protocol_for` / `resolve_protocol` as keywords is one
+  `Provider::Request` (`operation`, `tools`, `schema`, `thinking`,
+  `tool_prefs`, `citations?`, `provider_tools`, `messages`). Operations are
+  "embed", "paint", "transcribe", "speak", "moderate", "ocr", "rerank",
+  "judge", "animate", "cache", "tokenize"; nil is chat. Signatures:
+  `def protocol_for(model : Model?, request : Request) : Protocol.class` and
+  `private def resolve_protocol(name : String | Symbol | Nil, model : Model?,
+  request : Request = Request.new) : Protocol.class` (assign `name ||= ...`,
+  then `super`).
+- Instance hooks: `api_base`, `headers`, `retry_delay(response) : Float64?`,
+  `parse_error(response)`, `parse_error_code(response) : String?`,
+  `error_status(response) : Int32?`, `account_identity : String?`,
+  `original_image_detail? : Bool`, `batch_cost_multiplier(*, model : Model,
+  component : Cost::Component) : Float64?`, and the private
+  `batch_protocol`, `batch_protocol_for(requests)`, `listing_protocol`.
+  Class hooks: `display_name`, `capabilities`, `thinking_off_control`,
+  `cache_write_input_multiplier`, `models_dev_alias`, `models_dev_model_id`,
+  `models_dev_provider_ids`, `open_telemetry_name`, `local?`,
+  `assume_models_exist?`, `model_required?(*, operation : String)`,
+  `resolve_registry_id`, `deployed_model_id`.
+- Private helpers: `configured_api_base(setting, default, example:, endpoints:
+  Regex)`, `account_digest(*parts)`, `fetch_protocol`,
+  `batch_protocol_for_name`, `resolve_batch_protocol`, `model_id_for`.
+- A provider that signs its requests calls `super` in `initialize(config)` and
+  then assigns `@connection = Transport::Connection.new(self, @config,
+  api_base: ..., signer: ...)`.
+- The provider file registers at load time, and the spec helper clears
+  `Provider.providers` before each example: a spec registers what it needs.
+
+**Protocol seams.** Every overridable hook is declared in `protocol.cr` with its
+full signature, and an override repeats it exactly: Ruby overrides take the
+keywords they need and swallow the rest with `**`, which Crystal cannot. Read the
+signatures there; the ones every chat protocol writes are:
+
+```crystal
+def render_payload(messages : Array(Message), *, tools : ToolSet, temperature : Float64?, model : Model,
+                   stream : Bool = false, max_output_tokens : Int64? = nil, schema : Payload? = nil,
+                   thinking : Thinking::Config? = nil, citations : Bool = false, caching : Caching = nil,
+                   tool_prefs : Payload? = nil) : Payload
+def completion_url : String
+def parse_completion_body(data : JSON::Any, *, raw : Message::Raw?) : Message?
+def stream_url : String
+def build_chunk(data : Hash(String, JSON::Any)) : Chunk
+def models_url : String
+def parse_list_models_response(response : Transport::Response, slug : String) : Array(Model)
+```
+
+`ToolSet` is `Hash(String, Tool)`, `Payload` is `Hash(String, JSON::Any)`,
+`Caching` is the `with_caching` options Hash, `false`, or nil, and `tool_prefs`
+is `{"choice" => ..., "calls" => ...}`. A parameter Ruby names `with:` is
+written `with attachments : Array(Attachment)` (`with` is a keyword; callers
+still pass `with:`), and `extend:` likewise `extend source`. The model of a
+non-chat operation is its id, a `String?`.
+
+- Unsupported operations: a seam that is not overridden raises
+  `NotImplementedError`, and the operation that called it raises
+  `Error("<Provider> doesn't support <label>")`
+  (`UnsupportedOperations::OPERATIONS`). There is nothing to declare.
+- Capabilities asked of the class: `Klass.batches?` is true when the class or
+  a module it includes defines `create_batch`; `self.parse_answer_text(message)`
+  and `self.parse_web_sources(message)` are overridden by the protocols that
+  have them; a provider has files when it registers a `files` protocol.
+- Replacing an operation: override it with the base signature, or forward with
+  `def complete(messages : Array(Message), **options) : Message` and
+  `super(messages, **options)`. Do not change `initialize(provider, model =
+  nil)`: providers build protocols with `klass.new(self, model)`.
+- A streaming operation takes `on_chunk:` (a Proc or nil) instead of a block:
+  `complete(..., on_chunk:)`, `speak(..., on_chunk:)`, `transcribe(...,
+  on_chunk:)`. `Provider` offers both forms.
+- Private hooks with defaults: `cache_option_names : Array(String)?`,
+  `provider_file_references? : Bool`, `provider_file_attachable?(attachment)`,
+  `default_large_file_upload_threshold : Float64`,
+  `provider_file_upload_options(attachment) : Payload`,
+  `supported_attachment?(attachment)`, `portable_raw_content(message)`,
+  `apply_tool_search(payload)`, `merge_server_tool_entries(payload, entries)`,
+  `sync_response(payload, additional_headers)`, `post_count_tokens(payload)`,
+  `parse_streaming_error(data : String) : {Int32?, String?}?`.
+
+- Names: a protocol may nest its own `Streaming`, `RequestShapes`, `Tools`, or
+  `Batches` module as upstream does; it does not reopen the base's. Inside one,
+  qualify the base's constants (`Protocol::Streaming::StreamState`).
+- Read a seam into a local before a call that takes a block
+  (`url = completion_url`, then `@connection.post(url, payload) { ... }`): a
+  seam that always raises, used as an argument of such a call, does not
+  compile into the `NotImplementedError` the operation expects.
+
+**Building payloads.** A payload is a `Hash(String, JSON::Any)` with String
+keys. Inside a protocol:
+
+```crystal
+payload = json(model: model.id, stream: stream, messages: rendered) # NamedTuple -> Payload
+payload["tools"] = json_value(tools.values.map { |tool| {name: tool.name} })
+payload = compact(payload)                                          # Hash#compact: drops JSON nulls
+payload = Support::Utils.deep_merge(payload, provider_options)
+```
+
+`json` / `json_value` are `Support::JSONValue.object` / `.any`: NamedTuples and
+Hashes become objects (keys by `to_s`), Arrays and Tuples arrays, Symbols
+Strings, any integer an Int64. Read wire data with `data["key"]?`,
+`.as_s?`, `.as_a?`, and the `Support::JSONValue` coercions (`string?`,
+`integer?`, `truthy?`, `presence`). Uploads are a `Transport::Multipart::Form`
+holding `FilePart`s; the seams of the operations that upload return `Body`
+(`Payload | Multipart::Form`).
+
+**Requests.** `@connection.get/post/patch/delete(url, payload) { |request|
+... }` (the block is captured: no `next`/`break` out of it to the enclosing
+method). Inside `track_usage("embedding") { |tracker| ... }` pass `usage:
+tracker` to `post`, as upstream passes `@usage_tracker`; `post(..., idempotent:
+false)` for a request that creates server-side state. Add headers without
+replacing the provider's with `merge_request_headers(request, headers)`.
+
+**Streaming.** `stream_response(payload, additional_headers) { |chunk| }` posts
+to `stream_url`, turns each server-sent event into a Chunk with `build_chunk`,
+and returns the Message `StreamAccumulator` assembles; `stream_remainder` may
+return a last Chunk. A protocol with another framing overrides
+`stream_events(url, payload, additional_headers, &handler : Hash(String,
+JSON::Any) ->) : Transport::Response`. State lives in a `StreamState` per
+request that the transport resets before every attempt; there is no
+`env[:streaming_state]` and no Faraday 1 branch. Behaviour kept from upstream: a
+stream that has not delivered an event is retried, one that has is not; an error
+event, a bare JSON error body, a JSON error between events, and a failed status
+all raise the mapped error; an exception from the caller's block is not
+retried and not claimed. In `build_chunk`, key streamed tool calls by the
+provider's stream index (`ToolCall::Collection` keys are `String | Int64 |
+Nil`) and give argument text as `arguments: "<text>"`, which
+`StreamAccumulator` grows with `append_arguments_fragment`. Binary streams
+(speech) use `stream_binary(url, payload) { |bytes| }`.
+
+**Errors.** `Provider#parse_error` reads the usual error bodies; override it
+(or `Protocol#parse_error`, which stream errors go through) for another shape,
+`parse_error_code` for the code, and `error_status` for a failure reported in a
+2xx body. `parse_unsupported_parameter(response) : String?` turns a 400 into
+`UnsupportedParameterError`. A failed request's error carries
+`request_protocol`, `request_payload`, and `request_shape`; implement
+`parse_request_shape(payload) : RequestShape?` with the `shape_*` helpers of
+`Protocol::RequestShapes` (kinds, speakers, and rules are Strings).
+
+**Tools.** Until `tool.rb` is ported, Protocol relies on `Tool#name`,
+`#namespace`, `#qualified_name`, and `Tool::Flattened.wrap(tool)`. Provider
+tools (`with_provider_tools`) are `Tools::ProviderTools::Entry` hashes; a
+protocol that supports them returns its alias table from `server_tool_aliases`.
+
+**Specs.** `spec/support/fake_provider.cr` defines `FakeLLM::Provider` with
+three protocols (`chat` with batches, `bare`, `files`) and a scripted server:
+
+```crystal
+require "./support/fake_provider"
+
+FakeLLM.with_server(FakeLLM.message("Hello")) do |provider, requests|
+  message = provider.complete([FakeLLM.user("Hi")], tools: FakeLLM.tools, temperature: nil,
+    model: FakeLLM.model)
+  JSON.parse(requests.first.body)["model"] # => "fake-1"
+end
+```
+
+Do not subclass `FakeLLM::Provider` in a spec (subclass `CrystalLLM::Provider`):
+a subclass makes the type virtual for every spec compiled with it.
+`FakeLLM.message`, `.chunks`, `.stream`, `.json`, and `.error` build replies;
+the nth request gets the nth reply. For a real provider, point its
+`<slug>_api_base` at `TransportSpec.with_server(handler) { |base, requests| }`
+(`spec/support/transport_helpers.cr`), which records each request's method,
+resource, headers, and body, and assert on the payload it received and the
+objects parsed from the canned reply. `crystal build --no-codegen` only checks
+code something calls, so specs are what compile a protocol: call every
+operation and every hook.
 
 ## Versioning policy
 

@@ -14,17 +14,6 @@ module CrystalLLM
   #
   # File ids are provider-owned. Persist `provider` alongside `id` and pass it
   # back when finding or downloading the file later.
-  #
-  # TODO(2.0 port): needs Provider (`upload_file`, `find_file`,
-  # `download_file`) and Context — the class methods
-  # `upload(file, provider:, context:, filename:, purpose:, expires_in:, uri:,
-  # content_type:, provider_options:)`, `find(id, provider:, context:)`, and
-  # `download(id, provider:, context:)` (which wraps the bytes in a
-  # DownloadedFile). Each resolves its provider with the private
-  # `provider_for(provider, context)`: `Provider.resolve!(provider).new(config)`
-  # when a provider is named, else the provider of
-  # `Models.resolve(config.default_model, config:)`, where config is the
-  # context's or the global one.
   class UploadedFile
     include Support::Inspectable
 
@@ -103,6 +92,67 @@ module CrystalLLM
     def expired? : Bool
       expires_at = @expires_at
       !expires_at.nil? && expires_at <= Time.utc + EXPIRY_MARGIN.seconds
+    end
+
+    # Uploads *file* to the provider's Files API and returns an UploadedFile.
+    # *file* may be a path, an IO, or an Attachment. When *provider* is
+    # omitted, the provider of the configured default model is used. Also
+    # available as `CrystalLLM.upload`.
+    #
+    #     CrystalLLM::UploadedFile.upload("document.pdf", provider: :anthropic)
+    #     CrystalLLM::UploadedFile.upload(io, provider: :openai, purpose: "batch",
+    #       filename: "batch.jsonl")
+    #
+    # OpenAI, Meta, and Azure require *purpose*. Cohere uses *purpose* for
+    # its dataset type, such as "embed-input". Pass *expires_in* as a number
+    # of seconds to have the provider delete the file automatically; OpenAI,
+    # Meta, Anthropic, xAI, and Mistral support it, and Mistral rounds up to
+    # whole hours. Storage-backed providers (Vertex AI and Bedrock) store the
+    # file at *uri* when given, otherwise at a generated object name under
+    # the configured bucket. Providers that cannot carry *purpose*,
+    # *expires_in*, or *uri* raise ArgumentError. *content_type* overrides
+    # the MIME type CrystalLLM detects. *provider_options* carries the rest
+    # in the provider's own vocabulary: multipart form fields on most
+    # providers, such as "visibility" on Mistral, and File resource fields
+    # on Gemini, such as "display_name". CrystalLLM sends them as given, so
+    # the provider rejects what it does not recognize. They cannot replace
+    # the file itself.
+    def self.upload(file : Attachment | Attachment::Source, *, provider : String | Symbol | Nil = nil,
+                    context : Context? = nil, filename : String? = nil, purpose : String? = nil,
+                    expires_in : Int? = nil, uri : String? = nil, content_type : String? = nil,
+                    provider_options : Hash(String, JSON::Any) = {} of String => JSON::Any) : UploadedFile
+      provider_for(provider, context).upload_file(file, filename: filename, purpose: purpose,
+        expires_in: expires_in, uri: uri, content_type: content_type, provider_options: provider_options)
+    end
+
+    # Fetches metadata for an existing provider file by *id* and returns an
+    # UploadedFile. When *provider* is omitted, the provider of the
+    # configured default model is used.
+    #
+    #     file = CrystalLLM::UploadedFile.find("file_123")
+    def self.find(id : String, *, provider : String | Symbol | Nil = nil, context : Context? = nil) : UploadedFile
+      provider_for(provider, context).find_file(id)
+    end
+
+    # Downloads the provider file *id* and returns a DownloadedFile. Also
+    # available as `CrystalLLM.download`.
+    #
+    #     CrystalLLM.download(file.id, provider: :openai).save("report.pdf")
+    #
+    # Not every provider allows downloads; see `#downloadable`.
+    def self.download(id : String, *, provider : String | Symbol | Nil = nil,
+                      context : Context? = nil) : DownloadedFile
+      DownloadedFile.new(provider_for(provider, context).download_file(id))
+    end
+
+    private def self.provider_for(provider : String | Symbol | Nil, context : Context?) : Provider
+      config = context.try(&.config) || CrystalLLM.config
+
+      if provider
+        Provider.resolve!(provider).new(config)
+      else
+        Models.resolve(config.default_model, config: config).last
+      end
     end
   end
 end

@@ -16,6 +16,10 @@ class SpecAlphaProvider < CrystalLLM::Provider
     ["alpha", "alpha-agent"]
   end
 
+  def api_base : String
+    "http://127.0.0.1:9/v1"
+  end
+
   def list_models : Array(CrystalLLM::Model)
     listing = self.class.listing
     raise listing if listing.is_a?(Exception)
@@ -30,6 +34,10 @@ class SpecBetaProvider < CrystalLLM::Provider
 
   def self.configuration_requirements : Array(String)
     ["spec_beta_api_key"]
+  end
+
+  def api_base : String
+    "http://127.0.0.1:9/v1"
   end
 
   def list_models : Array(CrystalLLM::Model)
@@ -47,6 +55,10 @@ class SpecLocalProvider < CrystalLLM::Provider
 
   def self.local? : Bool
     true
+  end
+
+  def api_base : String
+    "http://127.0.0.1:9/v1"
   end
 
   def list_models : Array(CrystalLLM::Model)

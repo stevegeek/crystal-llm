@@ -1,236 +1,1208 @@
-# ported from lib/ruby_llm/provider.rb @ ruby_llm 1.16.0
-#
-# The base class for LLM providers: the class-level registry + per-instance config,
-# connection, configuration checks, and provider-error extraction. Provider-specific
-# hooks (api_base, render_payload, parse_completion_response, build_chunk, …) are
-# raising stubs that each concrete provider overrides.
-#
-# NOTE: the request pipeline (complete/sync_response/embed/paint/moderate/transcribe)
-# is fleshed out alongside `chat` + the first concrete provider (OpenAI), where the
-# render_payload/parse signatures firm up. Tracked in PORTING.md.
+# ported from lib/ruby_llm/provider.rb @ ruby_llm 2.2.3
+require "digest/sha256"
 require "json"
-require "crest"
 require "./error"
-require "./connection"
-require "./streaming"
-require "./message"
-require "./chunk"
 
 module CrystalLLM
+  # A Provider connects CrystalLLM to one AI service. It knows where to talk
+  # (host, authentication headers, configuration) and which protocol to
+  # speak for a given model and request. The wire formats themselves live
+  # under `CrystalLLM::Protocols`.
+  #
+  # Subclass Provider to support a new service, then make it available
+  # with `Provider.register`:
+  #
+  #     class CrystalLLM::Configuration
+  #       nilable_string_option acme_api_key
+  #       nilable_string_option acme_protocol
+  #     end
+  #
+  #     class Acme < CrystalLLM::Provider
+  #       protocol :chat_completions, CrystalLLM::Protocols::ChatCompletions
+  #
+  #       def self.configuration_options : Array(String)
+  #         %w[acme_api_key]
+  #       end
+  #
+  #       def api_base : String
+  #         "https://api.acme.ai/v1"
+  #       end
+  #
+  #       def headers : Hash(String, String)
+  #         {"Authorization" => "Bearer #{@config.acme_api_key}"}
+  #       end
+  #     end
+  #
+  #     CrystalLLM::Provider.register :acme, Acme
+  #
+  # Divergences from ruby_llm:
+  # - `protocol` is a macro. With `batches:` it defines, inside the provider,
+  #   the subclass that ruby_llm builds at runtime with
+  #   `Class.new(protocol_class) { include batches }`.
+  # - `register` cannot define configuration options at runtime: the
+  #   provider's file reopens `Configuration` and declares each of its
+  #   options, and `<slug>_protocol`, with `option` or
+  #   `nilable_string_option`.
+  # - What a request is, for `protocol_for` and `resolve_protocol`, is a
+  #   `Provider::Request` value where ruby_llm passes keywords.
+  # - Operations, option names, and protocol names are Strings; a Symbol is
+  #   accepted where one names a protocol or a provider.
+  # - A batch is described by a `Hash(String, JSON::Any)`, so the protocol
+  #   that made it is recorded under "batch_protocol" by its registered
+  #   name, where ruby_llm stores the class.
+  # - The streaming operations take a block, as in ruby_llm, or an
+  #   `on_chunk:` Proc.
   class Provider
-    include Streaming
+    include Support::Inspectable
 
+    # A provider's narrow model-capability augmenter. ruby_llm duck-types it
+    # (a module answering `augment(capabilities, model_id:, modalities:)`); a
+    # Crystal augmenter is a module that `extend`s this one.
+    module CapabilityAugmenter
+      abstract def augment(capabilities : Array(String), *, model_id : String?,
+                           modalities : Hash(String, JSON::Any)) : Array(String)
+    end
+
+    # What a request needs of a protocol: the operation, and for a chat
+    # request the parts that can decide which protocol serves it. ruby_llm
+    # passes these to `protocol_for` and `resolve_protocol` as keywords.
+    #
+    #     def protocol_for(model : Model?, request : Request) : Protocol.class
+    #       return fetch_protocol("rerank") if request.operation == "rerank"
+    #
+    #       super
+    #     end
+    struct Request
+      # The operation other than chat ("embed", "paint", "transcribe",
+      # "speak", "moderate", "ocr", "rerank", "judge", "animate", "cache",
+      # "tokenize"), or nil for a chat request.
+      getter operation : String?
+      getter tools : Hash(String, Tool)
+      getter schema : Hash(String, JSON::Any)?
+      getter thinking : Thinking::Config?
+      getter tool_prefs : Hash(String, JSON::Any)?
+      getter? citations : Bool
+      getter provider_tools : Array(Tools::ProviderTools::Entry)
+      getter messages : Array(Message)
+
+      def initialize(*, operation : String | Symbol | Nil = nil, @tools : Hash(String, Tool) = {} of String => Tool,
+                     @schema : Hash(String, JSON::Any)? = nil, @thinking : Thinking::Config? = nil,
+                     @tool_prefs : Hash(String, JSON::Any)? = nil, @citations : Bool = false,
+                     @provider_tools : Array(Tools::ProviderTools::Entry) = [] of Tools::ProviderTools::Entry,
+                     @messages : Array(Message) = [] of Message)
+        @operation = operation.try(&.to_s)
+      end
+    end
+
+    private BATCH_RATE_COMPONENTS = [
+      Cost::Component::Input,
+      Cost::Component::Output,
+      Cost::Component::CacheRead,
+      Cost::Component::CacheWrite,
+      Cost::Component::Thinking,
+    ]
+
+    @@providers = {} of String => Provider.class
+    @@slugs = {} of Provider.class => String
+    @@model_registry_files = {} of String => String
+    @@protocols = {} of Provider.class => Hash(String, Protocol.class)
+    @@default_protocols = {} of Provider.class => String
+
+    # The Configuration the provider was built with.
     getter config : Configuration
-    @connection : Connection? = nil
 
+    @connection : Transport::Connection? = nil
+
+    # :nodoc:
     def initialize(@config : Configuration)
       ensure_configured!
+      connection
     end
 
-    # The connection is built lazily (passing `self` into Connection.new at init
-    # time trips Crystal's ivar-initialization analysis; lazy avoids it and does no
-    # I/O until first use anyway).
-    def connection : Connection
-      @connection ||= Connection.new(self, @config)
+    # The provider's HTTP connection. A subclass that signs its requests
+    # assigns its own to `@connection` after calling `super` in
+    # `initialize`.
+    #
+    # :nodoc:
+    def connection : Transport::Connection
+      @connection ||= Transport::Connection.new(self, @config)
     end
 
-    # Test affordance (ruby_llm has no equivalent — its specs stub at the Faraday
-    # adapter level). Lets a spec inject a `Connection` (e.g. a `StubConnection`
-    # subclass returning canned `Crest::Response`s) so the FULL completion path
-    # — render_payload -> connection.post -> parse_completion_response — can be
-    # exercised offline. Production code never calls this; the lazy `connection`
-    # accessor above is the only writer in normal use.
-    def connection=(connection : Connection) : Connection
-      @connection = connection
-    end
-
-    # ---- Provider hooks (overridden by concrete providers) ----
-
+    # Returns the base URL that relative endpoint paths resolve against.
+    # The base implementation raises NotImplementedError, so every subclass
+    # must define it.
+    #
+    #     def api_base : String
+    #       @config.acme_api_base || "https://api.acme.ai/v1"
+    #     end
     def api_base : String
-      raise "api_base must be implemented by #{self.class.provider_name}"
+      raise NotImplementedError.new("#{self.class}#api_base")
     end
 
+    # Returns the headers merged into every request. The default is an
+    # empty hash. Override to supply authentication.
+    #
+    #     def headers : Hash(String, String)
+    #       {"Authorization" => "Bearer #{@config.acme_api_key}"}
+    #     end
     def headers : Hash(String, String)
       {} of String => String
     end
 
-    def stream_url : String
-      raise "stream_url must be implemented by #{self.class.provider_name}"
-    end
-
-    def build_chunk(data : JSON::Any) : Chunk
-      raise "build_chunk must be implemented by #{self.class.provider_name}"
-    end
-
-    # Maps a streaming error event's JSON payload to {status, message}, or nil when
-    # the payload is not an error this provider recognizes. Concrete providers that
-    # surface streaming errors (Anthropic/OpenAI) override this; the default makes a
-    # bare `error` key map to a generic 500 (so the stream loop still raises).
-    def parse_streaming_error(data : String) : Tuple(Int32, String)?
-      parsed = JSON.parse(data)
-      error = parsed["error"]?
-      return nil unless error
-
-      message = error.as_h?.try { |hash| hash["message"]?.try(&.as_s?) } || error.as_s? || ""
-      {500, message}
-    rescue JSON::ParseException
+    # Returns how many seconds the service asked us to wait before retrying
+    # a rate-limited request, or nil when the response carries no timing
+    # information. The retry middleware already honors the standard
+    # `Retry-After` header; override this to read provider-specific
+    # rate-limit headers or the error body.
+    #
+    #     def retry_delay(response : Transport::Response) : Float64?
+    #       response.response_headers.try(&.["x-acme-ratelimit-reset"]?).try(&.to_f64?)
+    #     end
+    def retry_delay(response : Transport::Response) : Float64?
       nil
     end
 
-    # ---- Identity ----
-
+    # Returns the provider slug, delegating to `Provider.slug`.
     def slug : String
       self.class.slug
     end
 
+    # Returns the human-readable provider name, delegating to
+    # `Provider.display_name`.
+    #
+    # :nodoc:
     def name : String
-      self.class.provider_name
+      self.class.display_name
     end
 
+    # :nodoc:
+    def capabilities : CapabilityAugmenter?
+      self.class.capabilities
+    end
+
+    # :nodoc:
     def configuration_requirements : Array(String)
       self.class.configuration_requirements
     end
 
-    # ---- Configuration ----
+    # :nodoc:
+    def same_credentials?(other : Provider) : Bool
+      settings == other.settings
+    end
 
+    # :nodoc:
+    def original_image_detail? : Bool
+      false
+    end
+
+    # :nodoc:
+    def protocols : Hash(String, Protocol.class)
+      self.class.protocols
+    end
+
+    # Returns the protocol class to use for *model*. Override to route
+    # between registered protocols per model or request operation. An
+    # explicit `protocol:` override on the chat or the provider's
+    # `<slug>_protocol` configuration option takes precedence over this
+    # hook.
+    #
+    #     def protocol_for(model : Model?, request : Request) : Protocol.class
+    #       model.try(&.id.matches?(/audio|realtime/)) ? fetch_protocol("chat_completions") : super
+    #     end
+    def protocol_for(model : Model?, request : Request) : Protocol.class
+      default_protocol
+    end
+
+    # Runs a chat completion, streaming each Chunk to the block.
+    #
+    # :nodoc:
+    def complete(messages : Array(Message), **options, &block : Chunk ->) : Message
+      complete(messages, **options, on_chunk: block)
+    end
+
+    # Runs a chat completion and returns the assistant's Message. With
+    # *on_chunk* the response is streamed.
+    #
+    # :nodoc:
+    def complete(messages : Array(Message), *, tools : Hash(String, Tool), temperature : Float64?, model : Model,
+                 provider_options : Protocol::Payload = Protocol::Payload.new,
+                 headers : Protocol::Headers = Protocol::Headers.new, schema : Protocol::Payload? = nil,
+                 max_output_tokens : Int? = nil, thinking : Thinking::Config? = nil, citations : Bool = false,
+                 caching : Protocol::Caching = nil, tool_prefs : Protocol::Payload? = nil,
+                 protocol : String | Symbol | Nil = nil,
+                 before_request : Array(Protocol::BeforeRequest) = [] of Protocol::BeforeRequest,
+                 usage_recorder : Protocol::UsageRecorder? = nil,
+                 progress_recorder : Protocol::ProgressRecorder? = nil,
+                 provider_tools : Array(Tools::ProviderTools::Entry) = [] of Tools::ProviderTools::Entry,
+                 compaction : Protocol::Payload? = nil, end_user : String? = nil,
+                 on_chunk : Protocol::ChunkHandler? = nil) : Message
+      protocol_class = resolve_protocol(protocol, model, Request.new(tools: tools, schema: schema,
+        thinking: thinking, tool_prefs: tool_prefs, citations: citations, provider_tools: provider_tools,
+        messages: messages))
+      protocol_class.new(self, model).complete(
+        messages,
+        tools: tools,
+        provider_tools: provider_tools,
+        tool_prefs: tool_prefs,
+        temperature: temperature,
+        max_output_tokens: max_output_tokens.try(&.to_i64),
+        provider_options: provider_options,
+        headers: headers,
+        schema: schema,
+        thinking: thinking,
+        citations: citations,
+        caching: caching,
+        compaction: compaction,
+        end_user: end_user,
+        before_request: before_request,
+        usage_recorder: usage_recorder,
+        progress_recorder: progress_recorder,
+        on_chunk: on_chunk
+      )
+    end
+
+    # :nodoc:
+    def tool_search?(model : Model, *, protocol : String | Symbol | Nil = nil) : Bool
+      preprocessing_protocol(protocol, model).tool_search?
+    end
+
+    # :nodoc:
+    def skipped_tool_call_error(tool_call : ToolCall, *, model : Model,
+                                protocol : String | Symbol | Nil = nil) : String?
+      resolve_protocol(protocol, model).new(self, model).skipped_tool_call_error(tool_call)
+    end
+
+    # :nodoc:
+    def tool_approval_response(tool_call : ToolCall, *, approved : Bool, model : Model,
+                               protocol : String | Symbol | Nil = nil, note : String? = nil) : Message
+      resolve_protocol(protocol, model).new(self, model).tool_approval_response(tool_call, approved: approved,
+        note: note)
+    end
+
+    # :nodoc:
+    def compact(messages : Array(Message), *, model : Model, protocol : String | Symbol | Nil = nil,
+                headers : Protocol::Headers = Protocol::Headers.new,
+                before_request : Array(Protocol::BeforeRequest) = [] of Protocol::BeforeRequest,
+                usage_recorder : Protocol::UsageRecorder? = nil) : Message
+      resolve_protocol(protocol, model).new(self, model).compact(
+        messages, headers: headers, before_request: before_request, usage_recorder: usage_recorder
+      )
+    end
+
+    # Renders the payload of a chat request without sending it.
+    #
+    # :nodoc:
+    def render(messages : Array(Message), *, tools : Hash(String, Tool), temperature : Float64?, model : Model,
+               provider_options : Protocol::Payload = Protocol::Payload.new, schema : Protocol::Payload? = nil,
+               thinking : Thinking::Config? = nil, max_output_tokens : Int? = nil, citations : Bool = false,
+               caching : Protocol::Caching = nil, tool_prefs : Protocol::Payload? = nil,
+               protocol : String | Symbol | Nil = nil,
+               before_request : Array(Protocol::BeforeRequest) = [] of Protocol::BeforeRequest,
+               provider_tools : Array(Tools::ProviderTools::Entry) = [] of Tools::ProviderTools::Entry,
+               compaction : Protocol::Payload? = nil, end_user : String? = nil) : Protocol::Payload
+      protocol_class = resolve_protocol(protocol, model, Request.new(tools: tools, schema: schema,
+        thinking: thinking, tool_prefs: tool_prefs, citations: citations, provider_tools: provider_tools,
+        messages: messages))
+      protocol_class.new(self, model).render(
+        messages,
+        tools: tools,
+        provider_tools: provider_tools,
+        tool_prefs: tool_prefs,
+        temperature: temperature,
+        max_output_tokens: max_output_tokens.try(&.to_i64),
+        provider_options: provider_options,
+        schema: schema,
+        thinking: thinking,
+        citations: citations,
+        caching: caching,
+        compaction: compaction,
+        end_user: end_user,
+        before_request: before_request
+      )
+    end
+
+    # :nodoc:
+    def count_tokens(messages : Array(Message), *, model : Model, tools : Hash(String, Tool) = {} of String => Tool,
+                     tool_prefs : Protocol::Payload? = nil, thinking : Thinking::Config? = nil,
+                     schema : Protocol::Payload? = nil, citations : Bool = false, caching : Protocol::Caching = nil,
+                     protocol : String | Symbol | Nil = nil) : Int64
+      protocol_class = resolve_protocol(protocol, model, Request.new(tools: tools, schema: schema,
+        thinking: thinking, tool_prefs: tool_prefs, citations: citations))
+      protocol_class.new(self, model).count_tokens(
+        messages,
+        tools: tools,
+        tool_prefs: tool_prefs,
+        thinking: thinking,
+        schema: schema,
+        citations: citations,
+        caching: caching
+      )
+    end
+
+    # :nodoc:
+    def fallback_caching(caching : Hash(String, JSON::Any), *, model : Model,
+                         protocol : String | Symbol | Nil = nil) : Hash(String, JSON::Any)
+      preprocessing_protocol(protocol, model).fallback_caching(caching)
+    end
+
+    # :nodoc:
+    def cache_key?(*, model : Model, protocol : String | Symbol | Nil = nil) : Bool
+      preprocessing_protocol(protocol, model).cache_key?
+    end
+
+    # :nodoc:
+    def preprocess_messages(messages : Array(Message), *, model : Model, protocol : String | Symbol | Nil = nil,
+                            unsupported_attachment : Protocol::UnsupportedAttachmentHandler? = nil) : Array(Message)
+      preprocessor = preprocessing_protocol(protocol, model)
+      messages.map { |message| preprocessor.preprocess_message(message, unsupported_attachment: unsupported_attachment) }
+    end
+
+    # :nodoc:
+    def discard_missing_uploads(messages : Array(Message), error : Error, *, model : Model,
+                                protocol : String | Symbol | Nil = nil) : Array(UploadedFile)
+      preprocessing_protocol(protocol, model).discard_missing_uploads(messages, error)
+    end
+
+    # :nodoc:
+    def batches? : Bool
+      batch_protocol.batches?
+    end
+
+    # Submits *requests* as one batch. The description it returns names the
+    # protocol that made it under "batch_protocol".
+    #
+    # :nodoc:
+    def create_batch(requests : Array(Protocol::Payload)) : Protocol::Payload
+      protocol = batch_protocol_for(requests)
+      ensure_batches_supported!(protocol)
+      with_batch_protocol(protocol.new(self).create_batch(requests), protocol)
+    end
+
+    # :nodoc:
+    def find_batch(id : String) : Protocol::Payload
+      ensure_batches_supported!
+      batch_protocol.new(self).find_batch(id)
+    end
+
+    # :nodoc:
+    def cancel_batch(id : String) : Protocol::Payload
+      ensure_batches_supported!
+      batch_protocol.new(self).cancel_batch(id)
+    end
+
+    # :nodoc:
+    def batch_results(id : String, *,
+                      batch_protocol : Protocol.class | String | Symbol | Nil = nil) : Array(Batch::Result)
+      protocol = resolve_batch_protocol(batch_protocol) || self.batch_protocol
+      ensure_batches_supported!(protocol)
+      protocol.new(self).batch_results(id)
+    end
+
+    # :nodoc:
+    def batch_status(raw_status : String?, *, completed : Bool,
+                     batch_protocol : Protocol.class | String | Symbol | Nil = nil) : String
+      protocol = resolve_batch_protocol(batch_protocol) || self.batch_protocol
+      ensure_batches_supported!(protocol)
+      protocol.new(self).parse_batch_status(raw_status, completed: completed)
+    end
+
+    # :nodoc:
+    def batch_cost(tokens : Tokens, *, model : Model?, category : String | Symbol = "text_tokens") : Cost
+      standard = Cost.new(tokens: tokens, model: model, category: category)
+      return standard if tokens.reported_cost || model.nil?
+
+      pricing = model.pricing.category?(category.to_s) || Model::PricingCategory.new
+      batch_tier = long_context_pricing?(pricing, tokens) ? nil : pricing.batch
+      batch = batch_tier ? Cost.new(tokens: tokens, model: model, category: category, tier: "batch") : nil
+      amounts = batch_cost_amounts(standard: standard, batch: batch, batch_tier: batch_tier, model: model)
+      Cost.new(amounts: amounts, missing: batch_cost_missing(amounts, standard), reported: standard.tokens?)
+    end
+
+    # :nodoc:
+    def batch_cost_missing(amounts : Cost::Amounts, standard : Cost) : Array(Cost::Component)
+      amounts.compact_map do |component, amount|
+        next unless amount.nil?
+
+        component if standard.missing?(component) || standard.amount(component).try(&.positive?)
+      end
+    end
+
+    # :nodoc:
+    def batch_cost_amounts(*, standard : Cost, batch : Cost?, batch_tier : Model::PricingTier?,
+                           model : Model) : Cost::Amounts
+      amounts = Cost::Amounts.new
+      BATCH_RATE_COMPONENTS.each do |component|
+        amounts[component] = if batch && batch_tier && batch_rate(batch_tier, component)
+                               batch.amount(component)
+                             else
+                               value = standard.amount(component)
+                               multiplier = batch_cost_multiplier(model: model, component: component)
+                               value && multiplier ? value * multiplier : nil
+                             end
+      end
+      amounts
+    end
+
+    # The share of the standard price a batch request costs for *component*
+    # on *model*, or nil when the registry's batch prices are all there is.
+    #
+    # :nodoc:
+    def batch_cost_multiplier(*, model : Model, component : Cost::Component) : Float64?
+      nil
+    end
+
+    # :nodoc:
+    def long_context_pricing?(pricing : Model::PricingCategory, tokens : Tokens) : Bool
+      threshold = pricing.long_context_threshold
+      return false unless pricing.long_context && threshold
+
+      (tokens.input || 0_i64) + (tokens.cache_read || 0_i64) + (tokens.cache_write || 0_i64) > threshold
+    end
+
+    # :nodoc:
+    def batch_protocol_name(protocol : Protocol.class) : String?
+      protocols.key_for?(protocol)
+    end
+
+    # :nodoc:
+    def files? : Bool
+      protocols.has_key?("files")
+    end
+
+    # Returns a String naming the account that owns the files this provider
+    # uploads, or nil to keep each upload within the process that made it.
+    # The base implementation returns nil. A persisted chat reuses an upload
+    # in later processes only under the same identity, so build it from what
+    # decides where uploaded files live, such as the endpoint and API key,
+    # an organization or project, or a storage bucket. Digest anything
+    # secret, and leave out credentials that rotate, such as session tokens:
+    #
+    #     def account_identity : String?
+    #       account_digest(api_base, @config.acme_api_key)
+    #     end
+    def account_identity : String?
+      nil
+    end
+
+    # :nodoc:
+    def list_models : Array(Model)
+      listing_protocol.new(self).list_models
+    end
+
+    # :nodoc:
+    def tokenize(text : String, *, model : Model?) : Tokenization
+      protocol = resolve_protocol(nil, model, Request.new(operation: "tokenize"))
+      protocol.new(self, model).tokenize(text, model: model_id_for(model))
+    end
+
+    # :nodoc:
+    def embed(text : Protocol::EmbeddingInput, *, model : Model?, dimensions : Int32?, task_type : String? = nil,
+              title : String? = nil, with sources = nil,
+              provider_options : Protocol::Payload = Protocol::Payload.new) : Embedding
+      protocol = resolve_protocol(nil, model, Request.new(operation: "embed")).new(self, model)
+      protocol.reject_options("embed", task_type: task_type, title: title)
+      protocol.embed(text, model: model_id_for(model), dimensions: dimensions, task_type: task_type, title: title,
+        with: sources, provider_options: provider_options)
+    end
+
+    # :nodoc:
+    def render_embedding(text : Protocol::EmbeddingInput, *, model : Model?,
+                         dimensions : Int32? = nil) : Protocol::Payload
+      protocol = resolve_protocol(nil, model, Request.new(operation: "embed"))
+      protocol.new(self, model).render_embedding(text, model: model_id_for(model), dimensions: dimensions)
+    end
+
+    # :nodoc:
+    def moderate(input : Protocol::ModerationInput, *, model : Model?, with sources = nil,
+                 provider_options : Protocol::Payload = Protocol::Payload.new) : Moderation
+      protocol = resolve_protocol(nil, model, Request.new(operation: "moderate"))
+      protocol.new(self, model).moderate(
+        input, model: model_id_for(model), with: sources, provider_options: provider_options
+      )
+    end
+
+    # :nodoc:
+    def research_later(prompt : String, **options) : ResearchJob
+      fetch_protocol("research").new(self).create_research_job(prompt, **options)
+    end
+
+    # :nodoc:
+    def find_research_job(id : String) : ResearchJob
+      fetch_protocol("research").new(self).find_research_job(id)
+    end
+
+    # :nodoc:
+    def paint(prompt : String, *, model : Model?, size : String?, count : Int32? = nil, with sources = nil, mask = nil,
+              provider_options : Protocol::Payload = Protocol::Payload.new) : Image | Array(Image) | Nil
+      protocol = resolve_protocol(nil, model, Request.new(operation: "paint")).new(self, model)
+      protocol.reject_options("paint", count: (count && count > 1 ? count : nil))
+      protocol.paint(prompt, model: model_id_for(model), size: size, count: count, with: sources, mask: mask,
+        provider_options: provider_options)
+    end
+
+    # :nodoc:
+    def animate_later(prompt : String?, *, model : Model?, with sources = nil,
+                      extend source : Video | Protocol::FileSource | Nil = nil,
+                      provider_options : Protocol::Payload = Protocol::Payload.new) : VideoJob
+      protocol = resolve_protocol(nil, model, Request.new(operation: "animate"))
+      protocol.new(self, model).animate_later(
+        prompt, model: model_id_for(model), with: sources, extend: source, provider_options: provider_options
+      )
+    end
+
+    # :nodoc:
+    def find_video_job(id : String, *, model : Model?) : VideoJob
+      protocol = resolve_protocol(nil, model, Request.new(operation: "animate"))
+      protocol.new(self, model).find_video_job(id, model: model_id_for(model))
+    end
+
+    # Generates speech, streaming each SpeechChunk to the block.
+    #
+    # :nodoc:
+    def speak(input : String, **options, &block : SpeechChunk ->) : Speech
+      speak(input, **options, on_chunk: block)
+    end
+
+    # :nodoc:
+    def speak(input : String, *, model : Model?, voice : String?, format : String?,
+              provider_options : Protocol::Payload = Protocol::Payload.new,
+              on_chunk : Proc(SpeechChunk, Nil)? = nil) : Speech
+      protocol = resolve_protocol(nil, model, Request.new(operation: "speak"))
+      protocol.new(self, model).speak(
+        input, model: model_id_for(model), voice: voice, format: format, provider_options: provider_options,
+        on_chunk: on_chunk
+      )
+    end
+
+    # Transcribes audio, streaming each TranscriptionChunk to the block.
+    #
+    # :nodoc:
+    def transcribe(audio_file : Protocol::FileSource, **options, &block : TranscriptionChunk ->) : Transcription
+      transcribe(audio_file, **options, on_chunk: block)
+    end
+
+    # :nodoc:
+    def transcribe(audio_file : Protocol::FileSource, *, model : Model?, language : String?,
+                   format : String? = nil, timestamps : String | Symbol | Nil = nil,
+                   speaker_names : Array(String)? = nil, speaker_references = nil,
+                   provider_options : Protocol::Payload = Protocol::Payload.new, prompt : String? = nil,
+                   temperature : Float64? = nil,
+                   on_chunk : Proc(TranscriptionChunk, Nil)? = nil) : Transcription
+      protocol = resolve_protocol(nil, model, Request.new(operation: "transcribe")).new(self, model)
+      protocol.reject_options("transcribe", format: format, temperature: temperature, prompt: prompt,
+        speaker_names: speaker_names, speaker_references: speaker_references,
+        named_speakers: (speaker_names.nil? || speaker_names.empty? ? nil : speaker_names))
+      options = protocol.render_transcription_options(timestamps: timestamps, format: format,
+        streaming: !on_chunk.nil?)
+      provider_options = Support::Utils.deep_merge(options, provider_options)
+      protocol.transcribe(
+        audio_file,
+        model: model_id_for(model),
+        language: language,
+        format: format,
+        speaker_names: speaker_names,
+        speaker_references: speaker_references,
+        provider_options: provider_options,
+        prompt: prompt,
+        temperature: temperature,
+        on_chunk: on_chunk
+      )
+    end
+
+    # :nodoc:
+    def ocr(file : Protocol::FileSource, *, model : Model?, pages : Array(Int32)? = nil,
+            provider_options : Protocol::Payload = Protocol::Payload.new) : OCR
+      protocol = resolve_protocol(nil, model, Request.new(operation: "ocr"))
+      protocol.new(self, model).ocr(file, model: model_id_for(model), pages: pages,
+        provider_options: provider_options)
+    end
+
+    # :nodoc:
+    def rerank(query : String, documents : Array(String), *, model : Model?, top_n : Int32? = nil,
+               provider_options : Protocol::Payload = Protocol::Payload.new) : Rerank
+      protocol = resolve_protocol(nil, model, Request.new(operation: "rerank"))
+      protocol.new(self, model).rerank(query, documents, model: model_id_for(model), top_n: top_n,
+        provider_options: provider_options)
+    end
+
+    # :nodoc:
+    def judge(input : JSON::Any | String | Nil, *, questions : Protocol::Payload, model : Model?, with sources = nil,
+              provider_options : Protocol::Payload = Protocol::Payload.new) : Judgment
+      protocol = resolve_protocol(nil, model, Request.new(operation: "judge"))
+      protocol.new(self, model).judge(input, questions: questions, model: model_id_for(model), with: sources,
+        provider_options: provider_options)
+    end
+
+    # :nodoc:
+    def upload_file(file : Protocol::FileSource, *, filename : String? = nil, purpose : String? = nil,
+                    expires_in : Int? = nil, uri : String? = nil, content_type : String? = nil,
+                    provider_options : Protocol::Payload = Protocol::Payload.new) : UploadedFile
+      ensure_files_supported!
+
+      protocol = protocols["files"].new(self)
+      protocol.reject_options("upload", purpose: purpose, expires_in: expires_in, uri: uri)
+      protocol.upload(file, filename: filename, purpose: purpose, expires_in: expires_in.try(&.to_i64), uri: uri,
+        content_type: content_type, provider_options: provider_options)
+    end
+
+    # :nodoc:
+    def cache_content(content : String?, *, model : Model?, ttl : Message::CacheTTL? = nil,
+                      instructions : String? = nil, with sources = nil) : CachedContent
+      protocol = resolve_protocol(nil, model, Request.new(operation: "cache"))
+      protocol.new(self, model).cache_content(
+        content, model: model_id_for(model), ttl: ttl, instructions: instructions, with: sources
+      )
+    end
+
+    # :nodoc:
+    def find_cache(name : String) : CachedContent
+      default_protocol.new(self).find_cache(name)
+    end
+
+    # :nodoc:
+    def delete_cache(name : String) : Bool
+      default_protocol.new(self).delete_cache(name)
+    end
+
+    # :nodoc:
+    def extend_cache(name : String, *, ttl : Message::CacheTTL?) : CachedContent
+      default_protocol.new(self).extend_cache(name, ttl: ttl)
+    end
+
+    # :nodoc:
+    def find_file(file_id : String) : UploadedFile
+      ensure_files_supported!
+      protocols["files"].new(self).find(file_id)
+    end
+
+    # Returns the bytes of an uploaded file, as a String holding them.
+    #
+    # :nodoc:
+    def download_file(file_id : String) : String
+      ensure_files_supported!
+      protocols["files"].new(self).download(file_id)
+    end
+
+    # :nodoc:
+    def list_file_uris(uri : String) : Array(String)
+      ensure_files_supported!
+      protocols["files"].new(self).list_uris(uri)
+    end
+
+    # The value of each of the provider's configuration options, as text.
+    #
+    # :nodoc:
+    def settings : Array(String?)
+      self.class.configuration_options.map { |option| @config.setting?(option) }
+    end
+
+    # :nodoc:
     def configured? : Bool
       self.class.configured?(@config)
     end
 
-    # Instance delegators to the class-level locality flags (ruby_llm parity).
+    # :nodoc:
     def local? : Bool
       self.class.local?
     end
 
-    def remote? : Bool
-      self.class.remote?
-    end
-
+    # :nodoc:
     def assume_models_exist? : Bool
       self.class.assume_models_exist?
     end
 
-    private def ensure_configured! : Nil
-      missing = self.class.configuration_requirements.reject { |req| @config.configured?(req) }
-      return if missing.empty?
+    # What the provider wrote about the error in *response*, or nil.
+    #
+    # Divergence: ruby_llm returns whatever the body holds. Here the base
+    # implementation returns a String; an override may return a `JSON::Any`,
+    # which the transport renders as JSON text.
+    #
+    # :nodoc:
+    def parse_error(response : Transport::Response) : String?
+      body = parse_error_body(response)
+      return unless body
 
-      raise ConfigurationError.new(
-        "Missing configuration for #{name}: #{missing.join(", ")}. " \
-        "Set these keys on CrystalLLM.config before using this provider."
-      )
-    end
-
-    # ---- Error extraction (the provider half of the llm_errors middleware) ----
-
-    # Extracts a human error message from a provider error response body.
-    def parse_error(response : Crest::Response) : String?
-      body = response.body
-      return nil if body.empty?
-
-      parsed = parse_json(body)
-      return body if parsed.nil?
-
-      if hash = parsed.as_h?
-        extract_hash_error(hash)
-      elsif array = parsed.as_a?
-        # ruby_llm maps each part then `.join('. ')`. Ruby's `join` renders a nil
-        # element as "" (not dropped), so a nil message becomes an empty segment —
-        # use `... || ""` rather than `compact_map`, which would drop it.
-        array.map { |part| part.as_h?.try { |part_hash| extract_hash_error(part_hash) } || "" }.join(". ")
+      if part = body.as_h?
+        error_part_message(JSON::Any.new(part))
+      elsif parts = body.as_a?
+        messages = parts.compact_map { |item| error_part_message(item) }.reject(&.empty?)
+        messages.empty? ? nil : messages.join(". ")
       else
-        parsed.as_s?
+        Support::JSONValue.string?(body)
       end
     end
 
-    private def extract_hash_error(hash : Hash(String, JSON::Any)) : String?
-      error = hash["error"]?
-      return nil unless error
-      return error.as_s if error.as_s?
-
-      error.as_h?.try { |error_hash| error_hash["message"]?.try(&.as_s?) }
-    end
-
-    private def parse_json(body : String) : JSON::Any?
-      JSON.parse(body)
-    rescue JSON::ParseException
+    # Returns the status a response sent as a success really means, for a
+    # provider that reports failures in a 2xx body, or nil.
+    #
+    # :nodoc:
+    def error_status(response : Transport::Response) : Int32?
       nil
     end
 
-    # ---- Class-level registry ----
+    # Returns the provider's code for an error *response*, such as
+    # "invalid_request_error", from the body's `code`, `status`, or `type`
+    # under `error`, or its `code` or `type`, or nil. Override when the
+    # provider names its errors elsewhere.
+    #
+    # :nodoc:
+    def parse_error_code(response : Transport::Response) : String?
+      body = parse_error_body(response)
+      body = body.as_a.find(&.as_h?) if body && body.as_a?
+      fields = body.try(&.as_h?)
+      return unless fields
 
-    @@providers = {} of String => Provider.class
-
-    def self.register(name : String, provider_class : Provider.class) : Nil
-      @@providers[name] = provider_class
+      candidates = [] of JSON::Any?
+      if error = fields["error"]?.try(&.as_h?)
+        candidates << error["code"]? << error["status"]? << error["type"]?
+      end
+      candidates << fields["code"]?
+      candidates << fields["type"]? unless fields["type"]?.try(&.as_s?) == "error"
+      candidates.compact_map { |candidate| candidate.try(&.as_s?) }.find(&.matches?(Error::ERROR_CODE))
     end
 
-    def self.resolve(name : String) : Provider.class | ::Nil
-      @@providers[name]?
+    # Registers *protocol_class* under *name*. The first registered protocol
+    # becomes the provider's default. Pass *batches* to compose batch
+    # operations into the registered protocol.
+    #
+    #     protocol :chat_completions, ChatCompletions
+    #     protocol :responses, Protocols::Responses, batches: Protocols::Responses::Batches
+    #
+    # With *batches*, the registered class is a subclass of *protocol_class*
+    # that includes the module, defined inside the provider as
+    # `<Name>WithBatches` (`ResponsesWithBatches`).
+    macro protocol(name, protocol_class, batches = nil)
+      {% if batches %}
+        # :nodoc:
+        class {{ name.id.stringify.camelcase.id }}WithBatches < {{ protocol_class }}
+          include {{ batches }}
+        end
+
+        register_protocol({{ name.id.stringify }}, {{ name.id.stringify.camelcase.id }}WithBatches)
+      {% else %}
+        register_protocol({{ name.id.stringify }}, {{ protocol_class }})
+      {% end %}
     end
 
-    def self.providers : Hash(String, Provider.class)
-      @@providers
+    # What the `protocol` macro expands to.
+    #
+    # :nodoc:
+    def self.register_protocol(name : String | Symbol, protocol_class : Protocol.class) : Protocol.class
+      registry = (@@protocols[self] ||= {} of String => Protocol.class)
+      @@default_protocols[self] = name.to_s if registry.empty?
+      registry[name.to_s] = protocol_class
     end
 
-    def self.provider_name : String
-      to_s.split("::").last
+    # The name of the provider's default protocol: the first it registered.
+    #
+    # :nodoc:
+    def self.default_protocol : String?
+      @@default_protocols[self]?
     end
 
+    # The provider's protocols by name. A provider subclass does not
+    # inherit its parent's.
+    #
+    # :nodoc:
+    def self.protocols : Hash(String, Protocol.class)
+      @@protocols[self] ||= {} of String => Protocol.class
+    end
+
+    # Returns the provider slug, a short lowercase string that identifies
+    # the provider and prefixes its configuration keys. Set by `register`,
+    # or derived from the class name.
     def self.slug : String
-      provider_name.downcase
+      @@slugs[self]? || name.split("::").last.downcase
     end
 
+    # :nodoc:
+    def self.slug=(slug : String)
+      @@slugs[self] = slug
+    end
+
+    # Returns the human-readable provider name, derived from the class
+    # name. Override for custom branding.
+    def self.display_name : String
+      name.split("::").last
+    end
+
+    # Returns the provider's narrow model capability augmenter, or nil when
+    # models.dev and the provider listing are sufficient.
+    def self.capabilities : CapabilityAugmenter?
+      nil
+    end
+
+    # Returns the thinking options that turn thinking off for *model_id*, or
+    # nil when the provider has no off control beyond the model registry.
+    #
+    # :nodoc:
+    def self.thinking_off_control(model_id : String) : Hash(String, JSON::Any)?
+      nil
+    end
+
+    # Returns the multiple of the input price that a prompt cache write
+    # with lifetime *ttl* costs on *model_id*, or nil when the registry's
+    # cache-write price applies. Providers whose models.dev cache-write
+    # price covers only the default lifetime override it.
+    #
+    # :nodoc:
+    def self.cache_write_input_multiplier(model_id : String, ttl : String) : Float64?
+      nil
+    end
+
+    # :nodoc:
+    def self.models_dev_alias(model_id : String, models_dev_by_key : Hash(String, Model),
+                              provider_model : Model? = nil) : Model?
+      nil
+    end
+
+    # The id CrystalLLM registers for a models.dev entry. Providers whose
+    # catalog spells ids differently from models.dev override this.
+    #
+    # :nodoc:
+    def self.models_dev_model_id(id : String) : String
+      id
+    end
+
+    # The models.dev provider ids whose catalogs list this provider's
+    # models. Empty for a provider models.dev does not list.
+    #
+    # :nodoc:
+    def self.models_dev_provider_ids : Array(String)
+      [] of String
+    end
+
+    # The provider's `gen_ai.provider.name` in the OpenTelemetry GenAI
+    # conventions. Providers the conventions name differently override this.
+    #
+    # :nodoc:
+    def self.open_telemetry_name : String
+      slug
+    end
+
+    # Returns the configuration keys that must be set before the provider
+    # is usable. The base implementation returns an empty array.
+    #
+    #     def self.configuration_requirements : Array(String)
+    #       %w[acme_api_key]
+    #     end
     def self.configuration_requirements : Array(String)
       [] of String
     end
 
+    # Returns every configuration key the provider contributes. The
+    # provider's file declares each one, and `<slug>_protocol`, on
+    # `Configuration`. The base implementation returns an empty array.
+    #
+    #     def self.configuration_options : Array(String)
+    #       %w[acme_api_key acme_api_base]
+    #     end
     def self.configuration_options : Array(String)
       [] of String
     end
 
-    # Locality flags (ruby_llm parity). A "local" provider runs against a
-    # locally-hosted endpoint (e.g. Ollama); the default is remote. Concrete
-    # providers override `local?` when appropriate.
+    # Returns whether the provider talks to a locally hosted service. The
+    # base implementation returns false. Local providers such as Ollama
+    # return true.
     def self.local? : Bool
       false
     end
 
+    # :nodoc:
     def self.remote? : Bool
       !local?
     end
 
-    # Whether the provider serves models not present in the registry (ruby_llm
-    # uses this to skip model-existence validation, e.g. for local providers).
+    # Returns whether the provider accepts model ids missing from the model
+    # registry. The base implementation returns false.
     def self.assume_models_exist? : Bool
       false
     end
 
+    # Returns whether *operation* requires an inference model. Override for
+    # endpoints that operate on an explicitly configured resource.
+    #
+    # :nodoc:
+    def self.model_required?(*, operation : String) : Bool
+      true
+    end
+
+    # :nodoc:
     def self.configured?(config : Configuration) : Bool
-      configuration_requirements.all? { |req| config.configured?(req) }
+      configuration_requirements.all? { |requirement| config.configured?(requirement) }
     end
 
-    # Resolves the provider class that serves *model* via the model registry
-    # (ruby_llm's `Provider.for`). Raises if the model isn't found.
-    def self.for(model : String) : Provider.class | ::Nil
-      model_info = Models.find(model)
-      provider = model_info.provider
-      provider.nil? ? nil : resolve(provider)
+    # Returns the part of *message* that holds its answer, as read by the
+    # first of the provider's protocols that marks parts of a turn as
+    # intermediate, or nil when none does. Such a protocol defines
+    # `self.parse_answer_text(message)`.
+    #
+    # :nodoc:
+    def self.answer_text(message : Message) : String?
+      protocols.each_value do |protocol|
+        text = protocol.parse_answer_text(message)
+        return text if text
+      end
+      nil
     end
 
-    def self.local_providers : Array(Provider.class)
-      @@providers.values.select(&.local?)
+    # Returns the pages hosted web searches used for *message*, as read by
+    # each of the provider's protocols that reports them. Such a protocol
+    # defines `self.parse_web_sources(message)`.
+    #
+    # :nodoc:
+    def self.web_sources(message : Message) : Array(WebSource)
+      protocols.values.flat_map(&.parse_web_sources(message))
     end
 
-    def self.remote_providers : Array(Provider.class)
-      @@providers.values.select(&.remote?)
+    # Registers *provider_class* under the slug *name*, making it available
+    # to `CrystalLLM.chat` and the other top-level helpers. Stamps the
+    # class's slug and adds it to `providers`. A provider shard may pass the
+    # path to its bundled model catalog.
+    #
+    #     CrystalLLM::Provider.register :acme, CrystalLLM::Providers::Acme
+    #     CrystalLLM::Provider.register :acme, CrystalLLM::Providers::Acme,
+    #       models: File.expand_path("../../models.json", __DIR__)
+    def self.register(name : String | Symbol, provider_class : Provider.class, *, models : String? = nil) : Nil
+      slug = name.to_s
+      provider_class.slug = slug
+      @@providers[slug] = provider_class
+      if models
+        @@model_registry_files[slug] = models
+      else
+        @@model_registry_files.delete(slug)
+      end
     end
 
+    # :nodoc:
+    def self.resolve(name : String | Symbol) : Provider.class | Nil
+      @@providers[name.to_s]?
+    end
+
+    # :nodoc:
+    def self.resolve!(name : String | Symbol) : Provider.class
+      @@providers[name.to_s]? ||
+        raise Error.new("Unknown provider: #{name.inspect}. Available providers: #{@@providers.keys.join(", ")}")
+    end
+
+    # Resolves *model_id* to the id the registry stores it under for this
+    # provider. Defaults to the id unchanged; providers whose catalog ids
+    # differ from their request ids (Bedrock's region prefixes) override it.
+    #
+    # :nodoc:
+    def self.resolve_registry_id(model_id : String, models : Models, config : Configuration? = nil) : String
+      model_id
+    end
+
+    # Returns the id of the model that the deployment named *model_id*
+    # runs, or nil when *model_id* is not a declared deployment. Providers
+    # whose requests name deployments override it.
+    #
+    # :nodoc:
+    def self.deployed_model_id(model_id : String, config : Configuration? = nil) : String?
+      nil
+    end
+
+    # Returns the global registry of providers, mapping slugs to provider
+    # classes.
+    def self.providers : Hash(String, Provider.class)
+      @@providers
+    end
+
+    # :nodoc:
+    def self.model_registry_files : Hash(String, String)
+      @@model_registry_files
+    end
+
+    # :nodoc:
     def self.configured_providers(config : Configuration) : Array(Provider.class)
       @@providers.values.select(&.configured?(config))
     end
 
+    # :nodoc:
     def self.configured_remote_providers(config : Configuration) : Array(Provider.class)
-      @@providers.values.select { |provider_class| provider_class.remote? && provider_class.configured?(config) }
+      @@providers.values.select { |provider| provider.remote? && provider.configured?(config) }
+    end
+
+    private def ensure_batches_supported!(protocol : Protocol.class = batch_protocol) : Nil
+      raise Error.new("#{slug} doesn't support batch requests") unless protocol.batches?
+    end
+
+    private def ensure_files_supported! : Nil
+      return if files?
+
+      raise Error.new("#{slug} doesn't support file uploads")
+    end
+
+    # Returns the protocol class a request goes through: the one named
+    # *name* or by the `<slug>_protocol` option, or else what `protocol_for`
+    # picks. Override to name a protocol for an operation before the lookup:
+    #
+    #     private def resolve_protocol(name : String | Symbol | Nil, model : Model?,
+    #                                  request : Request = Request.new) : Protocol.class
+    #       name ||= "decisions" if request.operation == "judge"
+    #       super
+    #     end
+    private def resolve_protocol(name : String | Symbol | Nil, model : Model?,
+                                 request : Request = Request.new) : Protocol.class
+      explicit = name || configured_protocol
+      explicit ? fetch_protocol(explicit) : protocol_for(model, request)
+    end
+
+    private def preprocessing_protocol(protocol : String | Symbol | Nil, model : Model?) : Protocol
+      resolve_protocol(protocol, model, Request.new).new(self, model)
+    end
+
+    private def default_protocol : Protocol.class
+      fetch_protocol(configured_protocol || self.class.default_protocol)
+    end
+
+    # The model catalog lives at the provider's own listing endpoint, which
+    # the chat protocol override has no say over.
+    private def listing_protocol : Protocol.class
+      fetch_protocol(self.class.default_protocol)
+    end
+
+    private def batch_protocol : Protocol.class
+      fetch_protocol(self.class.default_protocol)
+    end
+
+    private def batch_protocol_for(requests : Array(Protocol::Payload)) : Protocol.class
+      batch_protocol
+    end
+
+    private def batch_protocol_for_name(name : String | Symbol) : Protocol.class | Nil
+      protocol = protocols[name.to_s]?
+      protocol if protocol && protocol.batches?
+    end
+
+    private def resolve_batch_protocol(protocol : Protocol.class | String | Symbol | Nil) : Protocol.class | Nil
+      case protocol
+      when Nil            then nil
+      when String, Symbol then batch_protocol_for_name(protocol)
+      else                     protocol
+      end
+    end
+
+    private def with_batch_protocol(batch : Protocol::Payload, protocol : Protocol.class) : Protocol::Payload
+      batch.merge({"batch_protocol" => JSON::Any.new(batch_protocol_name(protocol))})
+    end
+
+    private def configured_protocol : String?
+      @config["#{slug}_protocol"]?
+    end
+
+    private def fetch_protocol(name : String | Symbol | Nil) : Protocol.class
+      if protocols.empty?
+        raise Error.new("#{self.class.display_name} has no protocols. A provider subclass does not inherit its " \
+                        "parent's protocols, so declare them with `protocol`.")
+      end
+
+      protocols[name.to_s]? || raise Error.new(
+        "#{name} is not a protocol of #{self.class.display_name}. Available: #{protocols.keys.join(", ")}")
+    end
+
+    private def model_id_for(model : Model | String | Nil) : String?
+      model.is_a?(Model) ? model.id : model
+    end
+
+    # Returns the base URL *setting* holds, or *default*, as given. Raises
+    # when it has no http(s) scheme or ends in one of the provider's
+    # *endpoints*, since CrystalLLM adds those paths itself.
+    private def configured_api_base(setting : String | Symbol, default : String? = nil, *,
+                                    example : String? = default, endpoints : Regex? = nil) : String
+      value = @config[setting.to_s]? || default
+      endpoint = endpoints ? value.to_s.sub(/[?#].*/, "").chomp('/')[endpoints]? : nil
+      return value if value && value.matches?(/\Ahttps?:\/\/[^\/?#]/i) && !endpoint
+
+      raise ConfigurationError.new("#{setting} should look like #{example}" \
+                                   "#{endpoint ? " (without #{endpoint})" : ", starting with http:// or https://"}, " \
+                                   "got #{value.inspect}")
+    end
+
+    private def account_digest(*parts) : String
+      Digest::SHA256.hexdigest(parts.join('\0'))
+    end
+
+    private def try_parse_json(maybe_json : JSON::Any) : JSON::Any
+      text = maybe_json.as_s?
+      return maybe_json unless text
+
+      JSON.parse(text)
+    rescue JSON::ParseException
+      maybe_json
+    end
+
+    private def parse_error_body(response : Transport::Response) : JSON::Any?
+      body = response.body
+      raw = body.raw
+      return if raw.nil?
+      return if (raw.is_a?(String) || raw.is_a?(Array) || raw.is_a?(Hash)) && raw.empty?
+
+      try_parse_json(body)
+    end
+
+    private def error_part_message(part : JSON::Any) : String?
+      fields = part.as_h?
+      return Support::JSONValue.string?(part) unless fields
+
+      error = fields["error"]?
+      if text = error.try(&.as_s?)
+        return text
+      end
+
+      detail = fields["detail"]?
+      messages = [error, part, detail].compact_map do |source|
+        source.try(&.as_h?).try(&.["message"]?)
+      end
+      (messages + [detail]).compact_map { |message| message.try(&.as_s?) }.first? ||
+        validation_detail_message(detail)
+    end
+
+    private def validation_detail_message(detail : JSON::Any?) : String?
+      errors = detail.try(&.as_a?)
+      return unless errors
+
+      messages = errors.compact_map { |error| format_validation_error(error) }
+      messages.empty? ? nil : messages.join("; ")
+    end
+
+    private def format_validation_error(error : JSON::Any) : String?
+      fields = error.as_h?
+      return unless fields
+
+      location = Support::JSONValue.strings(fields["loc"]?).join(".")
+      text = [location, Support::JSONValue.string?(fields["msg"]?)].compact.reject(&.empty?).join(": ")
+      text.empty? ? nil : text
+    end
+
+    private def batch_rate(tier : Model::PricingTier, component : Cost::Component) : Float64?
+      case component
+      when .input?       then tier.input_per_million
+      when .output?      then tier.output_per_million
+      when .cache_read?  then tier.cache_read_input_per_million
+      when .cache_write? then tier.cache_write_input_per_million
+      when .thinking?    then tier.reasoning_output_per_million
+      end
+    end
+
+    private def ensure_configured! : Nil
+      return if configured?
+
+      missing = configuration_requirements.reject { |requirement| @config.configured?(requirement) }
+      config_block = String.build do |text|
+        text << "CrystalLLM.configure do |config|\n"
+        missing.each { |key| text << "  config." << key << " = ENV[\"" << key.upcase << "\"]?\n" }
+        text << "end\n"
+      end
+
+      raise ConfigurationError.new(
+        "#{name} provider is not configured. Add this to your initialization:\n\n#{config_block}")
+    end
+
+    # :nodoc:
+    def inspect_attributes
+      {slug: slug}
     end
   end
 end

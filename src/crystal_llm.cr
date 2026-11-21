@@ -61,7 +61,10 @@ require "./crystal_llm/message"
 require "./crystal_llm/chunk"
 require "./crystal_llm/queued_message"
 require "./crystal_llm/request_shape"
+require "./crystal_llm/tools/provider_tools"
 require "./crystal_llm/forward_declarations"
+require "./crystal_llm/protocol"
+require "./crystal_llm/provider"
 
 module CrystalLLM
   @@config : Configuration? = nil

@@ -143,6 +143,13 @@ module CrystalLLM
         JSON::Any.new(payload)
       end
 
+      # What a protocol seam declared to return `Protocol::Body` hands over.
+      # Without this overload the union reaches the one below, which cannot
+      # encode a form as JSON, and the call does not compile.
+      def self.body_from(payload : Hash(String, JSON::Any) | Multipart::Form) : Body
+        payload.is_a?(Hash(String, JSON::Any)) ? JSON::Any.new(payload) : payload
+      end
+
       def self.body_from(payload) : Body
         JSON.parse(payload.to_json)
       end

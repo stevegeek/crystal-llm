@@ -27,11 +27,19 @@ private class SpecModeration < CrystalLLM::Provider
   def self.model_required?(*, operation : String) : Bool
     operation != "moderation"
   end
+
+  def api_base : String
+    "http://127.0.0.1:9/v1"
+  end
 end
 
 private class SpecOpenWorld < CrystalLLM::Provider
   def self.assume_models_exist? : Bool
     true
+  end
+
+  def api_base : String
+    "http://127.0.0.1:9/v1"
   end
 end
 
@@ -116,6 +124,12 @@ describe CrystalLLM::Models do
   end
 
   describe ".resolve" do
+    # Resolving builds the provider, which checks its configuration.
+    before_each do
+      CrystalLLM.config.spec_alpha_api_key = "test-key"
+      CrystalLLM.config.spec_local_api_base = "http://127.0.0.1:9/v1"
+    end
+
     it "resolves a model and builds its provider" do
       CrystalLLM::Provider.register(:alpha, SpecAlphaProvider)
       CrystalLLM.config.model_registry_store = SpecStore.new([registry_model("alpha-1", "alpha")])
@@ -133,6 +147,7 @@ describe CrystalLLM::Models do
       CrystalLLM::Provider.register(:openai, SpecAlphaProvider)
       CrystalLLM::Provider.register(:openrouter, SpecBetaProvider)
       config = CrystalLLM.config.dup
+      config.spec_alpha_api_key = nil
       config.spec_beta_api_key = "key"
       CrystalLLM.config.model_registry_store = SpecStore.new(
         [registry_model("shared", "openai"), registry_model("shared", "openrouter")]

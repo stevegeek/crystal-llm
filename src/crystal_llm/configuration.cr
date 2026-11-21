@@ -378,6 +378,24 @@ module CrystalLLM
       {% end %}
     end
 
+    # The value of the named option as text, or nil for an unset option or
+    # an unknown name: what a provider's credentials are compared and
+    # digested by, whatever their types.
+    #
+    # :nodoc:
+    def setting?(key : String) : String?
+      {% begin %}
+        case key
+        {% for ivar in @type.instance_vars %}
+          when {{ ivar.name.stringify }}
+            value = @{{ ivar.name }}
+            value.nil? ? nil : value.to_s
+        {% end %}
+        else nil
+        end
+      {% end %}
+    end
+
     # True when the named option is set (neither nil nor false): the Crystal
     # analog of ruby_llm's `config.send(requirement)` truthiness check.
     def configured?(key : String) : Bool

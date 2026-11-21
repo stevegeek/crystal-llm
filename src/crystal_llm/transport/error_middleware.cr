@@ -149,7 +149,10 @@ module CrystalLLM
       # Raises the error *response* calls for, or returns nil for a response
       # that did not fail. *provider* reads the message, the error code, and
       # the status a 2xx response really means out of the body.
-      def self.parse_error(*, provider : Provider?, response : Response) : Nil
+      #
+      # *provider* is a Provider, or the Protocol reading a stream, which
+      # answers the same questions, usually by asking its provider.
+      def self.parse_error(*, provider : Provider | Protocol | Nil, response : Response) : Nil
         status = failure_status(provider, response)
         return if (200..399).includes?(status)
 
@@ -157,7 +160,7 @@ module CrystalLLM
         raise build_error(message, status, response, provider)
       end
 
-      private def self.failure_status(provider : Provider?, response : Response) : Int32
+      private def self.failure_status(provider : Provider | Protocol | Nil, response : Response) : Int32
         return response.status unless (200..299).includes?(response.status)
 
         provider.try(&.error_status(response)) || response.status
@@ -181,7 +184,7 @@ module CrystalLLM
       end
 
       private def self.build_error(message : String?, status : Int32, response : Response,
-                                   provider : Provider?) : Error
+                                   provider : Provider | Protocol | Nil) : Error
         details = {
           response:         response,
           provider_message: message,

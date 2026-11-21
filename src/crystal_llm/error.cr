@@ -42,10 +42,29 @@ module CrystalLLM
     # What the provider wrote about the error, or nil.
     getter provider_message : String?
 
-    # TODO(2.0 port): needs Protocol — ruby_llm also carries
-    # `attr_accessor :request_protocol, :request_payload` and
-    # `request_shape` (memoized `request_protocol.request_shape(request_payload)`,
-    # nil without a request protocol). Restore when Protocol is ported.
+    # The protocol that sent the request the error answers, and the payload
+    # it sent. Set when a request fails.
+    #
+    # :nodoc:
+    property request_protocol : Protocol? = nil
+
+    # :ditto:
+    property request_payload : Hash(String, JSON::Any)? = nil
+
+    @request_shape : RequestShape? = nil
+    @request_shape_read = false
+
+    # Returns a RequestShape describing the request that failed: its turns
+    # and the size of each part, never their content. nil when the error
+    # answers no request, or its protocol does not describe requests.
+    def request_shape : RequestShape?
+      return @request_shape if @request_shape_read
+
+      @request_shape_read = true
+      protocol = request_protocol
+      payload = request_payload
+      @request_shape = protocol && payload ? protocol.request_shape(payload) : nil
+    end
 
     # :nodoc:
     def self.default_message : String?

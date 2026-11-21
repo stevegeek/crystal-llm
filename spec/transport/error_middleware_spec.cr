@@ -12,6 +12,10 @@ private class CannedProvider < CrystalLLM::Provider
   property delay : Float64? = nil
   property parse_error_calls = 0
 
+  def api_base : String
+    "http://127.0.0.1:9/v1"
+  end
+
   def parse_error(response : CrystalLLM::Transport::Response) : String | JSON::Any | Nil
     @parse_error_calls += 1
     message
