@@ -43,6 +43,15 @@ module CrystalLLM
       def rescuer=(@rescuer : Rescuer?)
       end
 
+      # The agent whose `rescue_from` handlers run on the chat's operations,
+      # or nil. A persistence layer runs a record's operations through them
+      # with `rescuing_with`. Crystal-only: ruby_llm has the writer alone.
+      #
+      # :nodoc:
+      def rescuer : Rescuer?
+        @rescuer
+      end
+
       # The agents whose callback macros run on this chat, by agent class
       # name.
       def agent_callback_receivers : Hash(String, Rescuer)

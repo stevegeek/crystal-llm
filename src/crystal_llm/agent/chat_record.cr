@@ -15,6 +15,17 @@ module CrystalLLM
     # asks for `to_llm`, and a record that answers `with_context(context :
     # Context)` is given the agent's context before then too, so it can
     # build its chat with that configuration, as ruby_llm's record does.
+    #
+    # A record may also answer the chat operations `ask`, `say`,
+    # `ask_later`, `complete`, `generate`, `run_tools`, `step`, `compact`,
+    # and `count_tokens`, with the arguments `Chat`'s take (`ask`, `say`,
+    # `complete`, `generate`, and `step` also in their streaming form, with
+    # a `&block : Chunk ->`). An Agent bound to the record sends each form
+    # the record defines to the record, which persists what it runs, as
+    # ruby_llm's agent does with its record; the others run on `to_llm` (see
+    # `RecordHandle.for`). `ask`, `say`, `generate`, and `compact` may
+    # return nil (a record that leaves a run to another process does): the
+    # agent raises CrystalLLM::Error then, since its own return a Message.
     module ChatRecord
       # The Chat the record stands for.
       abstract def to_llm : Chat
@@ -69,7 +80,31 @@ module CrystalLLM
         with_instructions : Proc(String?, Bool, Bool | Hash(String, JSON::Any), Bool, Nil),
         system_instructions_persisted : Proc(Array({String, Bool | Hash(String, JSON::Any)}), Bool),
         with_context : Proc(Context, Nil)?,
-        record : Proc(ChatRecord)
+        record : Proc(ChatRecord),
+        ask : AskOperation? = nil,
+        ask_stream : AskStreamOperation? = nil,
+        say : AskOperation? = nil,
+        say_stream : AskStreamOperation? = nil,
+        ask_later : Proc(String | MCP::Prompt | Nil, QueuedMessage::Attachments, Nil)? = nil,
+        complete : Proc(Message?)? = nil,
+        complete_stream : Proc(Proc(CrystalLLM::Chunk, Nil), Message?)? = nil,
+        generate : Proc(Message)? = nil,
+        generate_stream : Proc(Proc(CrystalLLM::Chunk, Nil), Message)? = nil,
+        run_tools : Proc(Nil)? = nil,
+        step : Proc(Message?)? = nil,
+        step_stream : Proc(Proc(CrystalLLM::Chunk, Nil), Message?)? = nil,
+        compact : Proc(Message)? = nil,
+        count_tokens : Proc(String?, Int64)? = nil
+
+      # The record's `ask` or `say`: the message and its attachments.
+      #
+      # :nodoc:
+      alias AskOperation = Proc(String | MCP::Prompt | Nil, QueuedMessage::Attachments, Message)
+
+      # The streaming form of `AskOperation`, with the block.
+      #
+      # :nodoc:
+      alias AskStreamOperation = Proc(String | MCP::Prompt | Nil, QueuedMessage::Attachments, Proc(CrystalLLM::Chunk, Nil), Message)
 
       # :nodoc:
       def initialize(@procs : Procs)
@@ -78,6 +113,13 @@ module CrystalLLM
       # A handle over *record*, a value of a class that includes
       # `ChatRecord`. Call it with a value of the concrete class: given a
       # value typed `ChatRecord`, each call is looked up on every includer.
+      #
+      # The record's chat operations (see `ChatRecord`) become the
+      # handle's, each form the record defines: a method of that name that
+      # takes a block for a streaming form, one that does not for the other,
+      # and for `ask`, `say`, and `ask_later` one that takes `with:`. The
+      # others run on the record's `to_llm`. Which forms the record defines
+      # is read from its class and ancestors when the program is compiled.
       def self.for(record : T) : RecordHandle forall T
         {% raise "#{T} does not include CrystalLLM::Agent::ChatRecord" unless T <= ::CrystalLLM::Agent::ChatRecord %}
         with_context = if record.responds_to?(:with_context)
@@ -87,6 +129,21 @@ module CrystalLLM
                            nil
                          end
                        end
+        {% begin %}
+          {% plain = {} of StringLiteral => BoolLiteral %}
+          {% streaming = {} of StringLiteral => BoolLiteral %}
+          {% for type in [T] + T.ancestors %}
+            {% for method in type.methods %}
+              {% name = method.name.stringify %}
+              {% if !%w[ask say ask_later].includes?(name) || method.args.any? { |arg| arg.name.stringify == "with" } %}
+                {% if method.accepts_block? %}
+                  {% streaming[name] = true %}
+                {% else %}
+                  {% plain[name] = true %}
+                {% end %}
+              {% end %}
+            {% end %}
+          {% end %}
         new(Procs.new(
           to_llm: -> { record.to_llm.as(Chat) },
           persisted: -> { record.persisted? == true },
@@ -104,7 +161,71 @@ module CrystalLLM
           end,
           with_context: with_context,
           record: -> { record.as(ChatRecord) },
+          {% for name in %w[ask say] %}
+            {{name.id}}: {% if plain[name] %}
+              ->(message : String | MCP::Prompt | Nil, attachments : QueuedMessage::Attachments) do
+                record.{{name.id}}(message, with: attachments).as(Message?) ||
+                  raise Error.new("#{T}" + {{"#" + name + " returned no Message"}})
+              end,
+            {% else %}
+              nil,
+            {% end %}
+            {{name.id}}_stream: {% if streaming[name] %}
+              ->(message : String | MCP::Prompt | Nil, attachments : QueuedMessage::Attachments,
+                 stream : Proc(CrystalLLM::Chunk, Nil)) do
+                record.{{name.id}}(message, with: attachments, &stream).as(Message?) ||
+                  raise Error.new("#{T}" + {{"#" + name + " returned no Message"}})
+              end,
+            {% else %}
+              nil,
+            {% end %}
+          {% end %}
+          ask_later: {% if plain["ask_later"] %}
+            ->(message : String | MCP::Prompt | Nil, attachments : QueuedMessage::Attachments) do
+              record.ask_later(message, with: attachments)
+              nil
+            end,
+          {% else %}
+            nil,
+          {% end %}
+          {% for name in %w[complete generate step] %}
+            {% required = name == "generate" %}
+            {{name.id}}: {% if plain[name] %}
+              -> do
+                {% if required %}
+                  record.{{name.id}}.as(Message?) || raise Error.new("#{T}" + {{"#" + name + " returned no Message"}})
+                {% else %}
+                  record.{{name.id}}.as(Message?)
+                {% end %}
+              end,
+            {% else %}
+              nil,
+            {% end %}
+            {{name.id}}_stream: {% if streaming[name] %}
+              ->(stream : Proc(CrystalLLM::Chunk, Nil)) do
+                {% if required %}
+                  record.{{name.id}}(&stream).as(Message?) || raise Error.new("#{T}" + {{"#" + name + " returned no Message"}})
+                {% else %}
+                  record.{{name.id}}(&stream).as(Message?)
+                {% end %}
+              end,
+            {% else %}
+              nil,
+            {% end %}
+          {% end %}
+          run_tools: {% if plain["run_tools"] %} -> { record.run_tools; nil }, {% else %} nil, {% end %}
+          compact: {% if plain["compact"] %}
+            -> { record.compact.as(Message?) || raise Error.new("#{T}" + "#compact returned no Message") },
+          {% else %}
+            nil,
+          {% end %}
+          count_tokens: {% if plain["count_tokens"] %}
+            ->(message : String?) { record.count_tokens(message).to_i64 },
+          {% else %}
+            nil,
+          {% end %}
         ))
+        {% end %}
       end
 
       # The record's `to_llm` chat.
@@ -162,6 +283,140 @@ module CrystalLLM
       # answers one; does nothing otherwise.
       def with_context(context : Context) : Nil
         @procs.with_context.try(&.call(context))
+      end
+
+      # The record's `ask`, or `to_llm.ask` for a record without one.
+      def ask(message : String | MCP::Prompt | Nil = nil, *, with attachments = nil) : Message
+        if operation = @procs.ask
+          operation.call(message, QueuedMessage.keep(attachments))
+        else
+          to_llm.ask(message, with: attachments)
+        end
+      end
+
+      # :ditto:
+      def ask(message : String | MCP::Prompt | Nil = nil, *, with attachments = nil, &block : CrystalLLM::Chunk ->) : Message
+        if operation = @procs.ask_stream
+          operation.call(message, QueuedMessage.keep(attachments), block)
+        else
+          to_llm.ask(message, with: attachments, &block)
+        end
+      end
+
+      # The record's `say`, or `to_llm.say` for a record without one.
+      def say(message : String | MCP::Prompt | Nil = nil, *, with attachments = nil) : Message
+        if operation = @procs.say
+          operation.call(message, QueuedMessage.keep(attachments))
+        else
+          to_llm.say(message, with: attachments)
+        end
+      end
+
+      # :ditto:
+      def say(message : String | MCP::Prompt | Nil = nil, *, with attachments = nil, &block : CrystalLLM::Chunk ->) : Message
+        if operation = @procs.say_stream
+          operation.call(message, QueuedMessage.keep(attachments), block)
+        else
+          to_llm.say(message, with: attachments, &block)
+        end
+      end
+
+      # The record's `ask_later`, or `to_llm.ask_later` for a record without
+      # one.
+      def ask_later(message : String | MCP::Prompt | Nil = nil, *, with attachments = nil) : Nil
+        if operation = @procs.ask_later
+          operation.call(message, QueuedMessage.keep(attachments))
+        else
+          to_llm.ask_later(message, with: attachments)
+          nil
+        end
+      end
+
+      # The record's `complete`, or `to_llm.complete` for a record without
+      # one.
+      def complete : Message?
+        if operation = @procs.complete
+          operation.call
+        else
+          to_llm.complete
+        end
+      end
+
+      # :ditto:
+      def complete(&block : CrystalLLM::Chunk ->) : Message?
+        if operation = @procs.complete_stream
+          operation.call(block)
+        else
+          to_llm.complete(&block)
+        end
+      end
+
+      # The record's `generate`, or `to_llm.generate` for a record without
+      # one. Raises CrystalLLM::Error when the record's returns nil.
+      def generate : Message
+        if operation = @procs.generate
+          operation.call
+        else
+          to_llm.generate
+        end
+      end
+
+      # :ditto:
+      def generate(&block : CrystalLLM::Chunk ->) : Message
+        if operation = @procs.generate_stream
+          operation.call(block)
+        else
+          to_llm.generate(&block)
+        end
+      end
+
+      # The record's `run_tools`, or `to_llm.run_tools` for a record without
+      # one.
+      def run_tools : Nil
+        if operation = @procs.run_tools
+          operation.call
+        else
+          to_llm.run_tools
+          nil
+        end
+      end
+
+      # The record's `step`, or `to_llm.step` for a record without one.
+      def step : Message?
+        if operation = @procs.step
+          operation.call
+        else
+          to_llm.step
+        end
+      end
+
+      # :ditto:
+      def step(&block : CrystalLLM::Chunk ->) : Message?
+        if operation = @procs.step_stream
+          operation.call(block)
+        else
+          to_llm.step(&block)
+        end
+      end
+
+      # The record's `compact`, or `to_llm.compact` for a record without
+      # one. Raises CrystalLLM::Error when the record's returns nil.
+      def compact : Message
+        if operation = @procs.compact
+          operation.call
+        else
+          to_llm.compact
+        end
+      end
+
+      # The record's `count_tokens`, or `to_llm.count_tokens` for a record
+      # without one.
+      def count_tokens(message : String? = nil) : Int64
+        if operation = @procs.count_tokens
+          operation.call(message)
+        else
+          to_llm.count_tokens(message)
+        end
       end
 
       # The record itself, typed as the contract: cast it to its class

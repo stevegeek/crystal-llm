@@ -3752,11 +3752,15 @@ module CrystalLLM
     end
 
     # Refuses attachments an MCP::Prompt has no place for. Called by
-    # `ask_later` here and by a persistence integration.
+    # `ask_later` here and by a persistence integration. Only an empty
+    # String or collection counts as none (ruby_llm: whatever answers
+    # `empty?`, which a Crystal Path or IO does not, or not publicly).
     #
     # :nodoc:
     def raise_if_prompt_attachments!(message, attachments) : Nil
-      return unless message.is_a?(MCP::Prompt) && attachments && !(attachments.responds_to?(:empty?) && attachments.empty?)
+      return unless message.is_a?(MCP::Prompt) && attachments
+      return if (attachments.is_a?(String) || attachments.is_a?(Enumerable) || attachments.is_a?(NamedTuple)) &&
+                attachments.empty?
 
       raise ArgumentError.new("An MCP::Prompt carries its own messages, so it takes no attachments")
     end

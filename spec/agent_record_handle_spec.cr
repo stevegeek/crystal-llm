@@ -114,6 +114,157 @@ module AgentRecordHandleSpec
     end
   end
 
+  # Answers the chat operations, persisting what it runs, as a
+  # persistence library's record does.
+  class ChatC < FakeModel
+    include MemoryRecord
+    include CrystalLLM::Agent::ChatRecord
+
+    # The operations called, with "+stream" for a streaming form.
+    getter calls = [] of String
+    # The messages saved, as `{role, content}`.
+    getter saved_messages = [] of {String, String?}
+    # The attachments `ask`, `say`, and `ask_later` were given.
+    getter attachments = [] of CrystalLLM::QueuedMessage::Attachments
+    # Whether `generate` and `compact` return nil, as a record does while
+    # another process runs the chat.
+    property busy = false
+    # Raised by `generate` when set.
+    property failure : Exception? = nil
+
+    def self.create(*, model : String?, provider : String?, protocol : String?, assume_model_exists : Bool) : self
+      new(model, provider, protocol, 1_i64)
+    end
+
+    def self.create!(**options) : self
+      create(**options)
+    end
+
+    def self.find(id : String | Int64) : self
+      raise "not found"
+    end
+
+    def ask(message : String | CrystalLLM::MCP::Prompt | Nil = nil, *, with attachments = nil) : CrystalLLM::Message
+      persisted_ask("ask", message, attachments) { to_llm.ask(message.as(String?)) }
+    end
+
+    def ask(message : String | CrystalLLM::MCP::Prompt | Nil = nil, *, with attachments = nil,
+            &block : CrystalLLM::Chunk ->) : CrystalLLM::Message
+      persisted_ask("ask+stream", message, attachments) { to_llm.ask(message.as(String?), &block) }
+    end
+
+    def say(message : String | CrystalLLM::MCP::Prompt | Nil = nil, *, with attachments = nil) : CrystalLLM::Message
+      persisted_ask("say", message, attachments) { to_llm.say(message.as(String?)) }
+    end
+
+    def say(message : String | CrystalLLM::MCP::Prompt | Nil = nil, *, with attachments = nil,
+            &block : CrystalLLM::Chunk ->) : CrystalLLM::Message
+      persisted_ask("say+stream", message, attachments) { to_llm.say(message.as(String?), &block) }
+    end
+
+    def ask_later(message : String | CrystalLLM::MCP::Prompt | Nil = nil, *, with attachments = nil) : self
+      calls << "ask_later"
+      @attachments << attachments
+      save("user", message.as(String?))
+      to_llm.ask_later(message.as(String?))
+      self
+    end
+
+    def complete : CrystalLLM::Message?
+      calls << "complete"
+      saved(to_llm.complete)
+    end
+
+    def complete(&block : CrystalLLM::Chunk ->) : CrystalLLM::Message?
+      calls << "complete+stream"
+      saved(to_llm.complete(&block))
+    end
+
+    def generate : CrystalLLM::Message?
+      calls << "generate"
+      failure.try { |error| raise error }
+      busy ? nil : saved(to_llm.generate)
+    end
+
+    def generate(&block : CrystalLLM::Chunk ->) : CrystalLLM::Message?
+      calls << "generate+stream"
+      busy ? nil : saved(to_llm.generate(&block))
+    end
+
+    def run_tools : self
+      calls << "run_tools"
+      to_llm.run_tools
+      self
+    end
+
+    def step : CrystalLLM::Message?
+      calls << "step"
+      saved(to_llm.step)
+    end
+
+    def step(&block : CrystalLLM::Chunk ->) : CrystalLLM::Message?
+      calls << "step+stream"
+      saved(to_llm.step(&block))
+    end
+
+    def compact : CrystalLLM::Message?
+      calls << "compact"
+      busy ? nil : saved(CrystalLLM::Message.new(role: :assistant, content: "Compacted"))
+    end
+
+    def count_tokens(message : String? = nil) : Int64
+      calls << "count_tokens"
+      42_i64
+    end
+
+    private def persisted_ask(call : String, message, attachments, & : -> CrystalLLM::Message) : CrystalLLM::Message
+      calls << call
+      @attachments << attachments
+      save("user", message.as(String?))
+      saved(yield).not_nil!
+    end
+
+    private def saved(message : CrystalLLM::Message?) : CrystalLLM::Message?
+      message.try { |reply| save(reply.role.to_s, reply.content.to_s) }
+      message
+    end
+
+    private def save(role : String, content : String?) : Nil
+      @saved_messages << {role, content}
+    end
+  end
+
+  # Answers `ask` without `with:` and `complete` without a block only, so
+  # the agent's `ask` and streamed `complete` run on its chat.
+  class ChatD < FakeModel
+    include MemoryRecord
+    include CrystalLLM::Agent::ChatRecord
+
+    getter calls = [] of String
+
+    def self.create(*, model : String?, provider : String?, protocol : String?, assume_model_exists : Bool) : self
+      new(model, provider, protocol, 1_i64)
+    end
+
+    def self.create!(**options) : self
+      create(**options)
+    end
+
+    def self.find(id : String | Int64) : self
+      raise "not found"
+    end
+
+    def ask(message : String) : CrystalLLM::Message?
+      calls << "ask"
+      to_llm.ask(message)
+    end
+
+    def complete : CrystalLLM::Message?
+      calls << "complete"
+      to_llm.complete
+    end
+  end
+
   class AgentA < CrystalLLM::Agent
     chat_class ChatA
     model "scripted-1", provider: :scripted
@@ -125,6 +276,20 @@ module AgentRecordHandleSpec
     model "scripted-2", provider: :scripted
     instructions "You are B."
     context { |config| config.request_timeout = 7 }
+  end
+
+  class AgentC < CrystalLLM::Agent
+    chat_class ChatC
+    model "scripted-1", provider: :scripted
+    rescue_from CrystalLLM::RateLimitError, with: :busy
+
+    private def busy
+      CrystalLLM::Message.new(role: :assistant, content: "Try again later")
+    end
+  end
+
+  def self.reply(content : String) : CrystalLLM::Message
+    CrystalLLM::Message.new(role: :assistant, content: content, model: "scripted-1")
   end
 end
 
@@ -193,5 +358,110 @@ describe CrystalLLM::Agent::RecordHandle do
     handle.to_llm.should be(record.to_llm)
     handle.record.should be(record)
     CrystalLLM::Agent::RecordHandle.for(AgentRecordHandleSpec::ChatB.new(nil, nil)).takes_context?.should be_true
+  end
+end
+
+describe "CrystalLLM::Agent bound to a record" do
+  before_each { ChatSpec.script }
+
+  it "sends ask to the record, which persists the turn" do
+    ChatSpec.script(AgentRecordHandleSpec.reply("Paris"))
+    record = AgentRecordHandleSpec::AgentC.create.as(AgentRecordHandleSpec::ChatC)
+
+    reply = AgentRecordHandleSpec::AgentC.new(chat: record).ask("Capital of France?", with: ["map.png"])
+
+    reply.content.should eq("Paris")
+    record.calls.should eq(["ask"])
+    record.saved_messages.should eq([{"user", "Capital of France?"}, {"assistant", "Paris"}])
+    record.attachments.should eq([["map.png"]])
+    record.to_llm.messages.map(&.content.to_s).should eq(["Capital of France?", "Paris"])
+  end
+
+  it "sends every operation, streaming forms included, to the record" do
+    ChatSpec.script(
+      AgentRecordHandleSpec.reply("One"),
+      ChatSpec.streamed("Tw", "o"),
+      AgentRecordHandleSpec.reply("Three"),
+      ChatSpec.streamed("Fo", "ur"),
+      AgentRecordHandleSpec.reply("Five"),
+      ChatSpec.streamed("Si", "x"),
+      AgentRecordHandleSpec.reply("Seven"),
+      ChatSpec.streamed("Ei", "ght"),
+      AgentRecordHandleSpec.reply("Nine"),
+      ChatSpec.streamed("Te", "n"),
+    )
+    record = AgentRecordHandleSpec::AgentC.create.as(AgentRecordHandleSpec::ChatC)
+    agent = AgentRecordHandleSpec::AgentC.new(chat: record)
+    chunks = [] of String?
+    stream = ->(chunk : CrystalLLM::Chunk) { chunks << chunk.content; nil }
+
+    agent.ask("1").content.should eq("One")
+    agent.ask("2") { |chunk| stream.call(chunk) }.content.should eq("Two")
+    agent.say("3").content.should eq("Three")
+    agent.say("4") { |chunk| stream.call(chunk) }.content.should eq("Four")
+    agent.ask_later("5").should be(record.to_llm)
+    agent.complete.try(&.content).should eq("Five")
+    agent.ask_later("6")
+    agent.complete { |chunk| stream.call(chunk) }.try(&.content).should eq("Six")
+    agent.ask_later("7")
+    agent.generate.content.should eq("Seven")
+    agent.ask_later("8")
+    agent.generate { |chunk| stream.call(chunk) }.content.should eq("Eight")
+    agent.run_tools.should be(record.to_llm)
+    agent.ask_later("9")
+    agent.step.try(&.content).should eq("Nine")
+    agent.ask_later("10")
+    agent.step { |chunk| stream.call(chunk) }.try(&.content).should eq("Ten")
+    agent.compact.content.should eq("Compacted")
+    agent.count_tokens("11").should eq(42)
+
+    record.calls.should eq(%w[ask ask+stream say say+stream ask_later complete ask_later complete+stream
+      ask_later generate ask_later generate+stream run_tools ask_later step ask_later step+stream compact
+      count_tokens])
+    chunks.should eq(%w[Tw o Fo ur Si x Ei ght Te n])
+    record.saved_messages.map(&.[1]).should eq(%w[1 One 2 Two 3 Three 4 Four 5 Five 6 Six 7 Seven 8 Eight
+      9 Nine 10 Ten Compacted])
+  end
+
+  it "runs the record's operations through the agent's rescue_from handlers" do
+    record = AgentRecordHandleSpec::AgentC.create.as(AgentRecordHandleSpec::ChatC)
+    record.failure = CrystalLLM::RateLimitError.new("slow down")
+
+    AgentRecordHandleSpec::AgentC.new(chat: record).generate.content.should eq("Try again later")
+    record.calls.should eq(["generate"])
+  end
+
+  it "raises when the record's generate or compact returns no Message" do
+    record = AgentRecordHandleSpec::AgentC.create.as(AgentRecordHandleSpec::ChatC)
+    record.busy = true
+    agent = AgentRecordHandleSpec::AgentC.new(chat: record)
+
+    expect_raises(CrystalLLM::Error, "AgentRecordHandleSpec::ChatC#generate returned no Message") { agent.generate }
+    expect_raises(CrystalLLM::Error, "AgentRecordHandleSpec::ChatC#compact returned no Message") { agent.compact }
+  end
+
+  it "runs the forms a record does not define on its to_llm chat" do
+    ChatSpec.script(AgentRecordHandleSpec.reply("One"), AgentRecordHandleSpec.reply("Two"),
+      ChatSpec.streamed("Thr", "ee"))
+    record = AgentRecordHandleSpec::ChatD.new("scripted-1", "scripted", nil, 1_i64)
+    agent = CrystalLLM::Agent.new(chat: record)
+    chunks = [] of String?
+
+    agent.ask("1").content.should eq("One")
+    agent.ask_later("2")
+    agent.complete.try(&.content).should eq("Two")
+    agent.ask_later("3")
+    agent.complete { |chunk| chunks << chunk.content }.try(&.content).should eq("Three")
+
+    record.calls.should eq(["complete"])
+    chunks.should eq(%w[Thr ee])
+  end
+
+  it "runs the operations a record does not answer on its to_llm chat" do
+    ChatSpec.script(AgentRecordHandleSpec.reply("Hi"))
+    record = AgentRecordHandleSpec::AgentA.create.as(AgentRecordHandleSpec::ChatA)
+
+    AgentRecordHandleSpec::AgentA.new(chat: record).ask("Hello").content.should eq("Hi")
+    record.to_llm.messages.map(&.content.to_s).should eq(["You are A.", "Hello", "Hi"])
   end
 end

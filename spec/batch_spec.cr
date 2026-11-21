@@ -137,8 +137,8 @@ private def results(*lines)
 end
 
 private def picked_up(*, completed : Bool = true, raw_status : String? = nil, request_count : Int32? = nil,
-                      chats : Array(CrystalLLM::Chat)? = nil, requests : Array(CrystalLLM::EmbeddingRequest)? = nil,
-                      delivery : CrystalLLM::Batch::Delivery? = nil, id : String = "batch_1") : CrystalLLM::Batch
+                      chats : Array(CrystalLLM::Chat) | Array(CrystalLLM::Chat?) | Nil = nil,
+                      requests : Array(CrystalLLM::EmbeddingRequest)? = nil, delivery : CrystalLLM::Batch::Delivery? = nil, id : String = "batch_1") : CrystalLLM::Batch
   CrystalLLM::Batch.new(provider: provider, id: id, raw_status: raw_status || (completed ? "done" : "running"),
     completed: completed, request_count: request_count, chats: chats, requests: requests, delivery: delivery)
 end
@@ -312,7 +312,7 @@ describe CrystalLLM::Batch do
 
         batch = CrystalLLM::Batch.submit([staged, record])
 
-        batch.chats.try(&.map(&.messages.first.content)).should eq(["Hi", "From a record"])
+        batch.chats.try(&.map(&.try(&.messages.first.content))).should eq(["Hi", "From a record"])
         store.persisted.size.should eq(1)
         store.persisted.first[0].should be(batch)
         store.persisted.first[1].should eq([staged, record])
@@ -634,6 +634,65 @@ describe CrystalLLM::Batch do
 
         batch.messages.size.should eq(2)
         batch.statuses.should eq([nil, "succeeded"])
+      end
+    end
+
+    # ported from spec/ruby_llm/active_record/acts_as_batch_spec.rb @ ruby_llm 2.2.3
+    describe "with a chat deleted before collection" do
+      it "keeps answers aligned" do
+        FakeOps.with_server(results(answer(0, "First answer"), answer(1, "Second answer"))) do |_requests|
+          survivor = chat("Second")
+          store = BatchSpecStore.new
+          store.known = picked_up(chats: [nil, survivor] of CrystalLLM::Chat?)
+          CrystalLLM.config.batch_store = store
+
+          batch = CrystalLLM::Batch.find("batch_1")
+
+          batch.chats.should eq([nil, survivor])
+          batch.messages.map(&.try(&.as(CrystalLLM::Message).content)).should eq(["First answer", "Second answer"])
+          batch.statuses.should eq(["succeeded", "succeeded"])
+          # The survivor gets its own answer, not the deleted chat's.
+          survivor.messages.map(&.content).should eq(["Second", "Second answer"])
+          batch.inspect.should contain("chats: 2")
+        end
+      end
+
+      it "reports its answer once, when the batch completes" do
+        replies = [results(answer(0)), results(answer(0)), batch_state("done"), results(answer(0)), batch_state("done")]
+        FakeOps.with_server(replies) do |_requests|
+          recorder = FakeOps.record
+          # A store runs a delivery with no chat to claim every time it is asked.
+          delivery = ->(_index : Int32, _failed : Bool, deliver : Proc(Nil)) do
+            deliver.call
+            true
+          end
+          polled = picked_up(chats: [nil] of CrystalLLM::Chat?, completed: false, delivery: delivery)
+
+          2.times { polled.messages }
+          FakeOps.usage(recorder).should be_empty
+
+          2.times { polled.refresh.messages }
+
+          polled.complete?.should be_true
+          FakeOps.usage(recorder).map { |usage| {usage["operation"], usage["status"]} }
+            .should eq([{"chat", "succeeded"}])
+        end
+      end
+
+      it "reports the billed usage of an unreadable answer once, when the batch completes" do
+        replies = [results(unreadable(0)), batch_state("done"), results(unreadable(0)), batch_state("done")]
+        FakeOps.with_server(replies) do |_requests|
+          FakeOps.register_models("ops-1")
+          recorder = FakeOps.record
+          polled = picked_up(chats: [nil] of CrystalLLM::Chat?, completed: false)
+
+          polled.messages
+          FakeOps.usage(recorder).should be_empty
+
+          2.times { polled.refresh.messages }
+
+          FakeOps.usage(recorder).map { |usage| {usage["status"], usage["model"]} }.should eq([{"failed", "ops-1"}])
+        end
       end
     end
 

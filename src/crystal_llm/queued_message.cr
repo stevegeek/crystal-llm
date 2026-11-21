@@ -100,24 +100,28 @@ module CrystalLLM
     protected def queue=(@queue : Queue?)
     end
 
-    # Holds *given* as an `Attachments` value without reading it.
+    # Holds *given*, whatever `with:` was given, as an `Attachments` value
+    # without reading it.
     #
     # :nodoc:
-    protected def self.keep(given : Hash(String, JSON::Any)) : Attachments
+    def self.keep(given : Hash(String, JSON::Any)) : Attachments
       given
     end
 
-    protected def self.keep(given : Hash | NamedTuple) : Attachments
+    # :ditto:
+    def self.keep(given : Hash | NamedTuple) : Attachments
       groups = {} of String => Item | Array(Item)
       given.each { |name, group| groups[name.to_s] = group.is_a?(Array) ? keep_items(group) : item(group) }
       groups
     end
 
-    protected def self.keep(given : Array) : Attachments
+    # :ditto:
+    def self.keep(given : Array) : Attachments
       keep_items(given)
     end
 
-    protected def self.keep(given) : Attachments
+    # :ditto:
+    def self.keep(given) : Attachments
       item(given)
     end
 

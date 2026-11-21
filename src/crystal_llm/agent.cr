@@ -1869,25 +1869,27 @@ module CrystalLLM
     end
 
     # Delegates to `Chat#ask`, routing exceptions through the handlers
-    # declared with `rescue_from`.
+    # declared with `rescue_from`. An agent bound to a record sends this and
+    # the operations below to the record when it answers them, as ruby_llm's
+    # does (see `RecordHandle`), so the record persists what they run.
     def ask(message : String | MCP::Prompt | Nil = nil, *, with attachments = nil) : Message
-      rescuing { chat.ask(message, with: attachments) }
+      rescuing { operations.ask(message, with: attachments) }
     end
 
     # :ditto:
-    def ask(message : String | MCP::Prompt | Nil = nil, *, with attachments = nil, &block : Chunk ->) : Message
-      rescuing { chat.ask(message, with: attachments, &block) }
+    def ask(message : String | MCP::Prompt | Nil = nil, *, with attachments = nil, &block : CrystalLLM::Chunk ->) : Message
+      rescuing { operations.ask(message, with: attachments, &block) }
     end
 
     # Delegates to `Chat#say`, the alias for `Chat#ask`, with `rescue_from`
     # handling.
     def say(message : String | MCP::Prompt | Nil = nil, *, with attachments = nil) : Message
-      rescuing { chat.say(message, with: attachments) }
+      rescuing { operations.say(message, with: attachments) }
     end
 
     # :ditto:
-    def say(message : String | MCP::Prompt | Nil = nil, *, with attachments = nil, &block : Chunk ->) : Message
-      rescuing { chat.say(message, with: attachments, &block) }
+    def say(message : String | MCP::Prompt | Nil = nil, *, with attachments = nil, &block : CrystalLLM::Chunk ->) : Message
+      rescuing { operations.say(message, with: attachments, &block) }
     end
 
     # Stages a message through `Chat#ask_later` without calling the
@@ -1895,7 +1897,7 @@ module CrystalLLM
     # dealt with an exception.
     def ask_later(message : String | MCP::Prompt | Nil = nil, *, with attachments = nil) : Chat
       rescuing do
-        chat.ask_later(message, with: attachments)
+        operations.ask_later(message, with: attachments)
         nil.as(Message?)
       end
       chat
@@ -1904,23 +1906,23 @@ module CrystalLLM
     # Delegates to `Chat#complete`, routing exceptions through the handlers
     # declared with `rescue_from`.
     def complete : Message?
-      rescuing { chat.complete }
+      rescuing { operations.complete }
     end
 
     # :ditto:
-    def complete(&block : Chunk ->) : Message?
-      rescuing { chat.complete(&block) }
+    def complete(&block : CrystalLLM::Chunk ->) : Message?
+      rescuing { operations.complete(&block) }
     end
 
     # Generates one response through `Chat#generate` without executing
     # tools. Returns a Message. Exceptions use `rescue_from` handlers.
     def generate : Message
-      rescuing { chat.generate }
+      rescuing { operations.generate }
     end
 
     # :ditto:
-    def generate(&block : Chunk ->) : Message
-      rescuing { chat.generate(&block) }
+    def generate(&block : CrystalLLM::Chunk ->) : Message
+      rescuing { operations.generate(&block) }
     end
 
     # Runs pending tools through `Chat#run_tools`, respecting approval
@@ -1928,7 +1930,7 @@ module CrystalLLM
     # handlers.
     def run_tools : Chat
       rescuing do
-        chat.run_tools
+        operations.run_tools
         nil.as(Message?)
       end
       chat
@@ -1938,25 +1940,25 @@ module CrystalLLM
     # nil when no progress is possible. Exceptions use `rescue_from`
     # handlers.
     def step : Message?
-      rescuing { chat.step }
+      rescuing { operations.step }
     end
 
     # :ditto:
-    def step(&block : Chunk ->) : Message?
-      rescuing { chat.step(&block) }
+    def step(&block : CrystalLLM::Chunk ->) : Message?
+      rescuing { operations.step(&block) }
     end
 
     # Counts request tokens through `Chat#count_tokens` without generating
     # a response. Exceptions use `rescue_from` handlers, whose value cannot
     # stand in for the count: the exception is raised again.
     def count_tokens(message : String? = nil) : Int64
-      rescuing { chat.count_tokens(message) }
+      rescuing { operations.count_tokens(message) }
     end
 
     # Compacts the model context through `Chat#compact` and returns its
     # Message. Exceptions use `rescue_from` handlers.
     def compact : Message
-      rescuing { chat.compact }
+      rescuing { operations.compact }
     end
 
     # Runs the `rescue_from` handler matching *exception* and returns its
@@ -1978,6 +1980,12 @@ module CrystalLLM
 
     private def rescuing(& : -> T) : T forall T
       chat.rescuing_with(self) { yield }
+    end
+
+    # What the operations run on: the record's handle, which sends each to
+    # the record or its `to_llm`, or the Chat.
+    private def operations : RecordHandle | Chat
+      @record || chat
     end
   end
 end

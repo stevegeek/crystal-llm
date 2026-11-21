@@ -97,8 +97,9 @@ module CrystalLLM
     getter request_counts : Hash(String, JSON::Any)?
 
     # The submitted Chat objects in order, or nil when the batch was
-    # loaded by id via `.find` or holds embedding requests.
-    getter chats : Array(Chat)?
+    # loaded by id via `.find` or holds embedding requests. A batch a
+    # store loaded holds nil for a chat that no longer exists.
+    getter chats : Array(Chat?)?
 
     # The submitted EmbeddingRequest objects in order, or nil when the
     # batch was loaded by id via `.find` or holds chats.
@@ -273,10 +274,11 @@ module CrystalLLM
     # Builds a batch from the description *state* a provider returned.
     #
     # :nodoc:
-    def initialize(state : Hash(String, JSON::Any), *, @provider : Provider, @chats : Array(Chat)? = nil,
-                   @requests : Array(EmbeddingRequest)? = nil,
+    def initialize(state : Hash(String, JSON::Any), *, @provider : Provider,
+                   chats : Array(Chat) | Array(Chat?) | Nil = nil, @requests : Array(EmbeddingRequest)? = nil,
                    batch_protocol : Protocol.class | String | Symbol | Nil = nil, @store : Store? = nil,
                    delivered : Enumerable(Int32) = [] of Int32, @delivery : Delivery? = nil)
+      @chats = chats.try(&.map(&.as(Chat?)))
       @batch_protocol = protocol_name(batch_protocol)
       @delivered = delivered.to_h { |index| {index, true} }
       @statuses = [] of String?
@@ -288,7 +290,7 @@ module CrystalLLM
 
     # :nodoc:
     def self.new(*, provider : Provider, id : String, raw_status : String?, completed : Bool,
-                 chats : Array(Chat)? = nil, requests : Array(EmbeddingRequest)? = nil,
+                 chats : Array(Chat) | Array(Chat?) | Nil = nil, requests : Array(EmbeddingRequest)? = nil,
                  batch_protocol : Protocol.class | String | Symbol | Nil = nil, store : Store? = nil,
                  delivered : Enumerable(Int32) = [] of Int32, delivery : Delivery? = nil, request_counts = nil,
                  request_count : Int? = nil, reported_cost : Cost? = nil) : Batch

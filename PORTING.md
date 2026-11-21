@@ -892,6 +892,10 @@ forward to the class-level ones (`Embedding.embed`, ...).
   ... }` or `Batch::Result.new(index:, failure_status: batch_failure(...))`.
   `Configuration#batch_store` is a `Batch::Store`; a persistence record that
   stands for a chat includes `Batch::ChatRecord`.
+- `Batch#chats` is an `Array(Chat?)?`, as in ruby_llm: a store's `fetch`
+  passes nil for a chat that no longer exists (`Batch.new` takes an
+  `Array(Chat)` or an `Array(Chat?)`), and that slot's answer, or its billed
+  usage, is reported once, with no chat, when the batch completes.
 - Batch stages real chats (`Chat#render`, `#complete?`, `#add_completion`,
   `#add_usage_entry`); the ids of a batch answer's tool calls are derived from
   `[provider, batch id, index]`, the index an integer as in ruby_llm.
@@ -1127,9 +1131,22 @@ some spec orders.
 
 **Seams for Agent.** `agent_class=` (a class extending
 `Chat::AgentRun::AgentClass`: `name`, `description`), `running_agent { }`,
-`rescuer=` (a `Chat::Rescuable::Rescuer`), `rescuing_with(agent) { }`, and
+`rescuer=` (a `Chat::Rescuable::Rescuer`) and its Crystal-only `:nodoc:`
+reader `rescuer : Rescuer?`, `rescuing_with(agent) { }`, and
 `agent_callback_receivers`. The agent run marker is a FiberLocal; fibers a run
-spawns carry it with `Support::FiberStorage`.
+spawns carry it with `Support::FiberStorage`. A persistence layer runs a
+record's operations through the agent that configured its `to_llm` with
+`chat.rescuing_with(chat.rescuer)` (yields) and `chat.running_agent(&block)`.
+
+`running_agent` captures its block and has no yielding form: the event it
+opens goes through `CrystalLLM.instrument`, whose instrumenters take a
+captured block, and Crystal does not allow `yield` inside one ("can't use
+`yield` inside a proc literal or captured block"). So a wrapper cannot call
+`super` inside it from a *module* method: Crystal 1.21 resolves a `super`
+inside a captured block in a module method to the method itself (it
+recurses; for an overload it can pick the other one). From a method defined
+in the class body it works, with the block forwarded explicitly
+(`running_agent { super(&block) }`).
 
 **Seams for persistence.** `run=` (a `Chat::Run` subclass: `record_usage`,
 `record_progress`, `chat_id`, `cache_key`, `owner`, `cancellation_requested?`,
@@ -1653,7 +1670,11 @@ chat.with_tools(SupportAgent.to_tool(workspace: ws))
 - **Delegation**: the Chat API is delegated with `delegate` (setters return
   the Chat); the callback setters, `each`, and the operations are explicit.
   `ask`, `say`, `ask_later`, `complete`, `generate`, `run_tools`, `step`,
-  `count_tokens`, and `compact` run through `chat.rescuing_with(agent)`. A
+  `count_tokens`, and `compact` run through `chat.rescuing_with(agent)`, on
+  the record when the agent is bound to one (see the record handle), as
+  ruby_llm's agent runs them on its record. The streaming forms take a
+  `&block : CrystalLLM::Chunk ->` (spelled out: the Agent includes
+  `Enumerable`, whose `Chunk` a bare `Chunk` would name). A
   handler's value stands in only when it is a Message (or nil where the
   operation returns `Message?`); `ask_later` and `run_tools` return the chat
   once a handler dealt with the error; otherwise the exception is raised
@@ -1688,7 +1709,17 @@ chat.with_tools(SupportAgent.to_tool(workspace: ws))
   called by `ChatClass.for` for `create`/`find`, by `Agent.new(chat:)`, and
   by `sync_instructions`), answering the contract's methods plus
   `takes_context?`, `with_context(context)` (a no-op for a record without
-  one), and `record : ChatRecord`. `Agent.create`, `create!`, `find`,
+  one), and `record : ChatRecord`. The handle also answers the chat
+  operations (`ask`, `say`, `ask_later`, `complete`, `generate`,
+  `run_tools`, `step`, `compact`, `count_tokens`, with Agent's arguments
+  and streaming forms): each form the record's class (or an ancestor)
+  defines, read at compile time, runs on the record, so it persists what it
+  runs; `ask`, `say`, and `ask_later` count only with a `with:` parameter.
+  The other forms run on `to_llm`. Attachments reach the record as a
+  `QueuedMessage::Attachments` (what `with:` was given, kept unread). A
+  record's `ask`, `say`, `generate`, or `compact` that returns nil (a
+  record leaving a run to another process) raises CrystalLLM::Error, since
+  the Agent's return a Message. `Agent.create`, `create!`, `find`,
   `sync_instructions`, and `Agent#record` (`ChatRecord?`) still return the
   record itself, typed as the contract: cast it to its class before calling
   its methods. `Agent#record_handle` gives the handle. The handle's
