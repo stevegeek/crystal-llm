@@ -138,6 +138,29 @@ describe CrystalLLM::MXC::Bubblewrap do
     policy.should contain("--chdir /data --json-status-fd 3")
   end
 
+  it "mounts a granted symlink's target and recreates the link, as bwrap cannot mount over a link" do
+    with_directory do |directory|
+      Dir.mkdir(File.join(directory, "real"))
+      File.write(File.join(directory, "real", "resolv.conf"), "nameserver 192.0.2.1\n")
+      link = File.join(directory, "resolv.conf")
+      File.symlink("real/resolv.conf", link)
+      File.symlink(File.join(directory, "missing"), File.join(directory, "dangling"))
+      target = File.realpath(File.join(directory, "real", "resolv.conf"))
+
+      links = CrystalLLM::MXC::Bubblewrap.symlinks([directory, link, File.join(directory, "dangling")])
+      links.should eq({link => {"real/resolv.conf", target}})
+
+      args = CrystalLLM::MXC::Bubblewrap.arguments("true", readonly: [directory, link], readwrite: [] of String,
+        denied: [] of String, denied_files: Set(String).new, env: [] of {String, String}, directory: nil,
+        as_pid_1: false, status_fd: nil, symlinks: links)
+      policy = args.join(" ")
+      policy.should contain("--ro-bind #{directory} #{directory}")
+      policy.should contain("--ro-bind #{target} #{target}")
+      policy.should_not contain("--ro-bind #{link} #{link}")
+      policy.index!("--ro-bind #{target} #{target}").should be < policy.index!("--symlink real/resolv.conf #{link}")
+    end
+  end
+
   it "gives the command PATH, HOME, and TERM unless its environment names them" do
     CrystalLLM::MXC::Bubblewrap.environment({"TERM" => "dumb", "A" => "1"}, "/work").should eq([
       {"PATH", CrystalLLM::MXC::Bubblewrap::DEFAULT_PATH}, {"HOME", "/work"}, {"TERM", "dumb"}, {"A", "1"},

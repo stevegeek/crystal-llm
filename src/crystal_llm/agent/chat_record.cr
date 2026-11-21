@@ -174,19 +174,19 @@ module CrystalLLM
           with_context: with_context,
           record: -> { record.as(ChatRecord) },
           {% for name in %w[ask say] %}
-            {{name.id}}: {% if plain[name] %}
+            {{ name.id }}: {% if plain[name] %}
               ->(message : String | MCP::Prompt | Nil, attachments : QueuedMessage::Attachments) do
-                record.{{name.id}}(message, with: attachments).as(Message?) ||
-                  raise Error.new("#{T}" + {{"#" + name + " returned no Message"}})
+                record.{{ name.id }}(message, with: attachments).as(Message?) ||
+                  raise Error.new("#{T}" + {{ "#" + name + " returned no Message" }})
               end,
             {% else %}
               nil,
             {% end %}
-            {{name.id}}_stream: {% if streaming[name] %}
+            {{ name.id }}_stream: {% if streaming[name] %}
               ->(message : String | MCP::Prompt | Nil, attachments : QueuedMessage::Attachments,
                  stream : Proc(CrystalLLM::Chunk, Nil)) do
-                record.{{name.id}}(message, with: attachments, &stream).as(Message?) ||
-                  raise Error.new("#{T}" + {{"#" + name + " returned no Message"}})
+                record.{{ name.id }}(message, with: attachments, &stream).as(Message?) ||
+                  raise Error.new("#{T}" + {{ "#" + name + " returned no Message" }})
               end,
             {% else %}
               nil,
@@ -202,23 +202,23 @@ module CrystalLLM
           {% end %}
           {% for name in %w[complete generate step] %}
             {% required = name == "generate" %}
-            {{name.id}}: {% if plain[name] %}
+            {{ name.id }}: {% if plain[name] %}
               -> do
                 {% if required %}
-                  record.{{name.id}}.as(Message?) || raise Error.new("#{T}" + {{"#" + name + " returned no Message"}})
+                  record.{{ name.id }}.as(Message?) || raise Error.new("#{T}" + {{ "#" + name + " returned no Message" }})
                 {% else %}
-                  record.{{name.id}}.as(Message?)
+                  record.{{ name.id }}.as(Message?)
                 {% end %}
               end,
             {% else %}
               nil,
             {% end %}
-            {{name.id}}_stream: {% if streaming[name] %}
+            {{ name.id }}_stream: {% if streaming[name] %}
               ->(stream : Proc(CrystalLLM::Chunk, Nil)) do
                 {% if required %}
-                  record.{{name.id}}(&stream).as(Message?) || raise Error.new("#{T}" + {{"#" + name + " returned no Message"}})
+                  record.{{ name.id }}(&stream).as(Message?) || raise Error.new("#{T}" + {{ "#" + name + " returned no Message" }})
                 {% else %}
-                  record.{{name.id}}(&stream).as(Message?)
+                  record.{{ name.id }}(&stream).as(Message?)
                 {% end %}
               end,
             {% else %}

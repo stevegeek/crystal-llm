@@ -313,6 +313,38 @@ describe "CrystalLLM::MXC sandboxes with a network" do
     lines.all?(&.ends_with?("=#{url}")).should be_true
   end
 
+  # A systemd-resolved host's /etc/resolv.conf is a symlink, which the
+  # sandbox already has through its /etc mount, and which code execution
+  # grants, with its target, to every sandbox with a network.
+  it "grants a symlink that a broader mount already shows, as systemd-resolved's /etc/resolv.conf is" do
+    networks = [{allow: ["pypi.org"]}, true]
+    networks.each { |network| SandboxBackend.require!(network) }
+    directory = File.tempname("crystal_llm-mxc-links")
+    Dir.mkdir_p(File.join(directory, "real"))
+    begin
+      directory = File.realpath(directory)
+      File.write(File.join(directory, "real", "resolv.conf"), "nameserver 192.0.2.1\n")
+      link = File.join(directory, "resolv.conf")
+      File.symlink("real/resolv.conf", link)
+      networks.each do |network|
+        result = CrystalLLM::MXC.run("cat #{link}; readlink #{link}", network: network,
+          readable: [directory, link, File.realpath(link)], backend: SandboxBackend.name, timeout: 30)
+        result.stdout.should eq("nameserver 192.0.2.1\nreal/resolv.conf\n")
+      end
+    ensure
+      FileUtils.rm_rf(directory)
+    end
+  end
+
+  it "reports bwrap's own reason when bwrap exits before the network is up" do
+    SandboxBackend.require!({allow: ["pypi.org"]})
+    missing = File.tempname("crystal_llm-mxc-missing")
+    expect_raises(CrystalLLM::MXC::Error, "Bubblewrap could not start the sandbox: bwrap: Can't find source path #{missing}") do
+      CrystalLLM::MXC.run("true", network: {allow: ["pypi.org"]}, readable: [missing], backend: SandboxBackend.name,
+        timeout: 30)
+    end
+  end
+
   it "rejects malformed allow-lists" do
     SandboxBackend.require!({allow: ["pypi.org"]})
     expect_raises(ArgumentError) { CrystalLLM::MXC.run("true", network: {allow: ["10.0.0.0/8"]}, backend: SandboxBackend.name) }

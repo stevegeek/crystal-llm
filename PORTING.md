@@ -1377,6 +1377,14 @@ Ruby layer (`Sandbox` policy with its class-level declarations, `Result`,
   proxy endpoints (the SDK's `/etc/hosts` pin), egress allow/deny rules by
   CIDR, ingress settings. The proxy's DNS lookups block the event loop for
   their duration (Crystal's `getaddrinfo` is synchronous).
+- Divergences on Bubblewrap (Crystal-only): a readonly or readwrite grant
+  that is a symlink on the host (a systemd-resolved `/etc/resolv.conf`,
+  which code execution grants to every sandbox with a network) is mounted
+  at its resolved target and the link recreated with `--symlink`, since
+  bwrap refuses to mount over the link the sandbox already has through a
+  broader mount (`/etc`); and when bwrap exits before a private network is
+  up, the error is bwrap's own startup line, not the supervisor's report
+  of a vanished sandbox (`/proc/PID/ns/net: No such file or directory`).
 
 **Not ported from mxc**: Seatbelt (macOS) and process containers (Windows) —
 elsewhere every sandbox is unsupported, saying so; `MXC.spawn`/`MXC::Process`

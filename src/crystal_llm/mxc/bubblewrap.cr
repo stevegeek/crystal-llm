@@ -36,10 +36,19 @@ module CrystalLLM
       # network supervisor (`--userns`, added by ProxyNetwork) instead of
       # creating one; with *proxy_url* the command's proxy variables point
       # at it, and the ones *env* sets are dropped.
+      #
+      # *symlinks* maps the readonly and readwrite paths that are symbolic
+      # links on the host to their link text and resolved target (see
+      # `.symlinks`): bwrap refuses to mount over a symlink, which the
+      # sandbox already has wherever a broader mount (such as `/etc` for
+      # a systemd-resolved `/etc/resolv.conf`) shows it, so the target is
+      # mounted at its own path and the link recreated in front of it.
       def self.arguments(script : String, *, readonly : Array(String), readwrite : Array(String),
                          denied : Array(String), denied_files : Set(String), env : Array({String, String}),
                          directory : String?, as_pid_1 : Bool, status_fd : Int32?, external_userns : Bool = false,
-                         proxy_url : String? = nil) : Array(String)
+                         proxy_url : String? = nil, symlinks : Hash(String, {String, String}) = {} of String => {String, String}) : Array(String)
+        readonly = readonly.map { |path| symlinks[path]?.try(&.[1]) || path }
+        readwrite = readwrite.map { |path| symlinks[path]?.try(&.[1]) || path }
         args = external_userns ? [] of String : ["--unshare-user"]
         args.concat(%w[--unshare-pid --unshare-ipc --unshare-uts --die-with-parent])
         args << "--as-pid-1" if as_pid_1
@@ -55,6 +64,7 @@ module CrystalLLM
             denied_files.includes?(path) ? args.push("--ro-bind", "/dev/null", path) : args.push("--tmpfs", path)
           end
         end
+        symlinks.each { |path, (text, _)| args.push("--symlink", text, path) }
         args.push("--chdir", directory) if directory
         args.push("--json-status-fd", status_fd.to_s) if status_fd
         args << "--clearenv"
@@ -65,6 +75,19 @@ module CrystalLLM
         end
         ProxyNetwork::PROXY_SET_KEYS.each { |key| args.push("--setenv", key, proxy_url) } if proxy_url
         args.push("--", "sh", "-c", script)
+      end
+
+      # The *paths* that are symbolic links on the host and resolve, each
+      # with its link text and resolved target, for `.arguments`.
+      def self.symlinks(paths : Array(String)) : Hash(String, {String, String})
+        paths.each_with_object({} of String => {String, String}) do |path, links|
+          next unless File.info?(path, follow_symlinks: false).try(&.symlink?)
+
+          links[path] = {File.readlink(path), File.realpath(path)}
+        rescue File::Error
+          # A dangling or unreadable link stays as given: bwrap says why it
+          # cannot mount it.
+        end
       end
 
       enum Intent

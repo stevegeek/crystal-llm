@@ -22,6 +22,11 @@ module CrystalLLM
       # what it left running, before they are closed.
       DRAIN = 1.second
 
+      # How long bwrap gets to exit on its own once its network setup has
+      # failed, and how much of its standard error is read for the reason.
+      BWRAP_EXIT_GRACE   = 500.milliseconds
+      MAX_STARTUP_STDERR = 64 * 1024
+
       # What a sandbox asks for one run.
       record Request,
         readonly : Array(String), readwrite : Array(String), denied : Array(String),
@@ -114,7 +119,8 @@ module CrystalLLM
           denied: request.denied, denied_files: denied_files,
           env: Bubblewrap.environment(request.environment, request.working_directory),
           directory: request.working_directory, as_pid_1: !request.resources.nil?, status_fd: 3,
-          external_userns: !network.nil?, proxy_url: proxy_url)
+          external_userns: !network.nil?, proxy_url: proxy_url,
+          symlinks: Bubblewrap.symlinks((request.readonly + request.readwrite) - request.denied))
         extras = [status_w] of IO::FileDescriptor
         extras.concat(network.configure(arguments, 4)) if network
         host_env = Bubblewrap::KEPT_HOST_VARIABLES.compact_map { |name| ENV[name]?.try { |value| {name, value} } }
@@ -223,11 +229,10 @@ module CrystalLLM
         begin
           attach.try(&.call(process))
         rescue error
-          kill_group(process)
-          process.wait
+          failure = startup_failure(process, stderr_r, error)
           stdout_r.close
           stderr_r.close
-          raise error
+          raise failure
         end
 
         chunks = Channel({String, Bytes}?).new(16)
@@ -296,6 +301,31 @@ module CrystalLLM
         end
         Outcome.new(stdout: output["stdout"].to_s, stderr: output["stderr"].to_s, exit_code: exit_code,
           timed_out: timed_out, warnings: warnings, failure: nil, backend: backend, limit_exceeded: limit)
+      end
+
+      # The error to raise when the network setup around *process* (bwrap)
+      # failed with *error*: when bwrap exited on its own and said why on
+      # its standard error, its own reason, which the network supervisor
+      # only sees as a sandbox that vanished. Stops *process*'s group.
+      private def self.startup_failure(process : ::Process, stderr : IO::FileDescriptor, error : Exception) : Exception
+        deadline = Time.instant + BWRAP_EXIT_GRACE
+        until process.terminated? || Time.instant >= deadline
+          sleep 10.milliseconds
+        end
+        exited = process.terminated?
+        kill_group(process)
+        status = process.wait
+        return error if !exited || status.success?
+
+        stderr.read_timeout = DRAIN
+        output = IO::Memory.new
+        IO.copy(stderr, output, MAX_STARTUP_STDERR) rescue nil
+        reason = StartupFailure.detect(error.message, String.new(output.to_slice).scrub)
+        return error unless reason && reason.operation == "bwrap"
+
+        reason
+      rescue IO::Error
+        error
       end
 
       private def self.kill_group(process : ::Process) : Nil

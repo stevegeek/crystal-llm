@@ -7,8 +7,9 @@
 # (see `CodeExecution::RubyInstallation`), and "hides the application's
 # gems" hides a gem installed with it that is neither a default nor a
 # bundled gem, where ruby_llm hides rspec-core, which the running spec
-# loaded. "installs declared gems once, with only RubyGems reachable" is
-# pending: the specs never reach the network.
+# loaded. "installs declared gems once, with only RubyGems reachable"
+# installs from rubygems.org, so it runs only with CRYSTAL_LLM_LIVE_NETWORK=1
+# and outside the spec network namespace (CRYSTAL_LLM_SPEC_NETNS=0).
 require "../spec_helper"
 require "../support/fake_sandbox"
 require "../support/code_execution_helpers"
@@ -232,7 +233,28 @@ describe CrystalLLM::Sandbox::MXC do
 
     it "installs declared gems once, with only RubyGems reachable" do
       SandboxBackend.require!({allow: CrystalLLM::CodeExecution::Packages::REGISTRIES["ruby"]})
-      pending!("The specs never reach the network, and installing gems needs rubygems.org")
+      MXCSpecCode.ruby!
+      unless ENV["CRYSTAL_LLM_LIVE_NETWORK"]? == "1"
+        pending!("installs from rubygems.org: run with CRYSTAL_LLM_LIVE_NETWORK=1 CRYSTAL_LLM_SPEC_NETNS=0")
+      end
+
+      cache_dir = File.tempname("crystal_llm-packages-spec")
+      Dir.mkdir_p(cache_dir)
+      begin
+        ChatSpec.script
+        chat = CrystalLLM.context do |config|
+          config.sandbox = CrystalLLM::MXC::Sandbox
+          config.sandbox_backend = SandboxBackend.name
+          config.package_cache_dir = cache_dir
+        end.chat(model: "scripted-1")
+        code = "require 'rainbow'; puts Gem.loaded_specs.fetch('rainbow').version"
+        output = MXCSpecCode.report(MXCSpecCode.tool(chat, gems: ["rainbow"]).call(language: "ruby", code: code))
+
+        output["exit_code"].should eq(0)
+        Dir.glob(File.join(cache_dir, "ruby-*.ready")).size.should eq(1)
+      ensure
+        FileUtils.rm_rf(cache_dir)
+      end
     end
 
     it "runs an approved escalation in the sandbox it names, starting in its directory" do
