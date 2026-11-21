@@ -1003,7 +1003,9 @@ module CrystalLLM
     #     file_store nil
     #
     # Each chat gets a store of its own: without a store, a new
-    # `FileStore::Memory`. A folder path on its own is shared by every
+    # `FileStore::Memory`, or for a record that keeps its files itself (one
+    # that answers `with_file_store` without a store, see `ChatRecord`),
+    # the record's store. A folder path on its own is shared by every
     # chat, so use a `-> { }` literal to give each chat its own folder.
     macro file_store(store = :__agent_default, inline_limit = ::CrystalLLM::Chat::FileReferences::INLINE_LIMIT, tools = ::CrystalLLM::FileStore::Tools::DEFAULT, &block)
       {% raise "file_store takes no block. Pass the store as a -> { } literal instead" if block %}
@@ -1555,7 +1557,7 @@ module CrystalLLM
       apply_compaction(llm)
       apply_code_execution(llm)
       apply_skills(llm)
-      apply_file_store(llm)
+      apply_file_store(target, llm)
       apply_tool_options(llm)
       apply_provider_options(llm)
       apply_headers(llm)
@@ -1738,12 +1740,18 @@ module CrystalLLM
       end
     end
 
-    private def apply_file_store(chat : Chat) : Nil
+    # A declaration without a store gives a record its own store (see
+    # `RecordHandle#with_file_store`), as ruby_llm's agent calls the
+    # record's `with_file_store`.
+    private def apply_file_store(target : Chat | RecordHandle, chat : Chat) : Nil
       case declaration = self.class.declarations.file_store
       when false then chat.with_file_store(nil)
       when FileStoreDeclaration
         store = declaration.store
-        return chat.with_file_store(inline_limit: declaration.inline_limit, tools: declaration.tools) if store.nil?
+        if store.nil?
+          return target.with_file_store(inline_limit: declaration.inline_limit, tools: declaration.tools) if target.is_a?(RecordHandle)
+          return chat.with_file_store(inline_limit: declaration.inline_limit, tools: declaration.tools)
+        end
 
         chat.with_file_store(evaluate(store), inline_limit: declaration.inline_limit, tools: declaration.tools)
       end

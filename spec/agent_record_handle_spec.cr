@@ -265,6 +265,76 @@ module AgentRecordHandleSpec
     end
   end
 
+  # The store a record keeps its files in, as a persistence library's is.
+  class RecordStore < CrystalLLM::FileStore::Memory
+    getter chat : FakeModel
+
+    def initialize(@chat : FakeModel)
+      super()
+    end
+  end
+
+  # Keeps its files itself: `with_file_store` without a store gives its
+  # chat a RecordStore, as ruby_llm's persisted chat gives its Active
+  # Storage store.
+  class ChatE < FakeModel
+    include MemoryRecord
+    include CrystalLLM::Agent::ChatRecord
+
+    def self.create(*, model : String?, provider : String?, protocol : String?, assume_model_exists : Bool) : self
+      new(model, provider, protocol, 1_i64)
+    end
+
+    def self.create!(**options) : self
+      create(**options)
+    end
+
+    def self.find(id : String | Int64) : self
+      raise "not found"
+    end
+
+    def with_file_store(*, inline_limit : Int | Bool = CrystalLLM::Chat::FileReferences::INLINE_LIMIT,
+                        tools = CrystalLLM::FileStore::Tools::DEFAULT) : self
+      to_llm.with_file_store(RecordStore.new(self), inline_limit: inline_limit, tools: tools)
+      self
+    end
+
+    def with_file_store(store : CrystalLLM::Chat::FileReferences::StoreArgument?, *,
+                        inline_limit : Int | Bool = CrystalLLM::Chat::FileReferences::INLINE_LIMIT,
+                        tools = CrystalLLM::FileStore::Tools::DEFAULT) : self
+      to_llm.with_file_store(store, inline_limit: inline_limit, tools: tools)
+      self
+    end
+  end
+
+  # Answers `with_file_store` only with a store, so it has none of its own.
+  class ChatF < FakeModel
+    include MemoryRecord
+    include CrystalLLM::Agent::ChatRecord
+
+    getter stores = [] of CrystalLLM::Chat::FileReferences::StoreArgument?
+
+    def with_file_store(store : CrystalLLM::Chat::FileReferences::StoreArgument?, *,
+                        inline_limit : Int | Bool = CrystalLLM::Chat::FileReferences::INLINE_LIMIT,
+                        tools = CrystalLLM::FileStore::Tools::DEFAULT) : self
+      @stores << store
+      to_llm.with_file_store(store, inline_limit: inline_limit, tools: tools)
+      self
+    end
+  end
+
+  class StoringAgent < CrystalLLM::Agent
+    chat_class ChatE
+    model "scripted-1", provider: :scripted
+    file_store inline_limit: 20_000, tools: :read
+  end
+
+  class MemoryStoringAgent < CrystalLLM::Agent
+    chat_class ChatE
+    model "scripted-1", provider: :scripted
+    file_store :memory
+  end
+
   class AgentA < CrystalLLM::Agent
     chat_class ChatA
     model "scripted-1", provider: :scripted
@@ -463,5 +533,33 @@ describe "CrystalLLM::Agent bound to a record" do
 
     AgentRecordHandleSpec::AgentA.new(chat: record).ask("Hello").content.should eq("Hi")
     record.to_llm.messages.map(&.content.to_s).should eq(["You are A.", "Hello", "Hi"])
+  end
+
+  it "gives the chat the record's own store for a file_store declaration without a store" do
+    record = AgentRecordHandleSpec::StoringAgent.create!.as(AgentRecordHandleSpec::ChatE)
+
+    store = record.to_llm.file_store.should be_a(AgentRecordHandleSpec::RecordStore)
+    store.chat.should be(record)
+    record.to_llm.tools.keys.should eq(%w[list_files read_file search_files])
+  end
+
+  it "gives a record bound with new its own store too, and a declared store over it" do
+    record = AgentRecordHandleSpec::ChatE.new("scripted-1", "scripted", nil, 1_i64)
+    AgentRecordHandleSpec::StoringAgent.new(chat: record)
+    record.to_llm.file_store.should be_a(AgentRecordHandleSpec::RecordStore)
+
+    other = AgentRecordHandleSpec::ChatE.new("scripted-1", "scripted", nil, 2_i64)
+    AgentRecordHandleSpec::MemoryStoringAgent.new(chat: other)
+    other.to_llm.file_store.should be_a(CrystalLLM::FileStore::Memory)
+    other.to_llm.file_store.should_not be_a(AgentRecordHandleSpec::RecordStore)
+  end
+
+  it "gives a record without a store of its own a new store in memory" do
+    record = AgentRecordHandleSpec::ChatF.new("scripted-1", "scripted", nil, 1_i64)
+    AgentRecordHandleSpec::StoringAgent.new(chat: record)
+
+    record.stores.should be_empty
+    record.to_llm.file_store.should be_a(CrystalLLM::FileStore::Memory)
+    record.to_llm.file_store.should_not be_a(AgentRecordHandleSpec::RecordStore)
   end
 end

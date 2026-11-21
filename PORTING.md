@@ -282,6 +282,21 @@ code.
 - **A module type stored nilable merges its includers.** See the Agent's
   record handle: keep module-typed values non-nilable and local, or go
   through procs built for the concrete class.
+- **`super` inside a captured block.** A captured block (`&block : -> T`,
+  as `Chat#running_agent` takes) cannot hold `yield`, and `super` inside one
+  is unreliable. In a *module* method it resolves to the method itself (it
+  recurses; for an overload it can pick the other one). In a method defined
+  in the class body (`def ask_later(message, *, with attachments = nil);
+  running_agent { super }; end`, over a module's or a parent class's
+  `ask_later`) it compiles only while every call that reaches the method
+  passes positional arguments alone: the first call anywhere in the program
+  that passes a named one (`ask_later(message, with: files)`, from a module
+  method such as `ask` or from anywhere else) fails with "undefined method
+  'ask_later:with' for Object", whether the `super` is bare or spells out
+  its arguments. Do not call `super` there: move the parent's body into a
+  method of another name (`ask_later_body(message, attachments)`) that both
+  the parent's `ask_later` and the wrapper call, or wrap the body where it
+  is defined.
 
 ## Area reference
 
@@ -1142,11 +1157,13 @@ record's operations through the agent that configured its `to_llm` with
 opens goes through `CrystalLLM.instrument`, whose instrumenters take a
 captured block, and Crystal does not allow `yield` inside one ("can't use
 `yield` inside a proc literal or captured block"). So a wrapper cannot call
-`super` inside it from a *module* method: Crystal 1.21 resolves a `super`
-inside a captured block in a module method to the method itself (it
-recurses; for an overload it can pick the other one). From a method defined
-in the class body it works, with the block forwarded explicitly
-(`running_agent { super(&block) }`).
+`super` inside it reliably (see "`super` inside a captured block" under
+Compiler pitfalls): from a *module* method it resolves to the method itself,
+and from a method defined in the class body it compiles only while no call
+reaching the method passes a named argument. Run the parent's body through a
+method of another name instead: the module's `ask_later` calls
+`ask_later_body(message, attachments)`, and the wrapper
+`running_agent { ask_later_body(message, attachments) }`.
 
 **Seams for persistence.** `run=` (a `Chat::Run` subclass: `record_usage`,
 `record_progress`, `chat_id`, `cache_key`, `owner`, `cancellation_requested?`,
@@ -1698,8 +1715,13 @@ chat.with_tools(SupportAgent.to_tool(workspace: ws))
   `sync_instructions` follow upstream (instructions persisted unless
   `persist: false`, not rewritten when already persisted, the declared
   model's options applied only to a record on that model). The rest of the
-  configuration is applied to `record.to_llm`. `chat_model` is the
-  deprecated alias.
+  configuration is applied to `record.to_llm`, except a `file_store`
+  declaration without a store: a record that answers `with_file_store`
+  without a store (`with_file_store(*, inline_limit:, tools:)`, read at
+  compile time like its operations) is given the declaration through it,
+  so the chat gets the record's own store, as ruby_llm's agent calls its
+  record's `with_file_store`; any other record's chat gets a new
+  `FileStore::Memory`. `chat_model` is the deprecated alias.
 - **The record handle.** The agent never stores or calls a value typed
   `ChatRecord`: when several classes that share a parent include it (Marten
   models under `Marten::DB::Model`), a stored `ChatRecord?` merges into the

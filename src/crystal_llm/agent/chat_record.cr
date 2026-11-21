@@ -26,6 +26,12 @@ module CrystalLLM
     # `RecordHandle.for`). `ask`, `say`, `generate`, and `compact` may
     # return nil (a record that leaves a run to another process does): the
     # agent raises CrystalLLM::Error then, since its own return a Message.
+    #
+    # A record that keeps its files itself answers `with_file_store(*,
+    # inline_limit : Int32 | Bool, tools : Array(String))`, with no store
+    # given: an agent's `file_store` declaration without a store calls it,
+    # as ruby_llm's agent calls its record's, so the chat gets the record's
+    # store rather than a new `FileStore::Memory`.
     module ChatRecord
       # The Chat the record stands for.
       abstract def to_llm : Chat
@@ -94,7 +100,8 @@ module CrystalLLM
         step : Proc(Message?)? = nil,
         step_stream : Proc(Proc(CrystalLLM::Chunk, Nil), Message?)? = nil,
         compact : Proc(Message)? = nil,
-        count_tokens : Proc(String?, Int64)? = nil
+        count_tokens : Proc(String?, Int64)? = nil,
+        with_file_store : Proc(Int32 | Bool, Array(String), Nil)? = nil
 
       # The record's `ask` or `say`: the message and its attachments.
       #
@@ -132,9 +139,14 @@ module CrystalLLM
         {% begin %}
           {% plain = {} of StringLiteral => BoolLiteral %}
           {% streaming = {} of StringLiteral => BoolLiteral %}
+          {% store = false %}
           {% for type in [T] + T.ancestors %}
             {% for method in type.methods %}
               {% name = method.name.stringify %}
+              {% if name == "with_file_store" && !method.accepts_block? &&
+                      (method.args.empty? || method.splat_index == 0 || method.args[0].default_value) %}
+                {% store = true %}
+              {% end %}
               {% if !%w[ask say ask_later].includes?(name) || method.args.any? { |arg| arg.name.stringify == "with" } %}
                 {% if method.accepts_block? %}
                   {% streaming[name] = true %}
@@ -221,6 +233,14 @@ module CrystalLLM
           {% end %}
           count_tokens: {% if plain["count_tokens"] %}
             ->(message : String?) { record.count_tokens(message).to_i64 },
+          {% else %}
+            nil,
+          {% end %}
+          with_file_store: {% if store %}
+            ->(inline_limit : Int32 | Bool, tools : Array(String)) do
+              record.with_file_store(inline_limit: inline_limit, tools: tools)
+              nil
+            end,
           {% else %}
             nil,
           {% end %}
@@ -416,6 +436,18 @@ module CrystalLLM
           operation.call(message)
         else
           to_llm.count_tokens(message)
+        end
+      end
+
+      # Gives the record's chat its default store: the record's
+      # `with_file_store` without a store, or `to_llm.with_file_store` (a
+      # new `FileStore::Memory`) for a record without one.
+      def with_file_store(*, inline_limit : Int32 | Bool, tools : Array(String)) : Nil
+        if operation = @procs.with_file_store
+          operation.call(inline_limit, tools)
+        else
+          to_llm.with_file_store(inline_limit: inline_limit, tools: tools)
+          nil
         end
       end
 
