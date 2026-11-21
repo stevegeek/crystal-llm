@@ -259,6 +259,30 @@ area goes further.
   object container files Cohere stores batch results and datasets in, where
   ruby_llm uses the optional avro gem; null, deflate, and Snappy blocks).
 
+### Compiler pitfalls
+
+Crystal 1.21 behaviours the code base works around; keep to them in new
+code.
+
+- **A Hash subclass anywhere makes every Hash type virtual.** Once a
+  program subclasses an instance of Hash (Marten declares
+  `Marten::Routing::MatchParameters < Hash(String, Parameter::Types)`), a
+  Tuple, NamedTuple, or Proc holding a Hash, built by inference (`map`,
+  `compact_map`, `select`, `sort_by`, a literal), no longer matches the
+  declared type it is returned as or assigned to: "must return
+  Array(Tuple(Int64, Hash(String, JSON::Any))) but it is returning
+  Array(Tuple(Int64, Hash(String, JSON::Any)))". Build such a collection as
+  an explicitly typed Array with `<<` (`Model::PricingCategory.context_tiers_from_cost`).
+  `spec/support/hash_subclass.cr`, which `spec/spec_helper.cr` requires
+  before the shard, declares one so the whole suite compiles with Hash
+  virtual. A Hash subclass declared *after* the shard is required trips a
+  separate compiler error inside `Hash` itself (`@entries` of
+  `Support::Instrumentation::Payload`), so require the library that
+  declares one (Marten) first.
+- **A module type stored nilable merges its includers.** See the Agent's
+  record handle: keep module-typed values non-nilable and local, or go
+  through procs built for the concrete class.
+
 ## Area reference
 
 The sections follow the order of the code: the transport, providers and
@@ -1116,8 +1140,10 @@ with `to_llm`, mixed), `usage_entries=`, `add_message`, `prepare_message(&taken)
 `add_completion(response, record_usage:)`, `add_usage_entry`,
 `take_queued_messages(steering_only:)`, `run_around_join(queued) {
 |attributes| }`, `raise_if_pending_tool_calls!`, `close_unfinished_tool_calls`,
-`continue_turn`, and the callbacks. Messages point back with
-`Message::Conversation`.
+`continue_turn`, `placeholder?(message : Message?) : Bool` (public and
+`:nodoc:`, where upstream's is private and the persistence layer's
+`remove_abandoned_placeholder` calls it with `send`), and the callbacks.
+Messages point back with `Message::Conversation`.
 
 **Crystal-only: typed structured output.** `with_schema(T)` for a type that
 includes `JSON::Serializable` derives the schema from its instance variables
@@ -1645,13 +1671,31 @@ chat.with_tools(SupportAgent.to_tool(workspace: ws))
   compile time) whose records include `Agent::ChatRecord` (`to_llm`,
   `persisted?`, `model_id`, `provider`, `protocol`/`protocol=`,
   `assume_model_exists=`, `with_instructions(..., persist:)`,
-  `system_instructions_persisted?`) and whose class answers
-  `create`/`create!(model:, provider:, protocol:, assume_model_exists:)`
-  and `find(id)`. `create`, `create!`, `find`, and `sync_instructions`
-  follow upstream (instructions persisted unless `persist: false`, not
-  rewritten when already persisted, the declared model's options applied
-  only to a record on that model). The rest of the configuration is applied
-  to `record.to_llm`. `chat_model` is the deprecated alias.
+  `system_instructions_persisted?`, optionally `with_context`) and whose
+  class answers `create`/`create!(model:, provider:, protocol:,
+  assume_model_exists:)` and `find(id)`. `create`, `create!`, `find`, and
+  `sync_instructions` follow upstream (instructions persisted unless
+  `persist: false`, not rewritten when already persisted, the declared
+  model's options applied only to a record on that model). The rest of the
+  configuration is applied to `record.to_llm`. `chat_model` is the
+  deprecated alias.
+- **The record handle.** The agent never stores or calls a value typed
+  `ChatRecord`: when several classes that share a parent include it (Marten
+  models under `Marten::DB::Model`), a stored `ChatRecord?` merges into the
+  parent's virtual type and each call is looked up on every model, which
+  does not compile. It holds an `Agent::RecordHandle` instead: procs over
+  the record built where its class is known (`RecordHandle.for(record)`,
+  called by `ChatClass.for` for `create`/`find`, by `Agent.new(chat:)`, and
+  by `sync_instructions`), answering the contract's methods plus
+  `takes_context?`, `with_context(context)` (a no-op for a record without
+  one), and `record : ChatRecord`. `Agent.create`, `create!`, `find`,
+  `sync_instructions`, and `Agent#record` (`ChatRecord?`) still return the
+  record itself, typed as the contract: cast it to its class before calling
+  its methods. `Agent#record_handle` gives the handle. The handle's
+  `record` is not a `Reference` getter, because Crystal does not allow
+  `Reference` as a stored type. `Agent.new(chat:)` also takes a handle;
+  give it a record of its own class (or the non-nilable `ChatRecord` that
+  `create` returns), not a `ChatRecord?`.
 - **AgentTool**: one AgentTool instance stands for the Tool class ruby_llm
   builds per agent and given inputs (`agent_class`, `input_parameters`,
   `name`, `description`, `parameters_schema` are the instance's);

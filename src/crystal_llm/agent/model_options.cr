@@ -22,8 +22,8 @@ module CrystalLLM
       declared.merge({"model" => model.call(self).as(ChatOption)}).merge(options)
     end
 
-    private def apply_chat_options(target : Chat | ChatRecord, options : Hash(String, ChatOption)) : Nil
-      return if options.has_key?("model") || !target.is_a?(ChatRecord)
+    private def apply_chat_options(target : Chat | RecordHandle, options : Hash(String, ChatOption)) : Nil
+      return if options.has_key?("model") || !target.is_a?(RecordHandle)
       return unless rails_chat_record?(target) && declared_model_on?(target)
 
       declared = self.class.chat_kwargs.reject { |key, _| options.has_key?(key) }
@@ -35,19 +35,19 @@ module CrystalLLM
       end
     end
 
-    private def declared_model_on?(record : ChatRecord) : Bool
+    private def declared_model_on?(record : RecordHandle) : Bool
       return true unless record.model_id
 
       declared_provider_on?(record) && declared_id_on?(record)
     end
 
-    private def declared_provider_on?(record : ChatRecord) : Bool
+    private def declared_provider_on?(record : RecordHandle) : Bool
       declared = self.class.chat_kwargs["provider"]?
 
       declared.nil? || record.provider.nil? || declared.to_s == record.provider.to_s
     end
 
-    private def declared_id_on?(record : ChatRecord) : Bool
+    private def declared_id_on?(record : RecordHandle) : Bool
       declared = self.class.chat_kwargs["model"]?
       declared = declared.id if declared.is_a?(Model)
       return true if declared.nil? || declared.is_a?(Deferred) || declared == record.model_id

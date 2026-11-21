@@ -116,11 +116,16 @@ module CrystalLLM
       def self.context_tiers_from_cost(cost : Hash(String, JSON::Any)?) : Array({Int64, Hash(String, JSON::Any)})
         return [] of {Int64, Hash(String, JSON::Any)} if cost.nil?
 
-        context_entries(cost).compact_map do |entry|
+        # An explicitly typed Array and `<<`: a `compact_map` of these
+        # tuples does not compile once a program subclasses a Hash (see
+        # PORTING.md, "Compiler pitfalls").
+        tiers = [] of {Int64, Hash(String, JSON::Any)}
+        context_entries(cost).each do |entry|
           size = Support::JSONValue.integer?(entry["tier"]?.try(&.as_h?).try(&.["size"]?))
           rates = context_rates(entry)
-          {size, rates} if size && !rates.empty?
+          tiers << {size, rates} if size && !rates.empty?
         end
+        tiers
       end
 
       private def self.context_rates(entry : Hash(String, JSON::Any)) : Hash(String, JSON::Any)

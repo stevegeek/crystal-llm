@@ -3,6 +3,8 @@
 ENV["CRYSTAL_LLM_BLOCK_EXTERNAL_NETWORK"] = "1"
 
 require "spec"
+# Before the shard: see the file.
+require "./support/hash_subclass"
 require "../src/crystal_llm"
 
 module CrystalLLM

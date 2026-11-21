@@ -1093,16 +1093,16 @@ module CrystalLLM
     #
     # Raises ArgumentError if `chat_class` is not configured.
     def self.create(**kwargs) : ChatRecord
-      with_chat_record(kwargs, bang: false)
+      with_chat_record(kwargs, bang: false).record
     end
 
     # Like `create`, but calls the class's `create!`, raising if the record
     # is invalid.
     def self.create!(**kwargs) : ChatRecord
-      with_chat_record(kwargs, bang: true)
+      with_chat_record(kwargs, bang: true).record
     end
 
-    private def self.with_chat_record(kwargs, *, bang : Bool) : ChatRecord
+    private def self.with_chat_record(kwargs, *, bang : Bool) : RecordHandle
       chat_class = declarations.chat_class
       raise ArgumentError.new("chat_class must be configured to use create/create!") unless chat_class
 
@@ -1132,7 +1132,7 @@ module CrystalLLM
       record = chat_class.find(id.is_a?(Int) ? id.to_i64 : id)
       agent.__agent_bind(record)
       agent.apply_configuration(record, persist_instructions: false)
-      record
+      record.record
     end
 
     # Re-renders this agent's instructions and persists them on the given
@@ -1150,25 +1150,26 @@ module CrystalLLM
       agent.__agent_take_inputs(kwargs)
       record = case chat_or_id
                when ChatRecord
-                 chat_class.matches?(chat_or_id) ? chat_or_id : raise ArgumentError.new("#{chat_or_id.class} is not a #{chat_class.declared}")
+                 handle = RecordHandle.for(chat_or_id)
+                 chat_class.matches?(handle) ? handle : raise ArgumentError.new("#{chat_or_id.class} is not a #{chat_class.declared}")
                when Int then chat_class.find(chat_or_id.to_i64)
                else          chat_class.find(chat_or_id)
                end
       agent.__agent_bind(record)
       agent.__agent_sync_instructions(record)
-      record
+      record.record
     end
 
     # :nodoc:
-    def __agent_sync_instructions(record : ChatRecord) : Nil
+    def __agent_sync_instructions(record : RecordHandle) : Nil
       apply_chat_options(record, {} of String => ChatOption)
       apply_context(record, Unresolved.new)
       apply_instructions(record, persist: true, persistent_only: true)
     end
 
-    private def rails_chat_record?(target : Chat | ChatRecord) : Bool
+    private def rails_chat_record?(target : Chat | RecordHandle) : Bool
       chat_class = self.class.declarations.chat_class
-      !chat_class.nil? && target.is_a?(ChatRecord) && chat_class.matches?(target)
+      !chat_class.nil? && target.is_a?(RecordHandle) && chat_class.matches?(target)
     end
 
     # Declares named runtime inputs. Matching keyword arguments passed to
@@ -1339,19 +1340,24 @@ module CrystalLLM
     #     agent.ask "Hello"
     #
     #     WorkAssistant.new(chat: Chat.find(id))
-    def initialize(*, chat : Chat | ChatRecord | Nil = nil, inputs = nil, persist_instructions : Bool = true, **kwargs)
+    #
+    # A record is wrapped in a `RecordHandle` built for the class of the
+    # value given, so give a value of the record's own class (or a
+    # `RecordHandle`), not one typed `ChatRecord?`.
+    def initialize(*, chat : Chat | ChatRecord | RecordHandle | Nil = nil, inputs = nil, persist_instructions : Bool = true, **kwargs)
       options = __agent_take_inputs(kwargs)
       __agent_assign_inputs(inputs) unless inputs.nil?
       if chat
-        __agent_bind(chat)
-        apply_configuration(chat, persist_instructions: persist_instructions)
+        target = chat.is_a?(ChatRecord) ? RecordHandle.for(chat) : chat
+        __agent_bind(target)
+        apply_configuration(target, persist_instructions: persist_instructions)
       else
         __agent_build(options, persist_instructions: persist_instructions)
       end
     end
 
     @chat : Chat? = nil
-    @record : ChatRecord? = nil
+    @record : RecordHandle? = nil
     @__agent_given_inputs = [] of String
 
     # The wrapped Chat. For a persisted chat, the record's `to_llm`.
@@ -1360,8 +1366,19 @@ module CrystalLLM
         raise ArgumentError.new("#{self.class.name} has no chat yet: its model and context blocks run before it")
     end
 
-    # The persisted chat record the agent wraps, or nil for a plain Chat.
+    # The persisted chat record the agent wraps (a value of `chat_class`,
+    # or the record given to `new`), or nil for a plain Chat. Its type is
+    # the contract, `ChatRecord?`: cast it to the record's class
+    # (`record.as(MyChat)`) before calling its methods, since a nilable
+    # `ChatRecord` merges the includers' common parent (see
+    # `RecordHandle`).
     def record : ChatRecord?
+      @record.try(&.record)
+    end
+
+    # The handle the agent reaches its persisted record through, or nil
+    # for a plain Chat.
+    def record_handle : RecordHandle?
       @record
     end
 
@@ -1471,8 +1488,8 @@ module CrystalLLM
     # :nodoc:
     # A record's chat is asked for when it is needed, so the record takes
     # the chat options and context first, as ruby_llm's record does.
-    def __agent_bind(chat : Chat | ChatRecord) : self
-      if chat.is_a?(ChatRecord)
+    def __agent_bind(chat : Chat | RecordHandle) : self
+      if chat.is_a?(RecordHandle)
         @record = chat
         @chat = nil
       else
@@ -1522,13 +1539,13 @@ module CrystalLLM
     # the same steps run at the end of this method.
     #
     # :nodoc:
-    def apply_configuration(target : Chat | ChatRecord, *, persist_instructions : Bool,
+    def apply_configuration(target : Chat | RecordHandle, *, persist_instructions : Bool,
                             resolved_context : Context? | Unresolved = Unresolved.new,
                             chat_options : Hash(String, ChatOption) = {} of String => ChatOption) : Nil
       apply_chat_options(target, chat_options)
       apply_context(target, resolved_context)
       apply_instructions(target, persist: persist_instructions)
-      llm = target.is_a?(ChatRecord) ? target.to_llm : target
+      llm = target.is_a?(RecordHandle) ? target.to_llm : target
       apply_tools(llm)
       apply_passthrough_options(llm)
       apply_thinking(llm)
@@ -1561,10 +1578,10 @@ module CrystalLLM
     # A record that takes a context (`with_context`) is given it before it
     # builds its chat; a record's chat is built here only when there is a
     # context or an owner to set on it.
-    private def apply_context(target : Chat | ChatRecord, resolved : Context? | Unresolved) : Nil
+    private def apply_context(target : Chat | RecordHandle, resolved : Context? | Unresolved) : Nil
       value = resolved.is_a?(Unresolved) ? evaluate(self.class.declared_context) : resolved
-      if target.is_a?(ChatRecord)
-        target.with_context(value) if value && target.responds_to?(:with_context)
+      if target.is_a?(RecordHandle)
+        target.with_context(value) if value
         return if value.nil? && self.class.declarations.owner.nil?
 
         target = target.to_llm
@@ -1573,13 +1590,13 @@ module CrystalLLM
       apply_owner(target)
     end
 
-    private def apply_instructions(target : Chat | ChatRecord, *, persist : Bool, persistent_only : Bool = false) : Nil
+    private def apply_instructions(target : Chat | RecordHandle, *, persist : Bool, persistent_only : Bool = false) : Nil
       instructions = resolved_instructions(target, persist: persist, persistent_only: persistent_only)
-      if target.is_a?(ChatRecord) && rails_chat_record?(target) && instructions_persisted?(target, instructions)
+      if target.is_a?(RecordHandle) && rails_chat_record?(target) && instructions_persisted?(target, instructions)
         instructions.reject! { |entry| entry[2] }
       end
       instructions.each do |(value, instruction, persisted)|
-        if target.is_a?(ChatRecord)
+        if target.is_a?(RecordHandle)
           target.with_instructions(value, append: instruction.append, cache_until_here: instruction.cache_until_here,
             persist: rails_chat_record?(target) ? persisted : true)
         else
@@ -1588,7 +1605,7 @@ module CrystalLLM
       end
     end
 
-    private def resolved_instructions(target : Chat | ChatRecord, *, persist : Bool,
+    private def resolved_instructions(target : Chat | RecordHandle, *, persist : Bool,
                                       persistent_only : Bool) : Array({String, Instruction | Default, Bool})
       resolved = [] of {String, Instruction | Default, Bool}
       instructions_config.each do |instruction|
@@ -1604,7 +1621,7 @@ module CrystalLLM
 
     # Applying an agent to a record on every request would otherwise
     # rewrite the same system rows each time, behind the conversation.
-    private def instructions_persisted?(record : ChatRecord, instructions : Array({String, Instruction | Default, Bool})) : Bool
+    private def instructions_persisted?(record : RecordHandle, instructions : Array({String, Instruction | Default, Bool})) : Bool
       persistent = instructions.select(&.[2])
       replacement = persistent.rindex { |entry| !entry[1].append }
       return false unless replacement

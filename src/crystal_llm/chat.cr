@@ -3881,8 +3881,11 @@ module CrystalLLM
     end
 
     # What a process leaves behind before the provider answers, unlike a
-    # blank answer, which carries its finish reason or usage.
-    private def placeholder?(message : Message?) : Bool
+    # blank answer, which carries its finish reason or usage. Public for a
+    # persistence layer (upstream calls it with `send`).
+    #
+    # :nodoc:
+    def placeholder?(message : Message?) : Bool
       return false unless message && blank_response?(message) && !unfinished?(message)
 
       message.finish_reason.nil? && message.tokens.input.nil?
