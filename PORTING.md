@@ -115,7 +115,7 @@ included: `lib/ruby_llm/support/utils.rb` is `src/crystal_llm/support/utils.cr`,
 
 Crystal-only files say so in their header: helpers that stand in for a gem or a
 Ruby library (`support/fiber_local.cr`, `support/json_value.cr`,
-`support/spell_checker.cr`, `transport/env.cr`, `transport/middleware.cr`,
+`support/process_group.cr`, `support/spell_checker.cr`, `transport/env.cr`, `transport/middleware.cr`,
 `transport/proxy.cr`, `transport/ssl_options.cr`, `open_telemetry/api.cr`,
 `providers/vertexai/google_auth.cr`, `protocols/cohere/avro.cr`, `mxc.cr` +
 `mxc/*`, `mcp/transport.cr`, ...), and declaration helpers Crystal needs
@@ -1780,6 +1780,34 @@ chat.with_tools(SupportAgent.to_tool(workspace: ws))
 `agent.messages`, `Klass.name`, `Klass.description`, `Klass.input_names`,
 `Klass.chat_kwargs` (the declared model options), `Klass.declarations`; an
 Agent class is an `Agent.class` value whose `new` takes keywords only.
+
+### Local agents, Copilot, and ChatGPT
+
+- `Provider::LocalAgent` (Antigravity, Claude Code, Codex) and Copilot with a
+  local profile speak `Protocols::ACP`, one process and session per step.
+  ruby_llm duck-types what a protocol asks of its provider; here the provider
+  includes `Provider::ACPHost` or `Protocols::Copilot::Host`.
+- `Support::ProcessGroup` replaces `Open3.popen2(unsetenv_others: true,
+  pgroup: true)`: it forks through the hook in `mxc/spawn.cr` and stops the
+  whole group with one signal. Closing its pipes ends the exchange, so the
+  deadline is a fiber that stops the group. A callback that never yields to
+  the scheduler is timed out when it returns.
+- Specs put the fixture agent (`spec/fixtures/acp/agent.cr`, built once) or a
+  shell script on the PATH under the agent's command name. A shell adds to the
+  environment, so the fixture, which checks it, is a symlink and not a script.
+- The names agents see say `crystalllm` and `crystal_llm_0` for ruby_llm's
+  `rubyllm` and `ruby_llm_0`.
+
+### UI streams
+
+- A `UIStream` is a Rack body in ruby_llm. Here `write_to(io)` writes and
+  flushes each event, and sets the `headers` of an `HTTP::Server::Response`
+  first; `each` yields the same Strings. There is no Enumerator form.
+- The event format is ruby_llm's, name for name. `UIStream.messages` returns
+  `Hash(String, JSON::Any)` objects.
+- A record gives a page the ids of its rows when it answers `messages` and
+  each item answers `id` and `to_llm`; otherwise a message is
+  `message-<index>`.
 
 ### Skills
 
