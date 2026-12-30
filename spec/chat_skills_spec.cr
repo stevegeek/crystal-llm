@@ -4,8 +4,7 @@
 # a FakeSandbox, and the messages a request sent are the scripted
 # provider's record of the call. `load_skill` results are ToolResults: the
 # text as a String, an error as a JSON object.
-# Not ported:
-# - "following a skill" (live, against OpenAI and Anthropic).
+# The live "following a skill" example runs against a scripted model.
 
 require "./spec_helper"
 require "file_utils"
@@ -235,6 +234,27 @@ describe CrystalLLM::Chat do
       run.readable.should contain(File.join(ChatSkillsSpec::FIXTURES, "csv-report"))
       run.readable.should contain(File.join(ChatSkillsSpec::FIXTURES, "ticket-codes"))
       run.writable.should_not contain(File.join(ChatSkillsSpec::FIXTURES, "csv-report"))
+    end
+  end
+
+  describe "following a skill" do
+    it "loads a skill and its reference file and follows them" do
+      chat = ChatSkillsSpec.chat.with_skills
+      load = ->(id : String, file : String?) do
+        arguments = {"skill" => JSON::Any.new("ticket-codes")}
+        arguments["file"] = JSON::Any.new(file) if file
+        ChatSpec.tool_call_message({id, "load_skill", arguments})
+      end
+      calls = ChatSpec.script(load.call("call_1", nil), load.call("call_2", "references/FORMAT.md"),
+        ChatSpec.answer("TKT-42-ZX"))
+
+      chat.ask("What is the ticket code for ticket 6?").content.should eq("TKT-42-ZX")
+
+      results = chat.messages.select(&.tool_result?).map(&.content.to_s)
+      results[0].should contain("Read references/FORMAT.md")
+      results[1].should contain("TKT-21-ZX")
+      calls.all? { |call| call.messages.any?(&.content.to_s.includes?("<skills>")) }.should be_true
+      chat.messages.none?(&.content.to_s.includes?("<skills>")).should be_true
     end
   end
 end

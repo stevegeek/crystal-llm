@@ -364,6 +364,20 @@ describe CrystalLLM::Providers::VertexAI do
     end
   end
 
+  it "counts a staged message on Gemini" do
+    handler = ->(context : HTTP::Server::Context, _request : TransportSpec::Request) do
+      TransportSpec.json(context, 200, %({"totalTokens": 8}))
+    end
+    VertexSpec.with_server(handler) do |provider, requests|
+      count = provider.count_tokens([VertexSpec.user("What is the capital of France?")],
+        model: VertexSpec.model("gemini-2.5-flash"))
+
+      count.should eq(8)
+      VertexSpec.path(requests.first).should end_with("/publishers/google/models/gemini-2.5-flash:countTokens")
+      VertexSpec.body(requests.first)["contents"][0]["parts"][0]["text"].should eq("What is the capital of France?")
+    end
+  end
+
   describe "Anthropic protocol dialect" do
     it "speaks to rawPredict under the anthropic publisher" do
       model = VertexSpec.model("claude-haiku-4-5", max_output_tokens: 4096)

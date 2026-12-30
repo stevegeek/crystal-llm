@@ -1,10 +1,9 @@
 # ported from spec/ruby_llm/chat_queue_spec.rb @ ruby_llm 2.3.0. ruby_llm
 # stubs `provider.complete`; these examples script the provider instead,
 # and threads are fibers. Roles are Strings, and so are events and a
-# message's sender, where ruby_llm uses Symbols. Not ported: "runs
-# after_message for a message that joined before a later one failed",
-# which makes `Chat#add_message` fail through a method stub
-# (`and_wrap_original`); Crystal has no method stubs. Nor are the examples
+# message's sender, where ruby_llm uses Symbols. "runs after_message for a
+# message that joined before a later one failed" fails on a missing
+# attachment, where ruby_llm stubs `Chat#add_message`. Not ported: the examples
 # whose Timeout interrupts a join, a callback, or the taking of messages
 # ("keeps the message queued and out of the conversation when a timeout
 # stops the callback", "keeps a message in one place when a timeout arrives
@@ -504,6 +503,18 @@ describe CrystalLLM::Chat do
       expect_raises(File::NotFoundError) { chat.complete }
       ChatQueueSpec.transcript(chat).should eq([{"user", "First"}])
       chat.queued_messages.map(&.content).should eq(%w[Broken Last])
+    end
+
+    it "runs after_message for a message that joined before a later one failed" do
+      joined = [] of String?
+      chat = ChatQueueSpec.chat
+      chat.after_message { |message| joined << message.content }
+      chat.queue("First")
+      chat.queue("Second", with: "missing.pdf")
+
+      expect_raises(File::NotFoundError) { chat.ask("Hello") }
+      joined.should eq(["First"])
+      chat.queued_messages.map(&.content).should eq(["Second"])
     end
 
     it "keeps them queued when the chat is cancelled, and the turn takes the steering ones after" do
