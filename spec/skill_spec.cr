@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/skill_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/skill_spec.rb @ ruby_llm 2.3.0.
 # Skill folders are written to a temporary directory removed after each
 # example, and `Skill.roots` is reset after each. "reads a skill under a
 # path the locale left without an encoding" reads a path with a non-ASCII

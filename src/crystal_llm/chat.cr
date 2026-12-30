@@ -2731,7 +2731,7 @@ module CrystalLLM
     end
 
     private def mounted_skills : Hash(String, String)
-      skills.to_h { |skill| {Skill::Loader.mount_path(skill), skill.path} }
+      skills.compact_map { |skill| skill.path.try { |path| {Skill::Loader.mount_path(skill), path} } }.to_h
     end
 
     private def build_file_tools(written : Proc(StoredFile, Nil)) : Array(Tool)
@@ -4552,18 +4552,13 @@ module CrystalLLM
       message
     end
 
+    # The header of a served skill stays whole: it is what gates `run_code`.
     private def bound_tool_result(tool_call : ToolCall, content : String) : String
-      header = served_skill_header(tool_call, content)
+      header = @skill_loader.try(&.served_header(tool_call, content))
       content = content.lchop(header) if header
       content = @file_references.try(&.spill(tool_for(tool_call), tool_call, content)) || content
       content = cap_tool_result(tool_call, content, reserved: header.to_s.size)
       header ? "#{header}#{content}" : content
-    end
-
-    # Hook for skills served by MCP servers: the header of a served skill
-    # stays whole, since it is what gates `run_code`.
-    private def served_skill_header(tool_call : ToolCall, content : String) : String?
-      nil
     end
 
     private def cap_tool_result(tool_call : ToolCall, content : String, *, reserved : Int32) : String
@@ -4653,6 +4648,9 @@ module CrystalLLM
     rescue error : InputRequiredError
       notes = tool_call_input(tool_call).try(&.["notes"]?).try(&.as_a?) || [] of JSON::Any
       pause_tool_call(tool_call, error.to_h, notes.map { |note| note_text(note) })
+    rescue error : MCP::TaskError
+      pause_tool_call(tool_call, error.to_h, decline_notes(input)) if error.ends?(input)
+      raise error
     end
 
     # The one place a tool's `Tool.rescue_from` handlers run, so they cover

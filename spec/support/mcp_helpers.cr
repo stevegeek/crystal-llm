@@ -1,6 +1,6 @@
 # Spec helpers for MCP: the fixture server (spec/fixtures/mcp/server.cr),
 # built once per run, and MCPStreams, a loopback Streamable HTTP server
-# ported from spec/support/mcp_stream_server.rb @ ruby_llm 2.2.3.
+# ported from spec/support/mcp_stream_server.rb @ ruby_llm 2.3.0.
 require "digest/sha256"
 require "http"
 require "json"
@@ -167,7 +167,7 @@ module MCPStreams
       until @closed
         socket = @server.accept? || break
         @lock.synchronize { @sockets << socket }
-        spawn { serve(socket) }
+        spawn serve(socket)
       end
     rescue IO::Error
       nil

@@ -26,9 +26,18 @@ module CrystalLLM
     # Raise `CrystalLLM::ConnectionError` when the server cannot be reached.
     # The transport handles its own authentication and timeouts.
     abstract class Transport
+      # Stands for one handshake over HTTP. The server's session ID is
+      # optional, so its value alone cannot identify the handshake a
+      # subscription belongs to. ruby_llm uses a bare `Object`.
+      #
+      # :nodoc:
+      class SessionKey
+      end
+
       # What identifies the session of a server that predates 2026-07-28:
-      # the ID an HTTP server gave it, or the process a stdio server runs in.
-      alias Session = String | Process | Nil
+      # the ID an HTTP server gave it, the key of its handshake, or the
+      # process a stdio server runs in.
+      alias Session = String | Process | SessionKey | Nil
 
       alias Message = Hash(String, JSON::Any)
 

@@ -1,19 +1,17 @@
-# ported from spec/ruby_llm/mcp_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/mcp_spec.rb @ ruby_llm 2.3.0
 #
 # Ruby's anonymous `Class.new(described_class) { ... }` classes are the
 # named classes of MCPCoreSpec below, since Crystal declares classes at
 # compile time. Settings Ruby adds to a class in an example are classes of
 # their own here, so they do not leak into other examples.
+#
+# A listener runs in a fiber, or in its caller with `concurrency: false`, so
+# the examples of listening in threads and in Async tasks are one set. A
+# block given to `listen` closes the MCP where ruby_llm's breaks out of it.
 require "../spec_helper"
 require "file_utils"
 require "../support/mcp_helpers"
-
-class CrystalLLM::MCP
-  # Spec-only: the client, as upstream reaches it with `send(:client)`.
-  def spec_client : CrystalLLM::MCP::Client
-    client
-  end
-end
+require "../support/mcp_internals"
 
 module MCPCoreSpec
   alias Change = String | CrystalLLM::MCP::Task
@@ -60,7 +58,7 @@ module MCPCoreSpec
     server.try(&.close)
   end
 
-  def self.using(mcp : T, & : T -> _) forall T
+  def self.using(mcp : T, &) forall T
     yield mcp
   ensure
     mcp.try(&.close)
@@ -123,6 +121,31 @@ module MCPCoreSpec
     count = 0
     Fiber.each { |fiber| count += 1 if fiber.name == "crystal_llm-mcp-listener" && !fiber.dead? }
     count
+  end
+
+  # Has the server announce a change to a listener that is in its caller.
+  def self.announcing(mcp : CrystalLLM::MCP, method : String, params = {} of String => String) : Nil
+    mcp.spec_client.server
+    spawn do
+      eventually { presence(subscriptions(mcp)) }
+      ask(mcp, "spec/announce", method: method, params: params)
+    rescue CrystalLLM::Error
+      # The listener may close the server before it answers.
+      nil
+    end
+  end
+
+  def self.text_of(change : CrystalLLM::MCP::Change) : String
+    change.is_a?(CrystalLLM::MCP::Resource) ? change.content.to_s : change.to_s
+  end
+
+  def self.next_heard(heard : Channel(T), seconds : Float64 = 5.0) : T forall T
+    select
+    when change = heard.receive
+      change
+    when timeout(seconds.seconds)
+      raise "Nothing heard within #{seconds} seconds"
+    end
   end
 
   def self.server_tasks(mcp : CrystalLLM::MCP) : Hash(String, JSON::Any)
@@ -351,6 +374,10 @@ module MCPCoreSpec
     end
 
     property calls = 0
+  end
+
+  class AlwaysRaisingListening < Listening
+    after_change { |change| raise "Callback failed" if change }
   end
 
   # --- extensions
@@ -858,6 +885,12 @@ describe CrystalLLM::MCP do
       end
     end
 
+    it "encodes non-ASCII literals when reading a resource template" do
+      MCPCoreSpec.using(MCPCoreSpec::Fixture.new) do |mcp|
+        mcp.resource("file:///café/{path}", path: "notes").content.should eq("Contents of file:///caf%C3%A9/notes")
+      end
+    end
+
     it "reads the _meta of resources and of their contents" do
       MCPCoreSpec.using(MCPCoreSpec::Fixture.new) do |mcp|
         readme = mcp.resource("file:///project/README.md")
@@ -1181,6 +1214,229 @@ describe CrystalLLM::MCP do
       end
     end
 
+    context "with a block" do
+      it "returns once the server confirms and yields each change after the callbacks ran, in the listener's fiber" do
+        MCPCoreSpec.using(MCPCoreSpec::Listening.new) do |mcp|
+          heard = Channel({String, String, String?}).new(10)
+          mcp.listen { |change| heard.send({change.to_s, MCPCoreSpec.next_change(mcp).to_s, Fiber.current.name}) }
+            .should be(mcp)
+
+          MCPCoreSpec.ask(mcp, "spec/announce", method: "notifications/prompts/list_changed")
+
+          MCPCoreSpec.next_heard(heard).should eq({"prompts", "prompts", "crystal_llm-mcp-listener"})
+        end
+      end
+
+      it "yields the resource that changed" do
+        MCPCoreSpec.using(MCPCoreSpec::Listening.new) do |mcp|
+          heard = Channel(String).new(10)
+          mcp.listen(resources: ["file:///project/README.md"]) { |change| heard.send(MCPCoreSpec.text_of(change)) }
+
+          MCPCoreSpec.ask(mcp, "spec/announce", method: "notifications/resources/updated",
+            params: {uri: "file:///project/README.md"})
+
+          MCPCoreSpec.next_heard(heard).should eq("# Spec Project\n")
+        end
+      end
+
+      it "yields a change even when a callback raised for it" do
+        MCPCoreSpec.using(MCPCoreSpec::AlwaysRaisingListening.new) do |mcp|
+          heard = Channel(String).new(10)
+          capture_log do
+            mcp.listen { |change| heard.send(change.to_s) }
+
+            MCPCoreSpec.ask(mcp, "spec/announce", method: "notifications/prompts/list_changed")
+
+            MCPCoreSpec.next_heard(heard).should eq("prompts")
+          end
+        end
+      end
+
+      it "logs what the block raises and keeps listening" do
+        MCPCoreSpec.using(MCPCoreSpec::Listening.new) do |mcp|
+          raised = [] of String
+          log = capture_log do
+            mcp.listen do |change|
+              raised << change.to_s
+              raise "not today" unless raised.empty?
+            end
+
+            2.times { MCPCoreSpec.ask(mcp, "spec/announce", method: "notifications/prompts/list_changed") }
+
+            Array.new(2) { MCPCoreSpec.next_change(mcp) }.should eq(%w[prompts prompts])
+            MCPCoreSpec.eventually { raised.size == 2 }
+            MCPCoreSpec.subscriptions(mcp).size.should eq(1)
+          end
+          log.scan(/callback failed: Exception: not today/).size.should eq(2)
+        end
+      end
+
+      it "yields everything it listens to once it subscribes again" do
+        MCPCoreSpec.using(MCPCoreSpec::Listening.new) do |mcp|
+          heard = Channel(String).new(10)
+          mcp.listen { |change| heard.send(change.to_s) }
+
+          MCPCoreSpec.ask(mcp, "spec/end_subscriptions")
+
+          Array.new(3) { MCPCoreSpec.next_heard(heard) }.should eq(%w[tools prompts resources])
+        end
+      end
+
+      it "takes the block of a later listen without subscribing again" do
+        MCPCoreSpec.using(MCPCoreSpec::Listening.new) do |mcp|
+          heard = Channel(String).new(10)
+          mcp.listen { |change| heard.send("first #{change}") }
+          first = MCPCoreSpec.subscriptions(mcp)
+
+          mcp.listen { |change| heard.send("second #{change}") }
+          MCPCoreSpec.ask(mcp, "spec/announce", method: "notifications/prompts/list_changed")
+
+          MCPCoreSpec.next_heard(heard).should eq("second prompts")
+          MCPCoreSpec.subscriptions(mcp).should eq(first)
+        end
+      end
+    end
+
+    it "raises for a concurrency it does not know, before reaching the server" do
+      MCPCoreSpec.with_inputs_server do |server|
+        expect_raises(ArgumentError, /Unknown listen concurrency: :threads/) do
+          CrystalLLM.mcp(url: server.url).listen(concurrency: :threads)
+        end
+        server.requests.should be_empty
+      end
+    end
+
+    context "with concurrency: false" do
+      it "listens in the calling fiber, yields each change after the callbacks ran, and returns once closed" do
+        MCPCoreSpec.using(MCPCoreSpec::Listening.new) do |mcp|
+          before = MCPCoreSpec.listener_threads
+          MCPCoreSpec.announcing(mcp, "notifications/prompts/list_changed")
+          heard = [] of {String, String, Int32, Fiber}
+
+          result = mcp.listen(concurrency: false) do |change|
+            heard << {change.to_s, MCPCoreSpec.next_change(mcp).to_s, MCPCoreSpec.listener_threads, Fiber.current}
+            mcp.close
+          end
+
+          result.should be(mcp)
+          heard.should eq([{"prompts", "prompts", before, Fiber.current}])
+          MCPCoreSpec.subscriptions(mcp).should be_empty
+        end
+      end
+
+      it "yields the resource that changed" do
+        MCPCoreSpec.using(MCPCoreSpec::Listening.new) do |mcp|
+          MCPCoreSpec.announcing(mcp, "notifications/resources/updated", {"uri" => "file:///project/README.md"})
+          heard = [] of String
+
+          mcp.listen(resources: ["file:///project/README.md"], concurrency: false) do |change|
+            heard << MCPCoreSpec.text_of(change)
+            mcp.close
+          end
+
+          heard.should eq(["# Spec Project\n"])
+        end
+      end
+
+      it "yields a change even when a callback raised for it" do
+        MCPCoreSpec.using(MCPCoreSpec::AlwaysRaisingListening.new) do |mcp|
+          MCPCoreSpec.announcing(mcp, "notifications/prompts/list_changed")
+          heard = [] of String
+          capture_log do
+            mcp.listen(concurrency: false) do |change|
+              heard << change.to_s
+              mcp.close
+            end
+          end
+
+          heard.should eq(["prompts"])
+        end
+      end
+
+      it "yields everything it listens to once it subscribes again" do
+        MCPCoreSpec.using(MCPCoreSpec::Listening.new) do |mcp|
+          mcp.spec_client.server
+          spawn do
+            MCPCoreSpec.eventually { MCPCoreSpec.presence(MCPCoreSpec.subscriptions(mcp)) }
+            MCPCoreSpec.ask(mcp, "spec/end_subscriptions")
+          end
+          heard = [] of String
+
+          mcp.listen(concurrency: false) do |change|
+            heard << change.to_s
+            mcp.close if heard.size == 3
+          end
+
+          heard.should eq(%w[tools prompts resources])
+        end
+      end
+
+      it "raises when the server does not watch a resource" do
+        MCPCoreSpec.using(MCPCoreSpec::Listening.new) do |mcp|
+          heard = [] of String
+          expect_raises(CrystalLLM::MCP::Error, /does not send updates for unwatched:notes/) do
+            mcp.listen(resources: ["unwatched:notes"], concurrency: false) { |change| heard << change.to_s }
+          end
+          heard.should be_empty
+          MCPCoreSpec.subscriptions(mcp).should be_empty
+        end
+      end
+
+      it "returns the MCP at once for a server that announces no changes" do
+        MCPCoreSpec.using(MCPCoreSpec::QuietListening.new) do |quiet|
+          quiet.listen(concurrency: false) { |_change| nil }.should be(quiet)
+          MCPCoreSpec.subscriptions(quiet).should be_empty
+        end
+      end
+
+      it "replaces a listener in a fiber of its own" do
+        MCPCoreSpec.using(MCPCoreSpec::Listening.new) do |mcp|
+          mcp.listen
+          earlier = MCPCoreSpec.subscriptions(mcp)
+          spawn do
+            MCPCoreSpec.eventually do
+              current = MCPCoreSpec.subscriptions(mcp)
+              !current.empty? && current != earlier
+            end
+            MCPCoreSpec.ask(mcp, "spec/announce", method: "notifications/prompts/list_changed")
+          rescue CrystalLLM::Error
+            nil
+          end
+          heard = [] of {String, Int32}
+
+          mcp.listen(concurrency: false) do |change|
+            heard << {change.to_s, MCPCoreSpec.listener_threads}
+            mcp.close
+          end
+
+          heard.should eq([{"prompts", 0}])
+        end
+      end
+
+      it "refuses close and listen from another fiber while it listens, and keeps listening" do
+        MCPCoreSpec.using(MCPCoreSpec::Listening.new) do |mcp|
+          mcp.spec_client.server
+          done = Channel(String).new(10)
+          spawn do
+            mcp.listen(concurrency: false) do |change|
+              done.send(change.to_s)
+              mcp.close
+            end
+            done.send("returned")
+          end
+          MCPCoreSpec.eventually { MCPCoreSpec.presence(MCPCoreSpec.subscriptions(mcp)) }
+
+          expect_raises(CrystalLLM::MCP::Error, /listens in its caller: stop it there/) { mcp.close }
+          expect_raises(CrystalLLM::MCP::Error, /listens in its caller: end that listen first/) { mcp.listen }
+          expect_raises(CrystalLLM::MCP::Error, /end that listen first/) { mcp.listen(concurrency: false) }
+          MCPCoreSpec.listener_threads.should eq(0)
+          MCPCoreSpec.announcing(mcp, "notifications/prompts/list_changed")
+          MCPCoreSpec.next_heard(done).should eq("prompts")
+          MCPCoreSpec.next_heard(done).should eq("returned")
+        end
+      end
+    end
+
     # Not ported: "listens in a forked child only once the child asks".
     # Crystal has no fork for a running program.
 
@@ -1264,6 +1520,55 @@ describe CrystalLLM::MCP do
           mcp.listen(resources: ["file:///b"])
 
           MCPCoreSpec.ask(mcp, "spec/subscriptions")["watched"].should eq(MCPCoreSpec.json(%(["file:///b"])))
+        end
+      end
+
+      it "replaces an earlier listen with a later one that has a block, keeping one listener" do
+        MCPCoreSpec.using(MCPCoreSpec::LegacyListening.new) do |mcp|
+          before = MCPCoreSpec.listener_threads
+          heard = Channel(String).new(10)
+          mcp.listen(resources: ["file:///project/README.md"])
+
+          mcp.listen(resources: ["file:///b"]) { |change| heard.send(change.to_s) }
+          MCPCoreSpec.ask(mcp, "spec/announce_later", method: "notifications/tools/list_changed")
+
+          MCPCoreSpec.next_heard(heard).should eq("tools")
+          MCPCoreSpec.ask(mcp, "spec/subscriptions")["watched"].should eq(MCPCoreSpec.json(%(["file:///b"])))
+          MCPCoreSpec.listener_threads.should eq(before + 1)
+        end
+      end
+
+      # A close in the block ends the server's process, so what it
+      # unsubscribes from is seen where the chat is cancelled instead.
+      it "replaces a listener in a fiber with one in the caller, which unsubscribes when it is cancelled" do
+        MCPCoreSpec.using(MCPCoreSpec::LegacyListening.new) do |mcp|
+          mcp.listen(resources: ["file:///project/README.md"])
+          watched = -> { MCPCoreSpec.ask(mcp, "spec/subscriptions")["watched"] }
+          seen = [] of {JSON::Any, Int32}
+          announcing = true
+          # A server that predates subscriptions loses changes it sends before the stream opens.
+          spawn do
+            MCPCoreSpec.eventually { watched.call == MCPCoreSpec.json(%(["file:///b"])) }
+            while announcing
+              MCPCoreSpec.ask(mcp, "spec/announce", method: "notifications/tools/list_changed")
+              sleep 0.05.seconds
+            end
+          end
+          stopped = false
+          checkpoint = Proc(Nil).new { raise CrystalLLM::CancelledError.new if stopped }
+
+          expect_raises(CrystalLLM::CancelledError) do
+            CrystalLLM::Support::Cancellation.watch(checkpoint) do
+              mcp.listen(resources: ["file:///b"], concurrency: false) do |_change|
+                seen << {watched.call, MCPCoreSpec.listener_threads} if seen.empty?
+                announcing = false
+                stopped = true
+              end
+            end
+          end
+
+          seen.should eq([{MCPCoreSpec.json(%(["file:///b"])), 0}])
+          watched.call.should eq(MCPCoreSpec.json("[]"))
         end
       end
 

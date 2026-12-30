@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/mcp/oauth.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/mcp/oauth.rb @ ruby_llm 2.3.0
 require "base64"
 require "crypto/subtle"
 require "digest/sha256"
@@ -8,9 +8,12 @@ require "string_scanner"
 require "uri"
 require "uuid"
 require "./error"
+require "./oauth/authorization"
+require "./oauth/grant"
 require "./oauth/key"
 require "./oauth/memory_store"
 require "./oauth/proofs"
+require "./oauth/registration"
 
 module CrystalLLM
   class MCP
@@ -50,7 +53,6 @@ module CrystalLLM
       alias Challenge = Hash(String, Hash(String, String))
 
       PENDING_FOR                   = 600
-      REFRESH_EARLY                 =  60
       ASSERTION_FOR                 =  60
       GRANTS                        = %w[authorization_code client_credentials jwt_bearer]
       RESERVED_AUTHORIZATION_PARAMS = %w[
@@ -68,6 +70,7 @@ module CrystalLLM
         authorization_response_iss_parameter_supported
       ]
       CLIENT_FIELDS              = %w[client_id client_secret issuer server redirect_uri dpop_key resource]
+      TOKEN_FIELDS               = %w[access_token refresh_token expires_at token_type grant_id grant_fingerprint]
       TOKEN                      = /[!\#$%&'*+.^_`|~0-9A-Za-z-]+/
       PARAMETER                  = /[!\#$%&'*+.^_`|~0-9A-Za-z-]+\s*=/
       QUOTED                     = /"((?:[^"\\]|\\.)*)"/
@@ -167,6 +170,8 @@ module CrystalLLM
       @dpop_required : Bool = false
       @proofs : Proofs? = nil
       @signing_key : Key? = nil
+      @rejections : Grant::Rejections
+      @rejected : Data? = nil
 
       def initialize(server_url : String, *, owner : String?, scopes : Array(String)? = nil,
                      client_id : String? = nil, client_secret : String? = nil, grant : String? = nil,
@@ -186,44 +191,70 @@ module CrystalLLM
         @authorization_params = authorization_params
         @grant = grant || (assertion || identity_provider ? "jwt_bearer" : "authorization_code")
         @config = config
+        @rejections = Grant::Rejections.new
+      end
+
+      def expired? : Bool
+        grant = current_grant
+        !grant.nil? && grant.has_key?("access_token") && !usable?(grant)
       end
 
       def authorized? : Bool
-        @credential = store.read(key) unless @credential.try(&.has_key?("access_token"))
-        @credential.try(&.has_key?("access_token")) || false
+        usable?(current_grant)
       end
 
       def access_token : String?
-        return unless authorized?
+        Support::JSONValue.string?(for_request(current_grant).try(&.["access_token"]?))
+      end
 
-        renew if expiring?
-        Support::JSONValue.string?(credential.try(&.["access_token"]?))
+      def authorization : Authorization
+        # Rejections belong to this connection. Forgetting the grant drops its
+        # fingerprints and invalidates every outstanding handle.
+        connection = @rejections
+        grant = current_grant
+        Authorization.new(self, grant, @server_url, proofs, sign_in_id(grant)) { connection.same?(@rejections) }
+      end
+
+      def sign_in_id(grant : Data? = current_grant) : String?
+        Grant.id(grant) if authorization_code? && grant && grant.has_key?("access_token")
+      end
+
+      # A stream can run past the token lifetime. Renew only the pinned grant
+      # and take the result directly from the synchronized refresh.
+      def for_request(used : Data?, *, cleanup : Bool = false) : Data?
+        used = @rejections.check(used)
+        return unless used && usable?(used)
+
+        return used if cleanup && Grant.unexpired?(used)
+        return used unless renewable?(used) && Grant.expiring?(used)
+
+        refreshed = nil.as(Data?)
+        renew(used, early: true, on_grant: ->(replacement : Data) { refreshed = replacement; nil })
+        refreshed
       end
 
       # Returns the headers that authorize a *verb* request to the server: none
       # without a token, and a proof of possession with a bound one.
       def authorization_headers(verb : String = "POST") : Hash(String, String)
-        token = access_token || return({} of String => String)
-        current = credential || {} of String => JSON::Any
-        unless Support::JSONValue.string?(current["token_type"]?) == "DPoP"
-          return {"Authorization" => "Bearer #{token}"}
-        end
-
-        proof = proofs.sign(current["dpop_key"].as_s, @server_url, token: token, verb: verb)
-        {"Authorization" => "DPoP #{token}", "DPoP" => proof}
+        authorization.headers(verb)
       end
 
       # Answers the server's rejection of a request, given its challenge, its
       # DPoP nonce, and the ways the request *recovered* before. Returns how
       # to send it again, "nonce" with the nonce in its proof or "token" with
-      # a new token, or nil when it is not worth sending again.
-      def recover(challenge : Challenge, *, nonce : String? = nil, recovered : Array(String) = [] of String) : String?
+      # a new token, or nil when it is not worth sending again. *on_grant*
+      # receives the grant that replaces *used*, where ruby_llm yields it.
+      def recover(challenge : Challenge, *, nonce : String? = nil, recovered : Array(String) = [] of String,
+                  used : Data? = @credential, on_grant : Proc(Data, Nil)? = nil) : String?
         @challenge = challenge
         remember_nonce(nonce)
-        recovery = nonce && nonce_requested? ? "nonce" : "token"
+        return if authorization_code? && !usable?(used)
+
+        reject_token(used, challenge)
+        recovery = nonce && nonce_requested?(used) ? "nonce" : "token"
         return if recovered.includes?(recovery)
 
-        recovery if recovery == "nonce" || renewed?
+        recovery if recovery == "nonce" || renew(used, on_grant: on_grant)
       end
 
       # Keeps the DPoP nonce the server supplied with a response for the next
@@ -232,18 +263,17 @@ module CrystalLLM
         proofs.remember(@server_url, nonce)
       end
 
-      def refresh : Bool
-        return false unless credential.try(&.has_key?("refresh_token"))
+      # Another worker may have refreshed this grant. A new sign-in under the
+      # same local owner could be a different account at the server.
+      def refresh(used : Data? = credential, *, early : Bool = false, on_grant : Proc(Data, Nil)? = nil) : Bool
+        return false unless used && used.has_key?("access_token")
 
-        used = credential.try(&.["access_token"]?)
         synchronize do
           @credential = store.read(key)
-          current = credential
-          next true if current && current["access_token"]? != used
-          next false unless current && current.has_key?("refresh_token")
+          next false unless same_grant?(used)
+          next false unless refreshed_since?(used) || refresh_tokens(early: early)
 
-          refresh_token = Support::JSONValue.string?(current["refresh_token"]?)
-          store_tokens(token_request("refresh_token", {"refresh_token" => refresh_token}))
+          credential.try { |grant| on_grant.try(&.call(grant)) }
           true
         end
       rescue Error
@@ -266,7 +296,7 @@ module CrystalLLM
           "scope"        => JSON::Any.new(scopes_for(server)),
           "resource"     => JSON::Any.new(resource),
           "dpop_key"     => JSON::Any.new(binding_key),
-          "expires_at"   => JSON::Any.new(Time.utc.to_unix + PENDING_FOR),
+          "expires_at"   => JSON::Any.new(Grant.now + PENDING_FOR),
           "server"       => JSON::Any.new(server.select(SERVER_FIELDS)),
         })
         synchronize { write((store.read(key) || {} of String => JSON::Any).merge({"pending" => JSON::Any.new(pending)})) }
@@ -298,15 +328,22 @@ module CrystalLLM
             "code_verifier" => Support::JSONValue.string?(pending["verifier"]?),
           }, client: pending)
           @credential = (credential || {} of String => JSON::Any).reject("pending")
-          store_tokens(tokens, client: pending.select(CLIENT_FIELDS + ["scope"]))
+          grant = pending.select(CLIENT_FIELDS + ["scope"])
+          store_tokens(tokens, client: grant.merge({"grant_id" => JSON::Any.new(Random::Secure.hex(16))}))
         end
         nil
       end
 
+      # What tells the credentials of two owners, or two stores, apart.
+      def identity : Array(String?)
+        [key, @client_id, store.object_id.to_s] of String?
+      end
+
       def deauthorize : Nil
         synchronize do
-          @credential = nil
           store.delete(key)
+          @credential = nil
+          @rejections = Grant::Rejections.new
         end
         nil
       end
@@ -325,62 +362,147 @@ module CrystalLLM
         store.write(key, data, owner: @owner)
       end
 
+      # A store may undo what the block wrote when it raises, so a rejected
+      # registration is forgotten once the store is done.
       private def synchronize(& : -> T) : T forall T
         credential_key = key
         OAuth.refreshing(credential_key) { store.synchronize(credential_key) { yield } }
+      ensure
+        forget_registration
+      end
+
+      private def current_grant : Data?
+        current = @credential
+        return current if usable?(current)
+
+        @credential = store.read(key)
+      end
+
+      private def same_grant?(used : Data) : Bool
+        current = @credential
+        !current.nil? && usable?(current) && Grant.id(current) == Grant.id(used)
+      end
+
+      # A server can revoke an otherwise unexpired token. Record that before
+      # attempting a refresh, so a failed refresh cannot revive it.
+      private def reject_token(used : Data?, challenge : Challenge) : Nil
+        return unless used && authorization_code? && Grant.rejected?(challenge)
+
+        rejected = @rejections.record(used)
+        synchronize do
+          current = @credential = store.read(key)
+          next unless current && usable?(current) && Grant.token_id(current) == rejected
+
+          write(current.merge({"expires_at" => JSON::Any.new(0_i64)}))
+        end
+      end
+
+      private def refreshed_since?(used : Data) : Bool
+        current = @credential || return false
+        current["access_token"]? != used["access_token"]? && Grant.unexpired?(@rejections.check(current))
+      end
+
+      private def refresh_tokens(*, early : Bool) : Bool
+        current = credential
+        return false unless current && current.has_key?("refresh_token")
+
+        begin
+          refresh_token = Support::JSONValue.string?(current["refresh_token"]?)
+          store_tokens(token_request("refresh_token", {"refresh_token" => refresh_token}, client: refreshing_client(current)))
+          true
+        rescue error : Error | ConnectionError
+          # A proactive renewal is a best effort while the token is valid. A
+          # challenge from the resource server already rejected the token.
+          return true if early && temporary_failure?(error) && Grant.unexpired?(@rejections.check(current))
+          raise error unless error.is_a?(Error) && oauth_error(error) == "invalid_grant"
+
+          write(current.reject(TOKEN_FIELDS))
+          false
+        end
+      end
+
+      private def temporary_failure?(error : CrystalLLM::Error) : Bool
+        return true if error.is_a?(ConnectionError)
+
+        if error.is_a?(Error) && (code = oauth_error(error))
+          return %w[server_error temporarily_unavailable].includes?(code)
+        end
+        status = error.response.try(&.status) || return false
+        status == 429 || (500..599).includes?(status)
+      end
+
+      private def refreshing_client(current : Data) : Data
+        return current unless Support::JSONValue.string?(current["client_id"]?) == @client_id
+
+        current.merge({"client_secret" => JSON::Any.new(@client_secret)})
       end
 
       private def store_tokens(tokens : Data, *, client : Data? = nil) : Nil
         data = credential || {} of String => JSON::Any
-        data = data.reject(CLIENT_FIELDS).merge(client) if client
+        # A new grant replaces the old one, even if it came from the same
+        # issuer. Only a refresh can keep the earlier refresh token.
+        data = if client
+                 data.reject(CLIENT_FIELDS + TOKEN_FIELDS).merge(client)
+               else
+                 data.merge({"grant_id" => JSON::Any.new(Grant.id(data))})
+               end
         expires_in = Support::JSONValue.integer?(tokens["expires_in"]?) ||
                      Support::JSONValue.string?(tokens["expires_in"]?).try(&.to_i64?)
         token_type = Support::JSONValue.string?(tokens["token_type"]?)
         data = data.merge({
           "access_token" => tokens["access_token"]? || JSON::Any.new(nil),
           "scope"        => Support::JSONValue.presence(tokens["scope"]?) || data["scope"]? || JSON::Any.new(nil),
-          "expires_at"   => JSON::Any.new(expires_in.try { |seconds| Time.utc.to_unix + seconds }),
+          "expires_at"   => JSON::Any.new(expires_in.try { |seconds| Grant.now + seconds }),
           "token_type"   => JSON::Any.new(token_type.try(&.compare("DPoP", case_insensitive: true)) == 0 ? "DPoP" : nil),
         })
         refresh_token = Support::JSONValue.presence(tokens["refresh_token"]?)
         data["refresh_token"] = refresh_token if refresh_token
+        if Support::JSONValue.truthy?(data["grant_id"]?)
+          data["grant_fingerprint"] = JSON::Any.new(Grant.fingerprint(data))
+        end
         write(Support::JSONValue.compact(data))
       end
 
-      private def expiring? : Bool
-        expires_at = Support::JSONValue.integer?(credential.try(&.["expires_at"]?)) || return false
-        expires_at - REFRESH_EARLY < Time.utc.to_unix
+      private def usable?(data : Data?) : Bool
+        return false unless data && data.has_key?("access_token")
+
+        renewable?(data) || Grant.unexpired?(data)
+      end
+
+      private def renewable?(data : Data) : Bool
+        !authorization_code? || data.has_key?("refresh_token")
       end
 
       private def authorization_code? : Bool
         @grant == "authorization_code"
       end
 
-      private def renew : Bool
-        authorization_code? ? refresh : obtain
-      end
+      private def renew(used : Data?, *, early : Bool = false, on_grant : Proc(Data, Nil)? = nil) : Bool
+        return refresh(used, early: early, on_grant: on_grant) if authorization_code?
 
-      private def renewed? : Bool
-        authorization_code? ? authorized? && refresh : obtain
+        obtain
+        @credential.try { |grant| on_grant.try(&.call(grant)) }
+        true
       end
 
       # Requests a token with the configured grant, unless another worker has
       # replaced the one the server rejected. Failures raise
       # UnauthorizedError: Client falls back to the older handshake on an
       # MCP::Error, which would ask the authorization server again.
-      private def obtain : Bool
+      private def obtain : Nil
         rejected = credential.try(&.["access_token"]?)
         synchronize do
           @credential = store.read(key)
-          next true if authorized? && credential.try(&.["access_token"]?) != rejected && !expiring?
+          current = credential
+          next if authorized? && current && current["access_token"]? != rejected && !Grant.expiring?(current)
 
           server = authorization_server
           client = granting_client(server)
           scope = scopes_for(server)
           grant_type, grant = grant_parameters(server, scope)
           store_tokens(token_request(grant_type, {"scope" => scope}.merge(grant), client: client), client: client)
-          true
         end
+        nil
       rescue error : Error
         raise UnauthorizedError.new(error.message, response: error.response)
       end
@@ -412,9 +534,9 @@ module CrystalLLM
 
       # RFC 9449 section 9: a server that wants a nonce in proofs answers with
       # use_dpop_nonce and the nonce to use.
-      private def nonce_requested? : Bool
+      private def nonce_requested?(used : Data?) : Bool
         @challenge.try(&.["dpop"]?).try(&.["error"]?) == "use_dpop_nonce" &&
-          Support::JSONValue.string?(credential.try(&.["token_type"]?)) == "DPoP"
+          Support::JSONValue.string?(used.try(&.["token_type"]?)) == "DPoP"
       end
 
       private def proofs : Proofs
@@ -463,7 +585,7 @@ module CrystalLLM
 
       private def check_callback(pending : Data, params : Hash(String, String)) : Nil
         expires_at = Support::JSONValue.integer?(pending["expires_at"]?) || 0_i64
-        raise Error.new("The authorization expired; start again") if expires_at < Time.utc.to_unix
+        raise Error.new("The authorization expired; start again") if expires_at < Grant.now
 
         check_issuer(pending, value(params, "iss"))
         check_state(pending, value(params, "state").to_s)
@@ -499,7 +621,7 @@ module CrystalLLM
         server = Support::JSONValue.hash?(client["server"]?) || raise Error.new("No authorization server known; authorize first")
         send_token_request(server, client, key.as?(Key), params.merge({"grant_type" => grant_type.as(String?)}))
       rescue error : Error
-        forget_registration(client) if client && oauth_error(error) == "invalid_client"
+        @rejected = client if oauth_error(error) == "invalid_client"
         raise error
       end
 
@@ -537,7 +659,9 @@ module CrystalLLM
         Support::JSONValue.string?(error.data.try(&.as_h?).try(&.["error"]?))
       end
 
-      private def forget_registration(client : Data) : Nil
+      private def forget_registration : Nil
+        client = @rejected || return
+        @rejected = nil
         registration = registration_key(Support::JSONValue.string?(client["issuer"]?),
           Support::JSONValue.string?(client["redirect_uri"]?))
         registered = store.read(registration)
@@ -573,7 +697,7 @@ module CrystalLLM
       # authorization server can replay the assertion, and the explicit type
       # tells servers the client follows that rule.
       private def client_assertion(key : Key, client_id : String?, server : Data) : String
-        now = Time.utc.to_unix
+        now = Grant.now
         claims = {
           "iss" => JSON::Any.new(client_id), "sub" => JSON::Any.new(client_id), "aud" => server["issuer"]? || JSON::Any.new(nil),
           "iat" => JSON::Any.new(now), "exp" => JSON::Any.new(now + ASSERTION_FOR), "jti" => JSON::Any.new(UUID.random.to_s),
@@ -621,7 +745,15 @@ module CrystalLLM
       # endpoints when it publishes no metadata either.
       private def legacy_authorization_server : Data
         origin = URI.parse(@server_url).resolve("/").to_s.rchop('/')
-        first_json(["#{origin}/.well-known/oauth-authorization-server"]) || {
+        server = first_json(["#{origin}/.well-known/oauth-authorization-server"]) || default_endpoints(origin)
+        issuer = Support::JSONValue.string?(server["issuer"]?).to_s
+        return server if same_issuer?(issuer.downcase, origin.downcase)
+
+        raise Error.new("#{origin} metadata names a different issuer")
+      end
+
+      private def default_endpoints(origin : String) : Data
+        {
           "issuer"                           => JSON::Any.new(origin),
           "authorization_endpoint"           => JSON::Any.new("#{origin}/authorize"),
           "token_endpoint"                   => JSON::Any.new("#{origin}/token"),
@@ -707,32 +839,14 @@ module CrystalLLM
       end
 
       private def register(server : Data, redirect_uri : String) : Data
-        endpoint = Support::JSONValue.string?(server["registration_endpoint"]?) ||
-                   raise Error.new("#{Support::JSONValue.string?(server["issuer"]?)} does not register clients")
-        registration = registration_key(Support::JSONValue.string?(server["issuer"]?), redirect_uri)
-        scope = scopes_for(server)
-        registered = store.read(registration)
-        if registered && registered_for?(Support::JSONValue.string?(registered["scope"]?), scope)
-          return registered.select("client_id", "client_secret")
+        registration_key = registration_key(Support::JSONValue.string?(server["issuer"]?), redirect_uri)
+        registration = Registration.new(server, redirect_uri, scopes_for(server), @config.mcp_client_name)
+        client = store.read(registration_key)
+        unless client && registration.matches?(client)
+          client = registration.create { |url, body| post(url, body, {"Content-Type" => "application/json"}) }
+          store.write(registration_key, client, owner: nil)
         end
-
-        body = {
-          "client_name"                => JSON::Any.new(@config.mcp_client_name),
-          "redirect_uris"              => JSON::Any.new([JSON::Any.new(redirect_uri)]),
-          "response_types"             => JSON::Any.new([JSON::Any.new("code")]),
-          "grant_types"                => JSON::Any.new(%w[authorization_code refresh_token].map { |grant| JSON::Any.new(grant) }),
-          "token_endpoint_auth_method" => JSON::Any.new("none"),
-          "application_type"           => JSON::Any.new(HTTP.loopback?(redirect_uri) ? "native" : "web"),
-          "scope"                      => JSON::Any.new(scope),
-        }
-        client = post(endpoint, Support::JSONValue.compact(body).to_json, {"Content-Type" => "application/json"})
-          .select("client_id", "client_secret")
-        store.write(registration, Support::JSONValue.compact(client.merge({"scope" => JSON::Any.new(scope)})), owner: nil)
-        client
-      end
-
-      private def registered_for?(registered : String?, requested : String?) : Bool
-        (requested.to_s.split - registered.to_s.split).empty?
+        client.select("client_id", "client_secret")
       end
 
       private def registration_key(issuer : String?, redirect_uri : String?) : String

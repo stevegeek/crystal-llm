@@ -1,4 +1,4 @@
-# ported from spec/fixtures/mcp/server.rb @ ruby_llm 2.2.3
+# ported from spec/fixtures/mcp/server.rb @ ruby_llm 2.3.0
 #
 # A small MCP server for specs, built and run by spec/support/mcp_helpers.cr.
 # It speaks 2026-07-28 by default and only the legacy initialize handshake
@@ -157,6 +157,10 @@ end
 def approval_state(task : SpecTask, id : String) : Data
   answer = task.answers["confirm"]?
   return task_state(id, "input_required", {"inputRequests" => any({"confirm" => CONFIRM_FORM})}) unless answer
+
+  if dig(answer, "action") == "decline"
+    return task_state(id, "failed", {"error" => any({"code" => -32_603, "message" => "Publishing declined"})})
+  end
 
   approved = dig(answer, "content", "approved")
   text = "Approved: #{approved.try(&.raw)}"

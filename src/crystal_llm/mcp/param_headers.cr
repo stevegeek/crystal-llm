@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/mcp/param_headers.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/mcp/param_headers.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -21,14 +21,14 @@ module CrystalLLM
       # reach it), the header it names, and the schema that declares it.
       alias Declaration = {Array(String)?, JSON::Any, Hash(String, JSON::Any)}
 
-      def self.valid?(definition : Hash(String, JSON::Any)) : Bool
+      def self.valid?(definition : Hash(String, JSON::Any), kind : String = "tool") : Bool
         declared = declarations(definition)
         names = declared.map { |_, header, _| (header.as_s? || header.to_s).downcase }
         valid = declared.all? { |path, header, schema| valid_declaration?(path, header, schema) }
         return true if valid && names.uniq.size == names.size
 
         name = definition["name"]?.try { |value| value.as_s? || value.to_s }
-        CrystalLLM.logger.warn { "Ignoring MCP tool #{name}: it declares invalid x-mcp-header values" }
+        CrystalLLM.logger.warn { "Ignoring MCP #{kind} #{name}: it declares invalid x-mcp-header values" }
         false
       end
 

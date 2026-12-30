@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/mcp/oauth_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/mcp/oauth_spec.rb @ ruby_llm 2.3.0
 #
 # What the Crystal port adds around the upstream examples: the credential
 # store interface, the callback checks and token expiry upstream covers in
@@ -142,14 +142,14 @@ describe CrystalLLM::MCP::OAuth do
   describe "tokens" do
     it "refreshes a token that expires within REFRESH_EARLY seconds before using it" do
       authorize!
-      expires_in(CrystalLLM::MCP::OAuth::REFRESH_EARLY - 1)
+      expires_in(CrystalLLM::MCP::OAuth::Grant::REFRESH_EARLY - 1)
 
       CrystalLLM::MCP::OAuth.new(OAuthSpec.server_url, owner: "ada").access_token.should eq("access-2")
     end
 
     it "uses a token that expires later" do
       authorize!
-      expires_in(CrystalLLM::MCP::OAuth::REFRESH_EARLY + 30)
+      expires_in(CrystalLLM::MCP::OAuth::Grant::REFRESH_EARLY + 30)
 
       CrystalLLM::MCP::OAuth.new(OAuthSpec.server_url, owner: "ada").access_token.should eq("access-1")
       OAuthSpec.refreshes.should be_empty

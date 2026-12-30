@@ -214,8 +214,7 @@ module CrystalLLM
 
       # Whether the model has read a skill an MCP server serves.
       private def served_skill_loaded? : Bool
-        loader = @skill_loader
-        loader.responds_to?(:served_loaded?) ? loader.served_loaded?(messages) : false
+        @skill_loader.try(&.served_loaded?(messages)) || false
       end
     end
   end

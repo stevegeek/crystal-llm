@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/skill.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/skill.rb @ ruby_llm 2.3.0
 require "yaml"
 
 module CrystalLLM
@@ -75,8 +75,9 @@ module CrystalLLM
     # The front matter's `metadata`, a Hash of Strings.
     getter metadata : Hash(String, String) = {} of String => String
 
-    # The skill folder, as an absolute path.
-    getter path : String
+    # The skill folder, as an absolute path, or nil for a skill an MCP server
+    # serves.
+    getter path : String?
 
     # The Markdown instructions that follow the front matter.
     getter instructions : String = ""
@@ -132,7 +133,7 @@ module CrystalLLM
       values = [] of Entry | Bool | Nil
       flatten_selection(selection, values)
       raise ArgumentError.new("skills cannot be nil; pass false to remove them") if values.includes?(nil)
-      return true if values.empty? || values == [true]
+      return true if selection.empty? || values == [true]
       return false if values == [false]
       raise ArgumentError.new("skills true and false take no skill names") if values.any?(Bool)
 
@@ -188,9 +189,9 @@ module CrystalLLM
       added.each_with_object(current.dup) do |skill, skills|
         existing = skills.find { |other| other.name == skill.name }
         next skills << skill unless existing
-        next if existing.path == skill.path
+        next if existing.identity == skill.identity
 
-        raise ArgumentError.new("Two skills are named #{skill.name}: #{existing.path} and #{skill.path}")
+        raise ArgumentError.new("Two skills are named #{skill.name}: #{existing.origin} and #{skill.origin}")
       end
     end
 
@@ -218,8 +219,9 @@ module CrystalLLM
     def initialize(path : String | Path)
       @path = ""
       begin
-        @path = File.realpath(path.to_s)
-        file = File.join(@path, FILE)
+        folder = File.realpath(path.to_s)
+        @path = folder
+        file = File.join(folder, FILE)
         raise SkillNotFoundError.new("#{file} not found") unless File.file?(file)
 
         content = File.read(file)
@@ -240,17 +242,63 @@ module CrystalLLM
     #
     # :nodoc:
     def resolve_file(relative : String) : String
-      parts = relative.tr("\\", "/").split('/').reject { |part| part.empty? || part == "." }
-      if relative.starts_with?('/') || relative.starts_with?('\\') || relative.matches?(/\A[A-Za-z]:/) ||
-         parts.includes?("..")
-        raise ArgumentError.new("#{relative} is not a path inside the #{name} skill")
-      end
-
-      resolved = File.realpath(File.join([path] + parts))
-      inside = resolved == path || resolved.starts_with?(File.join(path, ""))
+      folder = path.to_s
+      resolved = File.realpath(File.join([folder] + relative_parts(relative)))
+      inside = resolved == folder || resolved.starts_with?(File.join(folder, ""))
       raise ArgumentError.new("#{relative} is not a path inside the #{name} skill") unless inside
 
       resolved
+    end
+
+    # What tells two skills of one name apart.
+    #
+    # :nodoc:
+    alias Identity = String | {UInt64, String}
+
+    # Returns where the skill comes from.
+    #
+    # :nodoc:
+    def origin : String
+      path.to_s
+    end
+
+    # :nodoc:
+    def identity : Identity
+      origin
+    end
+
+    # Returns who serves the skill when that is not the app, for the model to
+    # see, or nil.
+    #
+    # :nodoc:
+    def provenance : String?
+      nil
+    end
+
+    # Returns the names in the folder at *relative*, with a trailing slash on
+    # folders, or nil when *relative* is not a folder.
+    #
+    # :nodoc:
+    def folder_entries(relative : String) : Array(String)?
+      folder = resolve_file(relative)
+      return unless Dir.exists?(folder)
+
+      Dir.children(folder).sort.map { |entry| Dir.exists?(File.join(folder, entry)) ? "#{entry}/" : entry }
+    end
+
+    # Returns the size in bytes of the file at *relative*, or nil when it is
+    # only known once read.
+    #
+    # :nodoc:
+    def file_size(relative : String) : Int64?
+      File.size(resolve_file(relative))
+    end
+
+    # Returns the bytes of the file at *relative*, as a String.
+    #
+    # :nodoc:
+    def read_file(relative : String) : String
+      File.read(resolve_file(relative))
     end
 
     # :nodoc:
@@ -290,7 +338,7 @@ module CrystalLLM
       unless name == name.downcase && name.matches?(NAME_FORMAT)
         invalid("name #{name.inspect} must be lowercase letters, digits, and single hyphens between them")
       end
-      folder = File.basename(path).scrub.unicode_normalize(:nfkc)
+      folder = folder_name.scrub.unicode_normalize(:nfkc)
       invalid("name #{name.inspect} must match its folder name, #{folder}") unless name == folder
 
       name
@@ -340,8 +388,22 @@ module CrystalLLM
       end
     end
 
+    private def folder_name : String
+      File.basename(path.to_s)
+    end
+
+    private def relative_parts(relative : String) : Array(String)
+      parts = relative.tr("\\", "/").split('/').reject { |part| part.empty? || part == "." }
+      if relative.starts_with?('/') || relative.starts_with?('\\') || relative.matches?(/\A[A-Za-z]:/) ||
+         parts.includes?("..")
+        raise ArgumentError.new("#{relative} is not a path inside the #{name} skill")
+      end
+
+      parts
+    end
+
     private def invalid(reason : String) : NoReturn
-      raise InvalidSkillError.new("#{File.join(path, FILE)} #{reason}")
+      raise InvalidSkillError.new("#{File.join(path.to_s, FILE)} #{reason}")
     end
   end
 end

@@ -1,6 +1,11 @@
-# ported from spec/ruby_llm/mcp/client_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/mcp/client_spec.rb @ ruby_llm 2.3.0
+#
+# A callback that leaves a subscription raises `ClientSpec::Leave` where
+# ruby_llm's breaks out of the block or a deadline fires in it, since a
+# captured block has no `break`.
 require "../spec_helper"
 require "../support/mcp_helpers"
+require "../support/mcp_internals"
 
 module ClientSpec
   alias Message = CrystalLLM::MCP::Transport::Message
@@ -55,7 +60,19 @@ module ClientSpec
   class FakeServer < CrystalLLM::MCP::Transport
     getter sent = [] of String
     getter params = {} of String => JSON::Any
+    getter calls = [] of {String, Message}
     getter? closed = false
+
+    # What a stream of the server's session, or a subscription, plays out
+    # with a way to send the client a notification.
+    property stream : Proc(Proc(Message, Nil), Nil)? = nil
+
+    # What runs instead of taking the initialized notification.
+    property notified : Proc(Nil)? = nil
+
+    # What runs as the client cancels a request.
+    property cancelling : Proc(Nil)? = nil
+    getter cancelled = [] of String
 
     def initialize(&@answer : String, Int32 -> Message)
     end
@@ -65,19 +82,121 @@ module ClientSpec
       method = message["method"].as_s
       @sent << method
       @params[method] = message["params"]
+      @calls << {method, message["params"].as_h}
       reply = @answer.call(method, @sent.count(method))
       {"jsonrpc" => JSON::Any.new("2.0"), "id" => message["id"]}.merge(reply)
     end
 
+    def listen(message : Message?, *, version : String?, &on_message : Message ->) : Message?
+      @stream.try(&.call(on_message))
+      nil
+    end
+
     def notify(message : Message, *, version : String?) : Nil
       @sent << message["method"].as_s
+      @notified.try(&.call)
     end
 
     def cancel(notification : Message, *, version : String?) : Nil
+      @cancelled << notification["method"].as_s
+      @cancelling.try(&.call)
     end
 
     def close : Nil
+      CrystalLLM::Support::Cancellation.check
       @closed = true
+    end
+
+    # The resources the client unsubscribed from.
+    def unsubscribed : Array(String)
+      calls.compact_map { |(method, params)| params["uri"].as_s if method == "resources/unsubscribe" }
+    end
+  end
+
+  class Leave < Exception
+  end
+
+  UPDATED = hash({method: "notifications/resources/updated", params: {uri: "file:///a"}})
+
+  def self.refusal(message : String, code : Int32 = -32_603) : Message
+    hash({error: {code: code, message: message}})
+  end
+
+  # A server that predates subscriptions, which answers with what *special*
+  # returns, if anything, and whose session streams *stream*.
+  def self.session_server(stream : Proc(Proc(Message, Nil), Nil) = quiet_stream,
+                          &special : String, Int32 -> Message?) : FakeServer
+    server = FakeServer.new do |method, attempt|
+      special.call(method, attempt) || case method
+      when "initialize"      then handshake("2025-06-18")
+      when "server/discover" then refusal("Not found", -32_601)
+      else                        hash({result: {} of String => String})
+      end
+    end
+    server.stream = stream
+    server
+  end
+
+  def self.session_server(stream : Proc(Proc(Message, Nil), Nil) = quiet_stream) : FakeServer
+    session_server(stream) { nil }
+  end
+
+  def self.quiet_stream : Proc(Proc(Message, Nil), Nil)
+    Proc(Proc(Message, Nil), Nil).new { |_notify| nil }
+  end
+
+  def self.updating : Proc(Proc(Message, Nil), Nil)
+    Proc(Proc(Message, Nil), Nil).new { |notify| notify.call(UPDATED) }
+  end
+
+  def self.raising(error : Exception) : Proc(Proc(Message, Nil), Nil)
+    Proc(Proc(Message, Nil), Nil).new { |_notify| raise error }
+  end
+
+  def self.watching(*uris : String) : Message
+    {"resourceSubscriptions" => any(uris.to_a)}
+  end
+
+  # Listens until the resource changes.
+  def self.abandon(client : CrystalLLM::MCP::Client, *uris : String) : Nil
+    expect_raises(Leave) do
+      client.listen(watching(*uris)) { |notification| raise Leave.new if notification == UPDATED }
+    end
+  end
+
+  # A server on the 2026-07-28 revision whose subscription plays out *stream*.
+  def self.subscribing(stream : Proc(Proc(Message, Nil), Nil)) : FakeServer
+    server = FakeServer.new do |method|
+      hash({result: method == "server/discover" ? {"supportedVersions" => ["2026-07-28"]} : {} of String => Array(String)})
+    end
+    server.stream = stream
+    server
+  end
+
+  # Announces a change with each handshake, which it fails while told to.
+  class AnnouncingServer < FakeServer
+    property? failing = false
+    property session : CrystalLLM::MCP::Transport::Session = nil
+
+    def initialize
+      super do |method, _attempt|
+        case method
+        when "server/discover" then ClientSpec.refusal("Not found", -32_601)
+        when "initialize"      then ClientSpec.handshake("2025-06-18")
+        else                        ClientSpec.hash({result: {tools: [] of String}})
+        end
+      end
+    end
+
+    def request(message : Message, *, version : String?, timeout : Float64?,
+                headers : Hash(String, String), &on_notification : Message ->) : Message
+      if message["method"] == "initialize"
+        changed = failing? ? "resources" : "tools"
+        on_notification.call(ClientSpec.hash({method: "notifications/#{changed}/list_changed"}))
+        return ClientSpec.refusal("Initialization failed") if failing?
+      end
+
+      super(message, version: version, timeout: timeout, headers: headers, &on_notification)
     end
   end
 
@@ -100,6 +219,10 @@ module ClientSpec
   # until it releases them, as upstream's ending server does with threads.
   class EndingServer < CrystalLLM::MCP::Transport
     getter sent = Channel(String).new(1_000)
+
+    # Holds the handshake until a ping finds its session ended.
+    property? holding_handshake = false
+    @expired = Channel(Nil).new(10)
 
     def initialize
       @session = 0
@@ -143,7 +266,14 @@ module ClientSpec
       case method
       when "server/discover"
         {"id" => message["id"], "error" => ClientSpec.any({code: -32_601, message: "Not found"})}
-      when "initialize" then start_session(message)
+      when "initialize"
+        if holding_handshake?
+          release
+          @expired.receive
+          # Lets the listener that found it wait for this handshake.
+          sleep 0.05.seconds
+        end
+        start_session(message)
       else
         wait if take_pause?
         {"id" => message["id"], "result" => JSON::Any.new({"session" => JSON::Any.new(current_session.to_i64)})}
@@ -151,8 +281,10 @@ module ClientSpec
     end
 
     def listen(message : Message?, *, version : String?, &_on_message : Message ->) : Message?
-      hold(1)
-      current_session
+      unless holding_handshake?
+        hold(1)
+        current_session
+      end
       nil
     end
 
@@ -183,6 +315,7 @@ module ClientSpec
       id = @session_id
       wait if take_hold?
       if id && @ended.includes?(id)
+        @expired.send(nil) if holding_handshake?
         raise CrystalLLM::MCP::SessionExpired.new("ended", session: id)
       end
 
@@ -208,7 +341,11 @@ module ClientSpec
     # Waits to be released.
     private def wait : Nil
       @held.send(nil)
-      @released.receive
+      select
+      when @released.receive
+      when timeout(5.seconds)
+        raise "the request was not released"
+      end
     end
   end
 
@@ -373,6 +510,188 @@ describe CrystalLLM::MCP::Client do
     end
   end
 
+  describe "a change announced while the client connects" do
+    connecting = -> do
+      server = ClientSpec::AnnouncingServer.new
+      changes = [] of String
+      mcp_client = nil.as(CrystalLLM::MCP::Client?)
+      mcp_client = CrystalLLM::MCP::Client.new(server) do |change|
+        mcp_client.not_nil!.list("tools/list", "tools")
+        changes << change["method"].as_s
+      end
+      {server, mcp_client.not_nil!, changes}
+    end
+
+    it "reaches a report that makes requests" do
+      _server, mcp_client, changes = connecting.call
+
+      mcp_client.list("tools/list", "tools").should be_empty
+      changes.should eq(["notifications/tools/list_changed"])
+    end
+
+    it "discards changes from a failed initialize even when the next connection succeeds" do
+      server, mcp_client, changes = connecting.call
+      server.failing = true
+      expect_raises(CrystalLLM::MCP::Error, "Initialization failed") { mcp_client.server }
+      changes.should be_empty
+
+      server.failing = false
+      mcp_client.server
+      changes.should eq(["notifications/tools/list_changed"])
+    end
+
+    it "connects without a change callback" do
+      CrystalLLM::MCP::Client.new(ClientSpec::AnnouncingServer.new).server["protocolVersion"].should eq("2025-06-18")
+    end
+
+    it "reaches one again after a new session" do
+      server, mcp_client, changes = connecting.call
+      mcp_client.server
+      server.session = "session-1"
+      mcp_client.spec_reconnect(server.session, nil)
+
+      changes.size.should eq(2)
+    end
+  end
+
+  describe "the resources of a session" do
+    it "keeps the ones whose stream ends, to listen again" do
+      server = ClientSpec.session_server
+
+      CrystalLLM::MCP::Client.new(server).listen(ClientSpec.watching("file:///a")) { nil }
+
+      server.unsubscribed.should be_empty
+    end
+
+    it "unsubscribes from the ones it no longer listens to" do
+      server = ClientSpec.session_server
+      mcp_client = CrystalLLM::MCP::Client.new(server)
+
+      mcp_client.listen(ClientSpec.watching("file:///a")) { nil }
+      mcp_client.listen(ClientSpec.watching("file:///b")) { nil }
+
+      server.unsubscribed.should eq(["file:///a"])
+    end
+
+    it "unsubscribes from the ones the listener abandons" do
+      server = ClientSpec.session_server(ClientSpec.updating)
+
+      ClientSpec.abandon(CrystalLLM::MCP::Client.new(server), "file:///a")
+
+      server.sent.last.should eq("resources/unsubscribe")
+      server.unsubscribed.should eq(["file:///a"])
+    end
+
+    {"whose listener is cancelled"  => CrystalLLM::CancelledError.new,
+     "whose caller gave up waiting" => ClientSpec::Leave.new}.each do |name, error|
+      it "unsubscribes from the ones #{name}" do
+        server = ClientSpec.session_server(ClientSpec.raising(error))
+
+        expect_raises(Exception) do
+          CrystalLLM::MCP::Client.new(server).listen(ClientSpec.watching("file:///a")) { nil }
+        end.should be(error)
+
+        server.sent.last.should eq("resources/unsubscribe")
+      end
+    end
+
+    it "keeps the ones whose connection failed, to listen again" do
+      server = ClientSpec.session_server(ClientSpec.raising(CrystalLLM::ConnectionError.new("Gone")))
+
+      expect_raises(CrystalLLM::ConnectionError) do
+        CrystalLLM::MCP::Client.new(server).listen(ClientSpec.watching("file:///a")) { nil }
+      end
+
+      server.unsubscribed.should be_empty
+    end
+
+    it "abandons a session even when the server will not unsubscribe" do
+      server = ClientSpec.session_server(ClientSpec.updating) do |method, _attempt|
+        ClientSpec.refusal("Gone") if method == "resources/unsubscribe"
+      end
+
+      log = capture_log do
+        ClientSpec.abandon(CrystalLLM::MCP::Client.new(server), "file:///a")
+      end
+      log.should contain("Could not unsubscribe from resources: Gone")
+    end
+
+    it "unsubscribes from the ones it subscribed to before a listener is cancelled" do
+      server = ClientSpec.session_server do |method, attempt|
+        raise CrystalLLM::CancelledError.new if method == "resources/subscribe" && attempt == 2
+      end
+
+      expect_raises(CrystalLLM::CancelledError) do
+        CrystalLLM::MCP::Client.new(server).listen(ClientSpec.watching("file:///a", "file:///b")) { nil }
+      end
+
+      server.unsubscribed.should contain("file:///a")
+    end
+
+    it "unsubscribes from the ones it subscribed to when another subscription fails" do
+      server = ClientSpec.session_server do |method, attempt|
+        ClientSpec.refusal("Unknown resource", -32_602) if method == "resources/subscribe" && attempt == 2
+      end
+
+      expect_raises(CrystalLLM::MCP::Error, /Unknown resource/) do
+        CrystalLLM::MCP::Client.new(server).listen(ClientSpec.watching("file:///a", "file:///b")) { nil }
+      end
+
+      server.unsubscribed.should contain("file:///a")
+    end
+
+    it "unsubscribes from the ones of a session abandoned as it is acknowledged" do
+      server = ClientSpec.session_server
+
+      expect_raises(ClientSpec::Leave) do
+        CrystalLLM::MCP::Client.new(server).listen(ClientSpec.watching("file:///a")) { raise ClientSpec::Leave.new }
+      end
+
+      server.unsubscribed.should contain("file:///a")
+    end
+
+    it "unsubscribes from every one of a session abandoned by a cancelled chat" do
+      server = ClientSpec.session_server(ClientSpec.raising(CrystalLLM::CancelledError.new)) do |method, _attempt|
+        CrystalLLM::Support::Cancellation.check if method == "resources/unsubscribe"
+        nil
+      end
+      cancelled = Proc(Nil).new { raise CrystalLLM::CancelledError.new }
+
+      expect_raises(CrystalLLM::CancelledError) do
+        CrystalLLM::Support::Cancellation.watch(cancelled) do
+          CrystalLLM::MCP::Client.new(server).listen(ClientSpec.watching("file:///a", "file:///b")) { nil }
+        end
+      end
+
+      server.unsubscribed.should eq(%w[file:///a file:///b])
+    end
+
+    it "forgets the ones of a session that expired while unsubscribing" do
+      server = ClientSpec.session_server(ClientSpec.updating) do |method, attempt|
+        next unless method == "resources/unsubscribe"
+        raise CrystalLLM::MCP::SessionExpired.new("ended") if attempt == 1
+
+        ClientSpec.refusal("Gone")
+      end
+      mcp_client = CrystalLLM::MCP::Client.new(server)
+
+      ClientSpec.abandon(mcp_client, "file:///a")
+      mcp_client.listen(ClientSpec.watching("file:///b")) { nil }
+
+      server.sent.count("resources/unsubscribe").should eq(2)
+    end
+
+    it "unsubscribes from every one when the server will not unsubscribe from one" do
+      server = ClientSpec.session_server(ClientSpec.updating) do |method, attempt|
+        ClientSpec.refusal("Gone") if method == "resources/unsubscribe" && attempt == 1
+      end
+
+      ClientSpec.abandon(CrystalLLM::MCP::Client.new(server), "file:///a", "file:///b")
+
+      server.unsubscribed.should eq(%w[file:///a file:///b])
+    end
+  end
+
   describe "protocol versions" do
     it "sends a request again when the server rejects a version it lists" do
       server = ClientSpec::FakeServer.new do |method, attempt|
@@ -441,6 +760,32 @@ describe CrystalLLM::MCP::Client do
 
         mcp_client.version.should eq(version)
       end
+    end
+
+    it "closes a custom transport when its initialized notification fails" do
+      server = ClientSpec.legacy("2025-06-18")
+      server.notified = -> { raise CrystalLLM::MCP::Error.new("unavailable") }
+      mcp_client = CrystalLLM::MCP::Client.new(server)
+
+      expect_raises(CrystalLLM::MCP::Error, "unavailable") { mcp_client.server }
+      mcp_client.version.should be_nil
+      server.closed?.should be_true
+    end
+
+    it "forgets an expired custom session even if its replacement fails" do
+      server = ClientSpec::FakeServer.new do |method, attempt|
+        next ClientSpec.unsupported("2025-06-18") if method == "server/discover"
+        raise CrystalLLM::MCP::SessionExpired.new("gone") unless method == "initialize"
+        raise CrystalLLM::MCP::Error.new("unavailable") if attempt == 2
+
+        ClientSpec.handshake("2025-06-18")
+      end
+      mcp_client = CrystalLLM::MCP::Client.new(server)
+      expect_raises(CrystalLLM::MCP::Error, "unavailable") { mcp_client.request("ping") }
+
+      mcp_client.version.should be_nil
+      mcp_client.server["protocolVersion"].should eq("2025-06-18")
+      server.sent.count("initialize").should eq(3)
     end
 
     it "declares only its extensions in the handshake" do
@@ -545,6 +890,22 @@ describe CrystalLLM::MCP::Client do
       ClientSpec.finish(request).should eq(session.call(3))
     end
 
+    it "waits for the handshake in progress if a subscription expires before acknowledgment" do
+      server = ClientSpec::EndingServer.new
+      mcp_client = connected.call(server)
+      server.holding_handshake = true
+      server.hold(1)
+      heard = [] of String
+      listener = ClientSpec.fiber { mcp_client.listen({} of String => JSON::Any) { |event| heard << event["method"].as_s; nil } }
+      server.held
+      server.end_session
+      mcp_client.request("tools/list").should eq(session.call(2))
+      ClientSpec.finish(listener)
+
+      heard.should eq([CrystalLLM::MCP::Client::ACKNOWLEDGED])
+      sent_since_last_check.call(server).count("initialize").should eq(2)
+    end
+
     it "keeps the new session a request started while a listener waited on the old one" do
       server = ClientSpec::EndingServer.new
       mcp_client = CrystalLLM::MCP::Client.new(server)
@@ -573,6 +934,55 @@ describe CrystalLLM::MCP::Client do
       expect_raises(CrystalLLM::MCP::SessionExpired) { ClientSpec.finish(listener) }
       sent_since_last_check.call(server).count("initialize").should eq(1)
       mcp_client.request("tools/list").should eq(session.call(3))
+    end
+  end
+
+  describe "when a subscription on a 2026-07-28 server ends early" do
+    tools = {"toolsListChanged" => JSON::Any.new(true)}
+
+    it "cancels it on the server when the caller is interrupted" do
+      server = ClientSpec.subscribing(ClientSpec.raising(ClientSpec::Leave.new))
+
+      expect_raises(ClientSpec::Leave) { CrystalLLM::MCP::Client.new(server).listen(tools) { nil } }
+      server.cancelled.should eq(["notifications/cancelled"])
+    end
+
+    it "finishes cancelling it when stopped meanwhile" do
+      steps = [] of String
+      stopped = false
+      server = ClientSpec.subscribing(ClientSpec.raising(ClientSpec::Leave.new))
+      server.cancelling = -> do
+        steps << "cancelling"
+        stopped = true
+        CrystalLLM::Support::Cancellation.pause(0.05)
+        steps << "cancelled"
+        nil
+      end
+      checkpoint = Proc(Nil).new { raise CrystalLLM::CancelledError.new if stopped }
+
+      expect_raises(ClientSpec::Leave) do
+        CrystalLLM::Support::Cancellation.watch(checkpoint) { CrystalLLM::MCP::Client.new(server).listen(tools) { nil } }
+      end
+      steps.should eq(%w[cancelling cancelled])
+    end
+
+    it "leaves it when the connection failed" do
+      server = ClientSpec.subscribing(ClientSpec.raising(CrystalLLM::ConnectionError.new("Gone")))
+
+      expect_raises(CrystalLLM::ConnectionError) { CrystalLLM::MCP::Client.new(server).listen(tools) { nil } }
+      server.cancelled.should be_empty
+    end
+
+    it "keeps the caller's exit when cancelling fails" do
+      server = ClientSpec.subscribing(ClientSpec.updating)
+      server.cancelling = -> { raise CrystalLLM::ConnectionError.new("Gone") }
+
+      log = capture_log do
+        expect_raises(ClientSpec::Leave) do
+          CrystalLLM::MCP::Client.new(server).listen(tools) { raise ClientSpec::Leave.new }
+        end
+      end
+      log.should contain("Could not cancel subscriptions/listen: Gone")
     end
   end
 end

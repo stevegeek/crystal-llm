@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/mcp/oauth_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/mcp/oauth_spec.rb @ ruby_llm 2.3.0
 #
 # The grants that need no user to authorize, and the client assertions of
 # apps that users do: the client credentials grant, the JWT bearer grant,
@@ -66,6 +66,44 @@ describe CrystalLLM::MCP::OAuth do
   before_each { OAuthSpec.setup }
 
   describe "the client credentials grant" do
+    it "opens a fresh listener after disconnecting even when both authorizations have no user grant id" do
+      mcp = reports(secret: "shh")
+      client = mcp.spec_client
+      client.spec_listen = OAuthSpec.acknowledging { nil }
+
+      begin
+        2.times { mcp.listen(resources: ["file:///status"]) }
+        mcp.deauthorize
+        mcp.listen(resources: ["file:///status"])
+
+        client.spec_listens.should eq(2)
+      ensure
+        mcp.close
+      end
+    end
+
+    it "uses fresh client credentials already obtained by another worker" do
+      OAuthSpec.auth.on("POST", "/token") do
+        OAuthSpec::Answer.json({access_token: "access-#{OAuthSpec.token_hits.size}", expires_in: 3600})
+      end
+      none = CrystalLLM::MCP::OAuth::Challenge.new
+      first = reports(secret: "shh").spec_oauth
+      second = reports(secret: "shh").spec_oauth
+      first.recover(none).should eq("token")
+      second.access_token.should eq("access-1")
+      first.recover(none).should eq("token")
+      second.recover(none).should eq("token")
+      second.access_token.should eq("access-2")
+      OAuthSpec.token_hits.size.should eq(2)
+    end
+
+    it "keeps the acquired access token even when the caller only asks whether to retry" do
+      oauth = reports(secret: "shh").spec_oauth
+      oauth.recover(CrystalLLM::MCP::OAuth.challenge(OAuthSpec.challenge)).should eq("token")
+      oauth.access_token.should eq("access-1")
+      OAuthSpec.token_form["grant_type"].should eq("client_credentials")
+    end
+
     it "requests a token when the server asks for one, authenticating with the secret" do
       reports(secret: "shh").tools.should be_empty
 

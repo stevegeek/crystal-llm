@@ -49,7 +49,7 @@ module CrystalLLM
         return unless ENV["CRYSTAL_LLM_BLOCK_EXTERNAL_NETWORK"]?
 
         host = url.hostname
-        return if host.nil? || {"127.0.0.1", "localhost", "::1", "0.0.0.0"}.includes?(host)
+        return if host.nil? || {"127.0.0.1", "localhost", "::1", "0.0.0.0"}.includes?(host.downcase)
 
         raise "Blocked external network request to #{url.host} (CRYSTAL_LLM_BLOCK_EXTERNAL_NETWORK is set)"
       end

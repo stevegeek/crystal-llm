@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_mcp_unreachable_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_mcp_unreachable_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm stubs `provider.complete`; these examples script the provider,
 # whose calls record the messages and tools each request sent. A server
 # whose process exits is `sh -c "exit 1"`. Where ruby_llm stubs
@@ -31,6 +31,7 @@ require "./support/mcp_helpers"
 
 module ChatMCPUnreachableSpec
   @@servers = [] of TCPServer
+  @@bound = [] of TCPSocket
 
   def self.ok : CrystalLLM::Message
     CrystalLLM::Message.new(role: :assistant, content: "Done", input_tokens: 1, output_tokens: 1)
@@ -46,9 +47,14 @@ module ChatMCPUnreachableSpec
     ChatSpec.scripted_chat
   end
 
+  # A port that refuses connections for the whole example: the socket keeps
+  # it bound without listening, so no server started later, in this process
+  # or another, can be given it.
   def self.closed_port : Int32
-    server = TCPServer.new("127.0.0.1", 0)
-    server.local_address.port.tap { server.close }
+    socket = TCPSocket.new(Socket::Family::INET)
+    @@bound << socket
+    socket.bind(Socket::IPAddress.new("127.0.0.1", 0))
+    socket.local_address.port
   end
 
   # A server that answers every request with *status*, *headers*, and *body*.
@@ -85,6 +91,8 @@ module ChatMCPUnreachableSpec
   def self.close_servers : Nil
     @@servers.reverse_each(&.close)
     @@servers.clear
+    @@bound.each(&.close)
+    @@bound.clear
   end
 
   def self.elapsed(& : ->) : Float64

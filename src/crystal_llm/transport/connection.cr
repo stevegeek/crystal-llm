@@ -181,7 +181,11 @@ module CrystalLLM
       #       faraday.use Transport::JsonResponse
       #     end
       #     client.get("https://example.com/catalog.json").body
-      def self.basic(config : Configuration = CrystalLLM.config, & : Client::Builder ->) : Client
+      #
+      # *read_timeout* is how many seconds it waits for the next byte, the
+      # request timeout by default.
+      def self.basic(config : Configuration = CrystalLLM.config, *, read_timeout : Int32 | Float64 | Nil = nil,
+                     & : Client::Builder ->) : Client
         builder = Client::Builder.new
         yield builder
         formatter = LogFormatter.new(config.logger || CrystalLLM.logger, bodies: false, errors: true)
@@ -189,6 +193,7 @@ module CrystalLLM
         app : Middleware = Adapter.new(Adapter::Options.new(
           timeout: config.request_timeout,
           connect_timeout: config.connect_timeout,
+          read_timeout: read_timeout,
           proxy: config.http_proxy,
           ssl: config.ssl,
         ))
@@ -198,8 +203,8 @@ module CrystalLLM
         Client.new(ReleaseRequest.new(app))
       end
 
-      def self.basic(config : Configuration = CrystalLLM.config) : Client
-        basic(config) { }
+      def self.basic(config : Configuration = CrystalLLM.config, *, read_timeout : Int32 | Float64 | Nil = nil) : Client
+        basic(config, read_timeout: read_timeout) { }
       end
 
       # Fetches the body at *url* with no credentials, so a redirect to
