@@ -1,4 +1,6 @@
-# ported from spec/ruby_llm/image_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/image_spec.rb @ ruby_llm 2.3.0. The
+# examples of what Gemini reports and bills without an image are in
+# spec/protocols/gemini/images_spec.cr.
 
 require "./spec_helper"
 require "./support/fake_operations"

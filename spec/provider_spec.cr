@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/provider_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/provider_spec.rb @ ruby_llm 2.3.0
 
 require "./spec_helper"
 require "./support/fake_provider"
@@ -949,6 +949,10 @@ describe CrystalLLM::Provider do
       CrystalLLM::Provider.capabilities.should be_nil
     end
 
+    it "does not require a final transcription event" do
+      bare_provider.transcription_done_event_required?.should be_false
+    end
+
     it "is remote and does not assume models exist" do
       bare_provider.local?.should be_false
       bare_provider.assume_models_exist?.should be_false
@@ -1031,6 +1035,20 @@ describe CrystalLLM::Provider do
       provider.spec_account_digest("a", nil, 3).should eq(Digest::SHA256.hexdigest("a\0\u00003"))
       fake_provider.account_identity.should eq(Digest::SHA256.hexdigest("http://127.0.0.1:9/v1\0fake-key"))
       fake_provider.account_identity.not_nil!.should_not contain("fake-key")
+    end
+
+    it "tells apart accounts behind a gateway by the request headers that reach it" do
+      identity = ->(headers : Hash(String, String)) do
+        config = FakeLLM.config
+        config.request_headers = headers
+        FakeLLM::Provider.new(config).account_identity.not_nil!
+      end
+      account = identity.call({"X-Gateway-Key" => "tenant-one"})
+
+      account.should_not contain("tenant-one")
+      identity.call({"x-gateway-key" => "tenant-one"}).should eq(account)
+      identity.call({"X-Gateway-Key" => "tenant-two"}).should_not eq(account)
+      identity.call({} of String => String).should_not eq(account)
     end
 
     it "compares providers by their settings" do

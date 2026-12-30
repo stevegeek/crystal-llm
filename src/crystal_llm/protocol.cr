@@ -584,7 +584,10 @@ module CrystalLLM
     # does not take, such as "temperature" or "reasoning.effort", or nil.
     # Protocols whose errors say so override it, and list in
     # `wire_parameters` the fields that carry CrystalLLM settings.
-    def parse_unsupported_parameter(response : Transport::Response) : String?
+    #
+    # A String is a request field. A Symbol names the setting itself, for an
+    # error that names no field.
+    def parse_unsupported_parameter(response : Transport::Response) : String | Symbol | Nil
       nil
     end
 
@@ -1406,10 +1409,11 @@ module CrystalLLM
       field = parse_unsupported_parameter(response)
       return error unless field
 
-      unsupported = UnsupportedParameterError.new(nil, parameter: wire_parameters.fetch(field, field), response: response, provider: error.provider,
-        provider_message: error.provider_message, error_code: error.error_code,
+      parameter = field.is_a?(Symbol) ? field.to_s : wire_parameters.fetch(field, field)
+      unsupported = UnsupportedParameterError.new(nil, parameter: parameter, response: response,
+        provider: error.provider, provider_message: error.provider_message, error_code: error.error_code,
         redact: @provider.config.redact_error_messages)
-      unsupported.request_field = field
+      unsupported.request_field = field if field.is_a?(String)
       unsupported
     end
 
@@ -1690,7 +1694,12 @@ module CrystalLLM
       raise Error.new("Provider returned no completion message", response: response) unless message
 
       message
-    rescue error : KeyError | TypeCastError | IndexError
+    rescue error : KeyError | TypeCastError | IndexError | NilAssertionError
+      raise unreadable_response(response, error)
+    rescue error : ::Exception
+      # What `JSON::Any#[]` raises when the value is not a Hash or an Array.
+      raise error unless error.class == ::Exception
+
       raise unreadable_response(response, error)
     end
 

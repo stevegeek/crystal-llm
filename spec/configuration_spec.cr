@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/configuration_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/configuration_spec.rb @ ruby_llm 2.3.0.
 
 require "./spec_helper"
 
@@ -111,6 +111,76 @@ describe CrystalLLM::Configuration do
 
       config.secret_values.should eq(["sk-secret"])
     end
+
+    # These two hold once the Vertex AI provider takes `vertexai_credentials`.
+    {% if CrystalLLM::Configuration.has_method?("vertexai_credentials=") %}
+      it "has no vertexai_service_account_key option" do
+        CrystalLLM::Configuration.options.should_not contain("vertexai_service_account_key")
+      end
+
+      it "treats Vertex AI credentials JSON as a secret" do
+        config = CrystalLLM::Configuration.new
+        config.vertexai_credentials = %({"type":"authorized_user","refresh_token":"refresh-secret"})
+
+        config.secret_values.should contain(config.vertexai_credentials)
+        config.inspect.should_not contain("refresh-secret")
+      end
+    {% end %}
+  end
+
+  describe "#request_headers" do
+    it "sends no request headers of its own" do
+      CrystalLLM::Configuration.new.request_headers.should be_empty
+    end
+
+    it "keeps request headers as strings" do
+      config = CrystalLLM::Configuration.new
+      config.request_headers = {"X-Gateway-Key" => "gw-secret", "cf-aig-cache-ttl" => 3600}
+
+      config.request_headers.should eq({"X-Gateway-Key" => "gw-secret", "cf-aig-cache-ttl" => "3600"})
+    end
+
+    it "keeps its own copy of the headers" do
+      headers = {"X-Gateway-Key" => "gw-secret"}
+      config = CrystalLLM::Configuration.new
+      config.request_headers = headers
+      headers["X-Gateway-Key"] = "changed"
+
+      config.request_headers["X-Gateway-Key"].should eq("gw-secret")
+    end
+
+    it "leaves out request headers with blank values" do
+      config = CrystalLLM::Configuration.new
+      config.request_headers = {"X-Gateway-Key" => ENV["CRYSTAL_LLM_UNSET_GATEWAY_KEY"]?, "X-Tenant" => " "}
+
+      config.request_headers.should be_empty
+      config.secret_values.should be_empty
+    end
+
+    it "keeps request headers out of inspect" do
+      config = CrystalLLM::Configuration.new
+      config.request_headers = {"X-Gateway-Key" => "gw-secret"}
+
+      config.inspect.should_not contain("gw-secret")
+    end
+
+    it "lists the values of credential request headers as secret values" do
+      config = CrystalLLM::Configuration.new
+      config.request_headers = {
+        "X-Gateway-Key" => "gw-secret", "Authorization" => "Bearer gw", "cf-aig-authorization" => "Bearer cf",
+        "x_api_token" => "tok", "cf-aig-cache-ttl" => "3600", "X-Monkey" => "banana",
+      }
+
+      config.secret_values.sort.should eq(["Bearer cf", "Bearer gw", "gw-secret", "tok"])
+    end
+
+    it "leaves the global request headers alone when a context sets its own" do
+      CrystalLLM.configure { |global| global.request_headers = {"X-Gateway-Key" => "global"} }
+      CrystalLLM.context { |context| context.request_headers = context.request_headers.merge({"X-Tenant" => "a"}) }
+      CrystalLLM.context { |context| context.request_headers["X-Tenant"] = "b" }
+
+      CrystalLLM.config.request_headers.should eq({"X-Gateway-Key" => "global"})
+    end
   end
 
   describe "#revision" do
@@ -181,28 +251,29 @@ describe CrystalLLM::Configuration do
     it "records prices per provider and model, merging later ones" do
       config = CrystalLLM::Configuration.new
       before = config.revision
-      config.price "gpt-5.6-luna", provider: :azure, input: 0.24, output: 1.44
-      config.price "gpt-5.6-luna", provider: "azure", output: 2
+      config.price "gpt-5.6-luna", provider: :azure, text_tokens: {standard: {input_per_million: 0.24, output_per_million: 1.44}}
+      config.price "gpt-5.6-luna", provider: "azure", text_tokens: {standard: {output_per_million: 2}}
 
-      config.prices.should eq({ {"azure", "gpt-5.6-luna"} => {"input" => 0.24, "output" => 2.0} })
+      config.prices.should eq({ {"azure", "gpt-5.6-luna"} => json_hash(
+        %({"text_tokens": {"standard": {"input_per_million": 0.24, "output_per_million": 2}}})) })
       config.revision.should eq(before + 2)
     end
 
     it "rejects unknown and missing prices" do
       config = CrystalLLM::Configuration.new
-      expect_raises(ArgumentError, "Unknown price: inptu. Valid prices: input, output") do
+      expect_raises(ArgumentError, "Unknown price category: inptu. Valid price categories: text_tokens") do
         config.price "m", provider: "azure", inptu: 1
       end
       expect_raises(ArgumentError, "No price given") { config.price "m", provider: "azure" }
-      expect_raises(ArgumentError, "The input price must be a number") do
-        config.price "m", provider: "azure", input: "cheap"
+      expect_raises(ArgumentError, "The text_tokens standard input_per_million must be a number") do
+        config.price "m", provider: "azure", text_tokens: {standard: {input_per_million: "cheap"}}
       end
     end
 
     it "belongs to the global configuration: a copy raises" do
       copy = CrystalLLM::Configuration.new.dup
       expect_raises(CrystalLLM::ConfigurationError, "a context cannot price a model differently") do
-        copy.price "m", provider: "azure", input: 1
+        copy.price "m", provider: "azure", text_tokens: {standard: {input_per_million: 1}}
       end
     end
   end

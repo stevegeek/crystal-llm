@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/transcription/wav_audio.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/transcription/wav_audio.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class Transcription
     # The audio and format of a WAV file, for the transcription endpoints

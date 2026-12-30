@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/error_redaction_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/error_redaction_spec.rb @ ruby_llm 2.3.0
 #
 # Not ported:
 # - "follows its own message with what the provider wrote": covered by

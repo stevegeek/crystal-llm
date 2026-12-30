@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/task_spec.rb @ ruby_llm 2.2.3. Statuses are
+# ported from spec/ruby_llm/task_spec.rb @ ruby_llm 2.3.0. Statuses are
 # Strings, given as Strings or Symbols.
 
 require "./spec_helper"

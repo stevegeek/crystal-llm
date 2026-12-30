@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_caching_fallbacks_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_caching_fallbacks_spec.rb @ ruby_llm 2.3.0
 # One local server plays both OpenAI and Anthropic, telling them apart by
 # path. "includes meta" looks up muse-spark-1.2-contributor, as the registry
 # has no muse-spark-1.3-contributor.

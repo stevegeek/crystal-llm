@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/cost_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/cost_spec.rb @ ruby_llm 2.3.0.
 
 require "./spec_helper"
 
@@ -103,6 +103,34 @@ describe CrystalLLM::Cost do
 
       short.total.not_nil!.should be_close(0.8, EPSILON)
       long.total.not_nil!.should be_close(5.45, EPSILON)
+    end
+
+    it "keeps thinking inside output above the threshold, unless it is priced separately there" do
+      costs = ["", %(, "reasoning_output_per_million": 20)].map do |thinking|
+        cost(tokens(input: 300_000, output: 10_000, thinking: 6_000), priced(%({"text_tokens": {
+          "standard": {"input_per_million": 1, "output_per_million": 10, "reasoning_output_per_million": 10},
+          "long_context": {"input_per_million": 2, "output_per_million": 15#{thinking}},
+          "long_context_threshold": 200000}}), id: "google/gemini-2.5-pro", provider: "openrouter"))
+      end
+
+      costs.first.thinking.should be_nil
+      costs.last.thinking.not_nil!.should be_close(0.12, 1e-9)
+      costs.first.total.not_nil!.should be_close(0.75, 1e-9)
+    end
+
+    it "keeps batch thinking inside output, unless it is priced separately in the batch tier" do
+      costs = [5, 10].map do |thinking|
+        cost(tokens(input: 300_000, output: 10_000, thinking: 6_000), priced(%({"text_tokens": {
+          "standard": {"input_per_million": 1, "output_per_million": 10, "reasoning_output_per_million": 10},
+          "long_context": {"input_per_million": 2, "output_per_million": 15},
+          "long_context_threshold": 200000,
+          "batch": {"input_per_million": 0.5, "output_per_million": 5, "reasoning_output_per_million": #{thinking}}
+          }}), id: "google/gemini-2.5-pro", provider: "openrouter"), tier: :batch)
+      end
+
+      costs.first.thinking.should be_nil
+      costs.last.thinking.not_nil!.should be_close(0.06, 1e-9)
+      costs.first.total.not_nil!.should be_close(0.2, 1e-9)
     end
 
     it "counts cache tokens toward the long-context prompt threshold" do
@@ -308,6 +336,20 @@ describe CrystalLLM::Cost do
       aggregate.to_h.should eq(CrystalLLM::Cost.aggregate([live, priced]).to_h)
     end
 
+    it "keeps thinking billed inside output priced after a round trip with tokens" do
+      reasoning_model = priced(%({"text_tokens": {"standard": {"input_per_million": 2.0,
+        "output_per_million": 8.0, "reasoning_output_per_million": 3.0}}}), provider: "perplexity")
+      usage = tokens(input: 50, output: 1306, thinking: 1087)
+      live = [cost(usage, standard_model), cost(usage, reasoning_model)]
+      restored = live.map { |live_cost| CrystalLLM::Cost.from_h(live_cost.to_h, tokens: usage) }
+
+      restored.first.missing?(:thinking).should be_false
+      CrystalLLM::Cost.from_h(live.first.to_h.reject("total"), tokens: usage).total.not_nil!
+        .should be_close(live.first.total.not_nil!, EPSILON)
+      CrystalLLM::Cost.aggregate(restored).to_h.should eq(CrystalLLM::Cost.aggregate(live).to_h)
+      CrystalLLM::Cost.aggregate(restored).thinking.not_nil!.should be_close(0.003261, EPSILON)
+    end
+
     it "round-trips a live cost through to_h" do
       live = cost(tokens(input: 1_000, output: 2_000), standard_model)
       restored = CrystalLLM::Cost.from_h(live.to_h)
@@ -467,7 +509,7 @@ describe CrystalLLM::Cost do
     end
   end
 
-  describe "image input details" do
+  describe "image token details" do
     it "prices image input at the image rate when the model has no text input rate" do
       model = priced(%({"images": {"standard": {"input_per_million": 10.0, "output_per_million": 40.0}}}))
       cost = cost(tokens(input: 250, output: 50), model, category: :images,
@@ -499,6 +541,16 @@ describe CrystalLLM::Cost do
         "text_tokens": {"standard": {"output_per_million": 8.0}}}))
 
       cost(tokens(input: 250, output: 50), model, category: :image).output.not_nil!.should be_close(0.002, EPSILON)
+    end
+
+    it "prices image and text output parts at their own rates" do
+      model = priced(%({"images": {"standard": {"output_per_million": 30.0}},
+        "text_tokens": {"standard": {"output_per_million": 7.5}}}))
+      cost = cost(tokens(output: 3_866), model, category: :images,
+        output_details: {"text_tokens" => 2_746, "image_tokens" => 1_120})
+
+      cost.output.not_nil!.should be_close(0.054195, EPSILON)
+      cost.total.not_nil!.should be_close(0.054195, EPSILON)
     end
 
     it "ignores input details for text tokens" do

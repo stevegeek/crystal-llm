@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/transcription_websocket_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/transcription_websocket_spec.rb @ ruby_llm 2.3.0
 #
 # The upstream example replays a recorded WebSocket cassette per
 # `websocket_transcription` entry (Deepgram nova-3-general, ElevenLabs

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/video_job.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/video_job.rb @ ruby_llm 2.3.0
 module CrystalLLM
   # A VideoJob is an in-flight video generation. `CrystalLLM.animate_later`
   # returns one immediately; poll it with `#refresh` and read the finished

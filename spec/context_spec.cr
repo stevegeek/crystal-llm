@@ -1,5 +1,5 @@
 # ported from spec/ruby_llm/context_spec.rb, context_entrypoints_spec.rb, and
-# the Context and Chat examples of context_connection_spec.rb @ ruby_llm 2.2.3.
+# the Context and Chat examples of context_connection_spec.rb @ ruby_llm 2.3.0.
 # The live examples run against the scripted fake providers. Not ported:
 # "preserves log_regexp_timeout when Regexp timeout is unavailable" (Ruby's
 # Regexp.timeout has no Crystal counterpart), and the Transport, Attachment,
@@ -221,6 +221,36 @@ describe CrystalLLM::Context do
           .should eq("image/png")
 
         requests.map(&.headers["Authorization"]).uniq.should eq(["Bearer context-key"])
+      end
+    end
+
+    it "downloads media whose type is only known then through the configuration of the context" do
+      png = String.new(Bytes[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+      handler = ->(http : HTTP::Server::Context, _count : Int32) do
+        case http.request.resource
+        when .ends_with?("/image")      then http.response.content_type = "image/png"; http.response.print(png)
+        when .ends_with?("moderations") then TransportSpec.json(http, 200, %({"results": []}))
+        else                                 TransportSpec.json(http, 200, %({"embeddings": [{"values": [0.1]}]}))
+        end
+      end
+      TransportSpec.with_server(handler) do |proxy, requests|
+        CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
+        CrystalLLM::Provider.register(:gemini, CrystalLLM::Providers::Gemini)
+        context = CrystalLLM.context do |config|
+          config.http_proxy = proxy
+          config.openai_api_key = "test"
+          config.openai_api_base = "http://127.0.0.1:9/v1"
+          config.gemini_api_key = "test"
+          config.gemini_api_base = "http://127.0.0.1:9/v1beta"
+        end
+        downloads = -> { requests.count(&.resource.==("http://127.0.0.1:9/image")) }
+
+        context.moderate("x", with: "http://127.0.0.1:9/image", model: "omni-moderation-latest", provider: :openai)
+        downloads.call.should be > 0
+        requests.clear
+
+        context.embed(nil, with: "http://127.0.0.1:9/image", model: "gemini-embedding-2", provider: :gemini)
+        downloads.call.should eq(1)
       end
     end
 

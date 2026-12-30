@@ -522,9 +522,10 @@ describe CrystalLLM::Transport::Connection do
     it "raises for a download the server refuses" do
       handler = ->(context : HTTP::Server::Context, _count : Int32) { context.response.status_code = 403 }
       TransportSpec.with_server(handler) do |base, _requests|
-        expect_raises(CrystalLLM::Transport::HTTPError, "the server responded with status 403") do
+        error = expect_raises(CrystalLLM::Error, "Download from 127.0.0.1 failed with status 403") do
           Connection.download("#{base}/private")
         end
+        error.response.not_nil!.status.should eq(403)
       end
     end
   end

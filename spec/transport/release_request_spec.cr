@@ -1,5 +1,5 @@
 # ported from spec/ruby_llm/transport/release_request_spec.rb and
-# connection_release_spec.rb @ ruby_llm 2.2.3.
+# connection_release_spec.rb @ ruby_llm 2.3.0.
 
 require "../spec_helper"
 require "../support/transport_helpers"

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/research_job_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/research_job_spec.rb @ ruby_llm 2.3.0
 
 require "./spec_helper"
 require "./support/fake_operations"
@@ -56,6 +56,27 @@ describe CrystalLLM::ResearchJob do
     research.pending?.should be_true
     protocol.cancellations.should be_empty
     protocol.timeouts.all? { |timeout| timeout.not_nil! > 0 }.should be_true
+  end
+
+  it "raises the job timeout when the deadline passes between refresh and sleep" do
+    protocol = scripted
+    protocol.on_refresh = -> { sleep 40.milliseconds; state(:pending) }
+    research = job(protocol)
+
+    error = expect_raises(CrystalLLM::ResearchJob::TimeoutError) { research.wait(timeout: 0.02, interval: 0.001) }
+
+    error.job.should be(research)
+    research.pending?.should be_true
+    protocol.refreshes.should eq(1)
+  end
+
+  it "does not sleep when the poll has exhausted the deadline" do
+    protocol = scripted
+    protocol.on_refresh = -> { sleep 40.milliseconds; state(:pending) }
+    started = Time.instant
+
+    expect_raises(CrystalLLM::ResearchJob::TimeoutError) { job(protocol).wait(timeout: 0.02, interval: 5) }
+    (Time.instant - started).should be < 2.seconds
   end
 
   it "waits until the task finishes and returns its report" do

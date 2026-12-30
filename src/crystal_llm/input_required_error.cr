@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/input_required_error.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/input_required_error.rb @ ruby_llm 2.3.0
 module CrystalLLM
   # Raised when a tool asks a person something and nothing can pause the call
   # for the answer: `Tool#ask` outside a chat, or an MCP server's question

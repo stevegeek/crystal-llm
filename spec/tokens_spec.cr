@@ -1,5 +1,7 @@
-# ported from spec/ruby_llm/tokens_spec.rb @ ruby_llm 2.2.3.
-
+# ported from spec/ruby_llm/tokens_spec.rb @ ruby_llm 2.3.0.
+#
+# Not ported: allocations_spec.rb, which counts the Hashes and Arrays MRI
+# allocates; its examples about what a Tokens keeps are below.
 require "./spec_helper"
 
 describe CrystalLLM::Tokens do
@@ -50,6 +52,12 @@ describe CrystalLLM::Tokens do
     it "leaves out tools that did not run" do
       tokens = CrystalLLM::Tokens.new(server_tool_use: {"web_search_requests" => 1, "web_fetch_requests" => 0})
       tokens.server_tool_use.should eq({"web_search_requests" => 1})
+    end
+
+    it "takes the later count when a tool appears under a Symbol and a String key" do
+      tokens = CrystalLLM::Tokens.new(server_tool_use: {:web_search_requests => 2, "web_search_requests" => 0})
+
+      tokens.server_tool_use.should be_nil
     end
 
     it "is nil when no tool ran" do

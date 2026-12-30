@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/rerank.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/rerank.rb @ ruby_llm 2.3.0
 module CrystalLLM
   # A Rerank is the result of ordering documents by relevance to a query.
   # `CrystalLLM.rerank` returns one:

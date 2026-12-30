@@ -1,10 +1,45 @@
-# ported from spec/ruby_llm/protocol/streaming_failures_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocol/streaming_failures_spec.rb @ ruby_llm 2.3.0.
 
 require "../spec_helper"
 require "../support/fake_provider"
 require "./streaming_support"
 
 private class StreamingSpecHookError < Exception
+end
+
+# Chats with the shipped providers against a server that answers with
+# server-sent events.
+private module StreamEndSpec
+  TEXT = %({"choices": [{"delta": {"content": "Hel"}}]})
+
+  # Streams the events listed under the first path the request's starts with.
+  def self.with_streams(streams : Hash(String, Array(String)), & : ->) : Nil
+    handler = ->(context : HTTP::Server::Context, _count : Int32) do
+      _, events = streams.find! { |path, _| context.request.path.starts_with?(path) }
+      context.response.content_type = "text/event-stream"
+      events.each { |event| context.response << "data: " << event << "\n\n" }
+    end
+    TransportSpec.with_server(handler) do |base, _requests|
+      CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
+      CrystalLLM::Provider.register(:anthropic, CrystalLLM::Providers::Anthropic)
+      CrystalLLM::Provider.register(:gemini, CrystalLLM::Providers::Gemini)
+      CrystalLLM::Provider.register(:cohere, CrystalLLM::Providers::Cohere)
+      {% for provider in %w[openai anthropic gemini cohere] %}
+        CrystalLLM.config.{{ provider.id }}_api_key = "test"
+        CrystalLLM.config.{{ provider.id }}_api_base = "#{base}/v1"
+      {% end %}
+      CrystalLLM.config.max_retries = 0
+      yield
+    end
+  end
+
+  def self.model(provider : String) : CrystalLLM::Model
+    CrystalLLM::Model.default("stream-end-1", provider)
+  end
+
+  def self.chat(provider : String, protocol : String? = nil) : CrystalLLM::Chat
+    CrystalLLM::Chat.new(model: "stream-end-1", provider: provider, protocol: protocol, assume_model_exists: true)
+  end
 end
 
 private def one_chunk : FakeLLM::Reply
@@ -182,6 +217,77 @@ describe CrystalLLM::Protocol::Streaming do
         end
 
         recorded.map(&.status).should eq(["failed"])
+      end
+    end
+  end
+
+  describe "a stream that closes before its answer ends" do
+    {
+      {"openai", "chat_completions"} => %({"choices": [{"delta": {"content": "Hel"}}]}),
+      {"openai", "responses"}        => %({"type": "response.output_text.delta", "output_index": 0, "content_index": 0, "delta": "Hel"}),
+      {"anthropic", nil}             => %({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Hel"}}),
+      {"gemini", nil}                => %({"candidates": [{"content": {"parts": [{"text": "Hel"}]}}]}),
+      {"cohere", nil}                => %({"type": "content-delta", "index": 0, "delta": {"message": {"content": {"text": "Hel"}}}}),
+    }.each do |(provider, protocol), event|
+      it "raises on #{[provider, protocol].compact.join(" ")} after delivering the text so far" do
+        StreamEndSpec.with_streams({"/" => [event]}) do
+          chunks = [] of String?
+
+          expect_raises(CrystalLLM::ConnectionError, "Provider stream ended before completion") do
+            StreamEndSpec.chat(provider, protocol).ask("Hi") { |chunk| chunks << chunk.content }
+          end
+          chunks.should eq(["Hel"])
+        end
+      end
+    end
+
+    it "takes [DONE] or a finish reason as the end of a Chat Completions answer" do
+      ["[DONE]", %({"choices": [{"delta": {}, "finish_reason": "stop"}]})].each do |ending|
+        StreamEndSpec.with_streams({"/" => [StreamEndSpec::TEXT, ending]}) do
+          StreamEndSpec.chat("openai", "chat_completions").ask("Hi") { |_chunk| nil }.content.should eq("Hel")
+        end
+      end
+    end
+
+    it "takes an incomplete response that names no reason as ended" do
+      ended = %({"type": "response.incomplete", "response": {"status": "incomplete", "output": []}})
+      StreamEndSpec.with_streams({"/" => [ended]}) do
+        StreamEndSpec.chat("openai", "responses").ask("Hi") { |_chunk| nil }.should be_a(CrystalLLM::Message)
+      end
+    end
+
+    it "starts a retried attempt without the [DONE] of the dropped one" do
+      text = FakeLLM.stream({model: "fake-1", content: "Hel"}, done: false).body
+      scripts = [StreamingSpec::Script.new(["data: [DONE]\n\n"], drop: true), StreamingSpec::Script.new([text])]
+      StreamingSpec.with_scripted_server(scripts) do |provider, attempts|
+        expect_raises(CrystalLLM::ConnectionError, "Provider stream ended before completion") do
+          StreamingSpec.complete(provider)
+        end
+        attempts.call.should eq(2)
+      end
+    end
+
+    it "checks each stream a reused protocol makes on its own" do
+      ended = FakeLLM.stream({model: "fake-1", content: "Hello", finish: "stop"}, done: true)
+      FakeLLM.with_server(ended, FakeLLM.stream({model: "fake-1", content: "Hel"}, done: false)) do |provider, _requests|
+        protocol = FakeLLM::Chat.new(provider, FakeLLM.model)
+        ask = -> do
+          protocol.complete(StreamingSpec.messages, tools: FakeLLM.tools, temperature: nil,
+            on_chunk: ->(_chunk : CrystalLLM::Chunk) { nil })
+        end
+        ask.call
+
+        expect_raises(CrystalLLM::ConnectionError, "Provider stream ended before completion") { ask.call }
+      end
+    end
+
+    it "falls back" do
+      answer = %({"candidates": [{"content": {"parts": [{"text": "Hello"}]}, "finishReason": "STOP"}]})
+      StreamEndSpec.with_streams({"/v1/chat/completions" => [StreamEndSpec::TEXT], "/" => [answer]}) do
+        chat = StreamEndSpec.chat("openai", "chat_completions")
+          .with_fallbacks(StreamEndSpec.model("gemini"))
+
+        chat.ask("Hi") { |_chunk| nil }.content.should eq("Hello")
       end
     end
   end

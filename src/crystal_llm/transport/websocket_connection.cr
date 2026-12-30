@@ -294,7 +294,7 @@ module CrystalLLM
         end
       rescue error : IO::TimeoutError
         time_out(error)
-      rescue error : IO::EOFError
+      rescue error : IO::Error
         raise ConnectionError.new("WebSocket connection ended without a close frame", cause: error)
       end
 

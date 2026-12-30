@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/transcription_chunk.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/transcription_chunk.rb @ ruby_llm 2.3.0
 module CrystalLLM
   # A TranscriptionChunk is one event from a streaming transcription.
   # `CrystalLLM.transcribe` yields these to its block as the provider

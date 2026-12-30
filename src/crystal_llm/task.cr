@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/task.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/task.rb @ ruby_llm 2.3.0
 require "json"
 require "./support/inspectable"
 require "./support/deprecated_job_predicates"

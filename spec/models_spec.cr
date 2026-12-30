@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/models_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/models_spec.rb @ ruby_llm 2.3.0.
 
 require "./spec_helper"
 require "./support/fake_providers"
@@ -160,6 +160,19 @@ describe CrystalLLM::Models do
       model.not_nil!.provider.should eq("openrouter")
       provider.should be_a(SpecBetaProvider)
       provider.config.should be(config)
+    end
+
+    it "reports a deprecated model it resolves" do
+      CrystalLLM::Provider.register(:alpha, SpecAlphaProvider)
+      retiring = registry_model("alpha-1", "alpha", %({"metadata": {"shutdown_date": "2999-01-01"}}))
+      CrystalLLM.config.model_registry_store = SpecStore.new([retiring])
+      CrystalLLM::Models.reset!
+      config = CrystalLLM.config.dup
+      config.model_deprecation_behavior = "raise"
+
+      expect_raises(CrystalLLM::DeprecationError, /alpha-1 is deprecated and shuts down on 2999-01-01/) do
+        CrystalLLM::Models.resolve("alpha-1", provider: :alpha, config: config)
+      end
     end
 
     it "requires the provider of a resolved model to be registered" do

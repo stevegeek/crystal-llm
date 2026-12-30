@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/fallback.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/fallback.rb @ ruby_llm 2.3.0
 module CrystalLLM
   # A Fallback is a fallback model target configured with
   # `Chat#with_fallbacks`. When the active model fails with a matching

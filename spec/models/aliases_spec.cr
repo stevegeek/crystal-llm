@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/models/aliases_spec.rb @ ruby_llm 2.2.3, plus resolution.
+# ported from spec/ruby_llm/models/aliases_spec.rb @ ruby_llm 2.3.0, plus resolution.
 
 require "../spec_helper"
 

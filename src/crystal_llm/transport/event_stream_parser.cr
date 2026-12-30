@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/transport/event_stream_parser.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/transport/event_stream_parser.rb @ ruby_llm 2.3.0
 module CrystalLLM
   module Transport
     # Interprets a text/event-stream as the HTML standard describes, fed in

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/prompt/context.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/prompt/context.rb @ ruby_llm 2.3.0
 #
 # The object a prompt template is evaluated in. Locals become local
 # variables of the template, and `render` inserts a partial.

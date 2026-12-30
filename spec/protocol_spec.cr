@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocol_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocol_spec.rb @ ruby_llm 2.3.0.
 
 require "./spec_helper"
 require "./support/fake_provider"
@@ -316,6 +316,31 @@ end
 
 # Reads the parameter a refusal names. The transport hands an error's body
 # over as it arrived, so the protocol parses it.
+# Reads its answer out of an "output" object, trusting that it is there.
+private class ProtocolSpecNestedAnswer < FakeLLM::Chat
+  def read_completion(response : CrystalLLM::Transport::Response) : CrystalLLM::Message
+    parse_completion_response(response)
+  end
+
+  def parse_completion_body(data : JSON::Any, *, raw : CrystalLLM::Message::Raw?) : CrystalLLM::Message?
+    CrystalLLM::Message.new(role: "assistant", content: data["output"]["message"]["content"].as_s)
+  end
+end
+
+# Names *parsed* as the parameter of every rejected request.
+private class ProtocolSpecRejects < FakeLLM::Chat
+  property parsed : String | Symbol | Nil = nil
+
+  def parse_unsupported_parameter(response : CrystalLLM::Transport::Response) : String | Symbol | Nil
+    parsed
+  end
+
+  def rejection : CrystalLLM::Error
+    response = CrystalLLM::Transport::Response.new(status: 400)
+    unsupported_parameter_error(CrystalLLM::BadRequestError.new("Rejected", response: response))
+  end
+end
+
 private class ProtocolSpecNamesParameter < FakeLLM::Chat
   def parse_unsupported_parameter(response : CrystalLLM::Transport::Response) : String?
     body = response.body
@@ -503,6 +528,7 @@ private UNSUPPORTED_CALLS = {
   "refresh_video_job"      => ->(protocol : CrystalLLM::Protocol) {
     protocol.refresh_video_job(CrystalLLM::VideoJob.new(id: "id", protocol: protocol, model: "x")); nil
   },
+  "compose"       => ->(protocol : CrystalLLM::Protocol) { protocol.compose("a jingle", model: "x"); nil },
   "speak"         => ->(protocol : CrystalLLM::Protocol) { protocol.speak("hi", model: "x", voice: nil, format: nil); nil },
   "transcribe"    => ->(protocol : CrystalLLM::Protocol) { protocol.transcribe(IO::Memory.new("a"), model: "x", language: nil); nil },
   "ocr"           => ->(protocol : CrystalLLM::Protocol) { protocol.ocr(IO::Memory.new("a"), model: "x"); nil },
@@ -538,12 +564,49 @@ describe CrystalLLM::Protocol do
       message.raw.should be(response)
     end
 
+    it "raises CrystalLLM::Error for a web page instead of a completion body" do
+      response = CrystalLLM::Transport::Response.new(status: 200, body: "<html>Sign in</html>")
+
+      expect_raises(CrystalLLM::Error, "Provider returned an unreadable response body") do
+        ProtocolSpecExposed.new(offline).read_completion(response)
+      end
+    end
+
+    it "raises CrystalLLM::Error with the response when the protocol cannot read a hash body" do
+      [%({"output": "busy"}), %({"output": {"message": {}}})].each do |body|
+        response = CrystalLLM::Transport::Response.new(status: 200, body: JSON.parse(body))
+
+        error = expect_raises(CrystalLLM::Error, "Provider returned an unreadable response body") do
+          ProtocolSpecNestedAnswer.new(offline).read_completion(response)
+        end
+        error.response.should be(response)
+      end
+    end
+
     it "raises CrystalLLM::Error when the protocol finds no completion message in the body" do
       response = CrystalLLM::Transport::Response.new(status: 200, body: JSON.parse(%({"empty": true})))
 
       expect_raises(CrystalLLM::Error, "Provider returned no completion message") do
         ProtocolSpecExposed.new(offline).read_completion(response)
       end
+    end
+  end
+
+  describe "unsupported parameter errors" do
+    it "names the field the provider rejected, and keeps its path" do
+      protocol = ProtocolSpecRejects.new(offline)
+      protocol.parsed = "top_k.value"
+
+      error = protocol.rejection.as(CrystalLLM::UnsupportedParameterError)
+      {error.parameter, error.request_field}.should eq({"top_k.value", "top_k.value"})
+    end
+
+    it "keeps a setting a protocol names directly, with no request field" do
+      protocol = ProtocolSpecRejects.new(offline)
+      protocol.parsed = :temperature
+
+      error = protocol.rejection.as(CrystalLLM::UnsupportedParameterError)
+      {error.parameter, error.request_field}.should eq({"temperature", nil})
     end
   end
 

@@ -409,6 +409,19 @@ Replies come in order and the last one repeats. A reply can be text, a tool
 call, or an exception to raise; `cost:` and `interval:` set what each reports
 and how fast it streams.
 
+Every other operation has a stub named after it, and the requests can be
+asserted, stubbed or not:
+
+```crystal
+before_each { prevent_stray_requests } # fail what nothing stubs
+
+it "indexes the document" do
+  stub_embed [0.1, 0.2, 0.3]
+  assert_llm_requests(1, only: :embed) { Document.index("Crystal") }
+  assert_llm_requested :embed, input: "Crystal", dimensions: 512
+end
+```
+
 ---
 
 ## Providers

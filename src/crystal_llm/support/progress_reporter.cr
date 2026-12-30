@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/support/progress_reporter.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/support/progress_reporter.rb @ ruby_llm 2.3.0
 require "./fiber_local"
 
 module CrystalLLM

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocol/request_shapes/analysis.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocol/request_shapes/analysis.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class Protocol
     module RequestShapes

@@ -1,5 +1,5 @@
 # ported from spec/ruby_llm/accounting/usage_spec.rb, usage_owner_spec.rb, and
-# usage_workflow_spec.rb @ ruby_llm 2.2.3, driving the tracker directly where
+# usage_workflow_spec.rb @ ruby_llm 2.3.0, driving the tracker directly where
 # the Ruby specs go through the transport.
 
 require "../spec_helper"
@@ -237,6 +237,36 @@ describe CrystalLLM::Accounting::Usage do
       tracker.entries.all?(&.succeeded?).should be_true
     end
 
+    it "records usage another model ran up ahead of the attempt" do
+      tracker = tracker()
+      attempt = tracker.start
+
+      tracker.add(model: "summarizer", tokens: CrystalLLM::Tokens.new(input: 8, output: 3))
+
+      added, last = tracker.entries
+      last.should be(attempt)
+      added.model.should eq("summarizer")
+      added.status.should eq("succeeded")
+      added.tokens.to_h.should eq(json_hash(%({"input_tokens": 8, "output_tokens": 3})))
+    end
+
+    it "preserves a detailed image cost when output pricing is incomplete" do
+      image_model = registry_model("gemini-3.1-flash-lite-image", "alpha",
+        %({"pricing": {"text_tokens": {"standard": {"input_per_million": 0.5}}, "images": {"standard": {"output_per_million": 30.0}}}}))
+      result = CrystalLLM::Image.new(data: "aW1hZ2U=", model: image_model.id, usage: {
+        "input_tokens"          => 10,
+        "output_tokens"         => 9,
+        "output_tokens_details" => {"text_tokens" => 4, "image_tokens" => 5},
+      })
+      tracker = tracker("image", image_model)
+      entry = tracker.start
+
+      tracker.succeed(result)
+
+      entry.cost.output.should be_nil
+      entry.cost.total.should be_nil
+    end
+
     describe "the model a result is priced against" do
       before_each do
         CrystalLLM.config.model_registry_store = nil
@@ -259,7 +289,7 @@ describe CrystalLLM::Accounting::Usage do
       end
 
       it "keeps the requested model when the configuration prices it, whatever id the provider echoes" do
-        CrystalLLM.config.price "priced", provider: "alpha", input: 4
+        CrystalLLM.config.price "priced", provider: "alpha", text_tokens: {standard: {input_per_million: 4}}
         tracker = tracker()
         tracker.start
         message = tracker.succeed(SpecMessage.new("something-else", CrystalLLM::Tokens.new(input: 1_000_000)))

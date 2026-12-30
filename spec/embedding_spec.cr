@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/embedding_spec.rb and embedding_vector_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/embedding_spec.rb and embedding_vector_spec.rb @ ruby_llm 2.3.0.
 
 require "./spec_helper"
 require "./support/fake_operations"

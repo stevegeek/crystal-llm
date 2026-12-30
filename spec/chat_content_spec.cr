@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_content_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_content_spec.rb @ ruby_llm 2.3.0
 # The live examples that loop over the model lists run once against the
 # fake provider: the reply is scripted, and the examples check what the chat
 # keeps and sends. Remote files come from a local server. ruby.png, ruby.txt
@@ -162,10 +162,10 @@ describe CrystalLLM::Chat do
     it "return errors when content doesn't exist" do
       ChatContentSpec.with_server(FakeLLM.message("unused")) do |base, requests|
         chat = CrystalLLM.chat(model: "fake-1")
-        error = expect_raises(CrystalLLM::Transport::HTTPError) do
+        error = expect_raises(CrystalLLM::Error, /failed with status 404/) do
           chat.ask("What do you see in this image?", with: "#{base}/eiffel_tower")
         end
-        error.response.status.should eq(404)
+        error.response.not_nil!.status.should eq(404)
 
         chat = CrystalLLM.chat(model: "fake-1")
         expect_raises(File::NotFoundError) do

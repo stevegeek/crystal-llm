@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/transcription_google_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/transcription_google_spec.rb @ ruby_llm 2.3.0
 #
 # The upstream examples are live, one per `dedicated_transcription` and
 # `live_transcription` entry (gemini, vertexai). Here they replay what

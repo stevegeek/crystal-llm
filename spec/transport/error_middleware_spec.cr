@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/transport/error_middleware_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/transport/error_middleware_spec.rb @ ruby_llm 2.3.0.
 
 require "../spec_helper"
 require "../support/transport_helpers"
@@ -11,6 +11,7 @@ private alias Response = CrystalLLM::Transport::Response
 private class CannedProvider < CrystalLLM::Provider
   property message : String | JSON::Any | Nil = nil
   property delay : Float64? = nil
+  property code : String? = nil
   property parse_error_calls = 0
 
   def api_base : String
@@ -20,6 +21,10 @@ private class CannedProvider < CrystalLLM::Provider
   def parse_error(response : CrystalLLM::Transport::Response) : String | JSON::Any | Nil
     @parse_error_calls += 1
     message
+  end
+
+  def parse_error_code(response : CrystalLLM::Transport::Response) : String?
+    code
   end
 
   def retry_delay(response : CrystalLLM::Transport::Response) : Float64?
@@ -38,8 +43,24 @@ private def response(status : Int32, body : String = "{}") : Response
   Response.new(status: status, body: body)
 end
 
-private def parse_error(message : String | JSON::Any | Nil, status : Int32) : Nil
-  ErrorMiddleware.parse_error(provider: provider_returning(message), response: response(status))
+private def parse_error(message : String | JSON::Any | Nil, status : Int32, *, code : String? = nil,
+                        body : String = "{}") : Nil
+  provider = provider_returning(message)
+  provider.code = code
+  ErrorMiddleware.parse_error(provider: provider, response: response(status, body))
+end
+
+private def bedrock : CrystalLLM::Providers::Bedrock
+  config = CrystalLLM::Configuration.new
+  config.bedrock_region = "us-east-1"
+  config.bedrock_api_key = "key"
+  config.bedrock_secret_key = "secret"
+  CrystalLLM::Providers::Bedrock.new(config)
+end
+
+private def bedrock_response(status : Int32, type : String, message : String) : Response
+  Response.new(status: status, body: {message: message}.to_json,
+    headers: HTTP::Headers{"X-Amzn-ErrorType" => "#{type}:http://internal.amazon.com/coral/"})
 end
 
 # An app that answers by completing the environment it is given.
@@ -368,6 +389,38 @@ describe CrystalLLM::Transport::ErrorMiddleware do
       expect_raises(CrystalLLM::ContextLengthExceededError) { parse_error("Request too large for model", 429) }
     end
 
+    it "maps a 429 with the insufficient_quota code to PaymentRequiredError" do
+      message = "You exceeded your current quota, please check your plan and billing details."
+
+      expect_raises(CrystalLLM::PaymentRequiredError, message) { parse_error(message, 429, code: "insufficient_quota") }
+    end
+
+    it "keeps a quota 429 with another code as RateLimitError" do
+      message = "You exceeded your current quota, please check your plan and billing details."
+
+      expect_raises(CrystalLLM::RateLimitError, message) { parse_error(message, 429, code: "RESOURCE_EXHAUSTED") }
+    end
+
+    it "maps a 429 for a spent spending cap to PaymentRequiredError, which is not retried" do
+      message = "ResourceExhausted - token limit exceeded"
+
+      expect_raises(CrystalLLM::PaymentRequiredError, message) { parse_error(message, 429, body: message) }
+    end
+
+    it "keeps other 429s about token limits retryable" do
+      ["token limit exceeded, please slow down", "ResourceExhausted - token limit exceeded, slow down"].each do |message|
+        expect_raises(CrystalLLM::RateLimitError) { parse_error(message, 429) }
+      end
+    end
+
+    it "maps timeouts and gateway failures to ServiceUnavailableError" do
+      [408, 520, 521, 522, 523, 524].each do |status|
+        expect_raises(CrystalLLM::ServiceUnavailableError) do
+          ErrorMiddleware.parse_error(provider: nil, response: response(status, ""))
+        end
+      end
+    end
+
     it "keeps regular 429 errors as RateLimitError" do
       expect_raises(CrystalLLM::RateLimitError) { parse_error("Rate limit exceeded", 429) }
     end
@@ -531,6 +584,44 @@ describe CrystalLLM::Transport::ErrorMiddleware do
         ErrorMiddleware.parse_error(provider: SpecTransportProvider.new(config), response: failed)
       end
       error.provider_message.should eq("you sent: secret")
+    end
+  end
+
+  describe ".parse_error with a provider-specific status" do
+    before_each { CrystalLLM::Provider.register(:bedrock, CrystalLLM::Providers::Bedrock) }
+
+    it "maps Bedrock's 408 ModelTimeoutException to ServiceUnavailableError" do
+      failed = bedrock_response(408, "ModelTimeoutException", "Model has timed out in processing the request.")
+
+      error = expect_raises(CrystalLLM::ServiceUnavailableError) do
+        ErrorMiddleware.parse_error(provider: bedrock, response: failed)
+      end
+      error.error_code.should eq("ModelTimeoutException")
+      error.response.not_nil!.status.should eq(408)
+    end
+
+    it "maps Bedrock's 424 ModelErrorException to ServerError" do
+      failed = bedrock_response(424, "ModelErrorException", "The model returned an error.")
+
+      error = expect_raises(CrystalLLM::ServerError) do
+        ErrorMiddleware.parse_error(provider: bedrock, response: failed)
+      end
+      error.error_code.should eq("ModelErrorException")
+      error.response.not_nil!.status.should eq(424)
+    end
+
+    it "maps them when a Bedrock protocol reports a failed stream" do
+      protocol = bedrock.protocols["converse"].new(bedrock)
+      failed = bedrock_response(408, "ModelTimeoutException", "Model has timed out in processing the request.")
+
+      expect_raises(CrystalLLM::ServiceUnavailableError) do
+        ErrorMiddleware.parse_error(provider: protocol, response: failed)
+      end
+    end
+
+    it "keeps the generic Error for the same status from other providers" do
+      error = expect_raises(CrystalLLM::Error, "failed") { parse_error("failed", 424) }
+      error.class.should eq(CrystalLLM::Error)
     end
   end
 

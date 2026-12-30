@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/tokenization.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/tokenization.rb @ ruby_llm 2.3.0
 module CrystalLLM
   # The token IDs produced by a model's tokenizer for plain text.
   # These exclude chat formatting, tools, and media, and do not measure

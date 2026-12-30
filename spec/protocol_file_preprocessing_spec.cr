@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocol_file_preprocessing_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocol_file_preprocessing_spec.rb @ ruby_llm 2.3.0.
 
 require "./spec_helper"
 require "./support/fake_provider"
@@ -83,6 +83,18 @@ private class ProtocolSpecAnonymousUploadProvider < ProtocolSpecUploadBase
 
   def account_identity : String?
     nil
+  end
+end
+
+# Gemini, answering every upload with one file.
+private class ProtocolSpecGeminiUploads < CrystalLLM::Providers::Gemini
+  protocol :gemini, CrystalLLM::Protocols::Gemini
+
+  def upload_file(file : CrystalLLM::Protocol::FileSource, *, filename : String? = nil, purpose : String? = nil,
+                  expires_in : Int? = nil, uri : String? = nil, content_type : String? = nil,
+                  provider_options : CrystalLLM::Protocol::Payload = CrystalLLM::Protocol::Payload.new) : CrystalLLM::UploadedFile
+    CrystalLLM::UploadedFile.new(id: "files/sales", provider: "gemini", filename: "sales.xlsx",
+      mime_type: CrystalLLM::Attachment.wrap(file).first.mime_type, uri: "https://example.test/files/sales")
   end
 end
 
@@ -216,6 +228,23 @@ describe CrystalLLM::Protocol do
       processed.attachments.first.provider_file?.should be_true
       processed.attachments.first.provider_file_id.should eq("files/abc")
     end
+  end
+
+  it "sends a large Excel workbook to Gemini by file URI" do
+    config = CrystalLLM::Configuration.new
+    config.gemini_api_key = "test"
+    provider = ProtocolSpecGeminiUploads.new(config)
+    protocol = CrystalLLM::Protocols::Gemini.new(provider, CrystalLLM::Model.default("gemini-1", "gemini"))
+    workbook = CrystalLLM::Attachment.new(IO::Memory.new("x" * (25 * 1024 * 1024)), filename: "sales.xlsx")
+
+    processed = protocol.preprocess_message(
+      CrystalLLM::Message.new(role: :user, content: "Compare sales", attachments: [workbook]))
+
+    processed.attachments.first.provider_file_id.should eq("files/sales")
+    parts = CrystalLLM::Protocols::Gemini::Media.render_content(processed.content, processed.attachments)
+    JSON.parse(parts.to_json)[1].should eq(JSON.parse({file_data: {
+      mime_type: workbook.mime_type, file_uri: "https://example.test/files/sales",
+    }}.to_json))
   end
 
   it "uploads once per provider and keeps the original attachment in the message" do

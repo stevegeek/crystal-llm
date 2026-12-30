@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/judge_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/judge_spec.rb @ ruby_llm 2.3.0
 #
 # Not ported: "rejects missing or unknown runtime inputs", which do not
 # compile here (`JudgeSpecInputs.new` without `ticket:`, or with `extra:`).

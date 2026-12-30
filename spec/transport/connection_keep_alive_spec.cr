@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/transport/connection_keep_alive_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/transport/connection_keep_alive_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm proves reuse with a keep-alive Faraday adapter that numbers its
 # sockets. CrystalLLM has no `faraday_adapter` and opens one connection per

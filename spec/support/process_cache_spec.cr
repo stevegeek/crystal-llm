@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/support/process_cache_spec.rb @ ruby_llm 2.2.3 (the
+# ported from spec/ruby_llm/support/process_cache_spec.rb @ ruby_llm 2.3.0 (the
 # thread and fork examples have no Crystal counterpart).
 
 require "../spec_helper"
@@ -24,6 +24,14 @@ describe CrystalLLM::Support::ProcessCache do
 
     cache.fetch("a") { "rebuilt" }.should eq("1")
     cache.fetch("b") { "rebuilt" }.should eq("rebuilt")
+  end
+
+  it "says whether it holds a key" do
+    cache = CrystalLLM::Support::ProcessCache(String, String).new
+    cache.fetch("a") { "1" }
+
+    cache.has_key?("a").should be_true
+    cache.has_key?("b").should be_false
   end
 
   it "forgets every value when cleared" do

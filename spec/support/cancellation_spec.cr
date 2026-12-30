@@ -1,6 +1,10 @@
-# ported from spec/ruby_llm/support/cancellation_spec.rb @ ruby_llm 2.2.3. Crystal
+# ported from spec/ruby_llm/support/cancellation_spec.rb @ ruby_llm 2.3.0. Crystal
 # fibers do not inherit fiber-local state, so the inheritance examples become
 # examples of carrying it across explicitly.
+#
+# Not ported: the ".uninterrupted" examples, which raise CancelledError into
+# another thread and stop an Async task. Nothing in Crystal interrupts a fiber,
+# so `uninterrupted` only runs its block.
 
 require "../spec_helper"
 
@@ -74,6 +78,44 @@ describe CrystalLLM::Support::Cancellation do
     end
 
     checks.should eq([:checked])
+  end
+
+  describe ".nest" do
+    it "checks the outer checkpoint before its own" do
+      checks = [] of Symbol
+
+      cancellation.nest(-> { checks << :outer; nil }) do
+        cancellation.nest(-> { checks << :inner; nil }) { cancellation.check }
+      end
+
+      checks.should eq([:outer, :inner])
+    end
+
+    it "checks nothing in a fiber that outlives the block" do
+      checks = [] of Symbol
+      finished = Channel(Nil).new
+      done = Channel(Nil).new
+      cancellation.nest(-> { checks << :outer; nil }) do
+        snapshot = CrystalLLM::Support::FiberStorage.snapshot
+        spawn do
+          CrystalLLM::Support::FiberStorage.inherit(snapshot) do
+            finished.receive
+            cancellation.check
+          end
+          done.send(nil)
+        end
+      end
+      finished.send(nil)
+      done.receive
+
+      checks.should be_empty
+    end
+  end
+
+  describe ".uninterrupted" do
+    it "runs its block and returns its value" do
+      cancellation.uninterrupted { :value }.should eq(:value)
+    end
   end
 
   describe ".pause" do
