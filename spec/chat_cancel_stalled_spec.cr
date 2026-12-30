@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_cancel_stalled_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_cancel_stalled_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm stalls an Anthropic request; here the stalled server speaks the
 # fake provider's wire format, so the examples need no other provider. "with
 # a record cancelled from elsewhere" swaps in a `Chat::Run` whose

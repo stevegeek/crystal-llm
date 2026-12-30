@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_deferred_tools_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_deferred_tools_spec.rb @ ruby_llm 2.3.0
 # Upstream chats on Anthropic, whose Messages API searches tools itself. Here
 # `#deferred_tools` and "requests" chat on OpenAI's Responses API, which does
 # too (it marks a deferred function with `defer_loading` and adds a

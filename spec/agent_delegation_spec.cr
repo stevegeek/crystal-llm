@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/agent_delegation_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/agent_delegation_spec.rb @ ruby_llm 2.3.0.
 # Chats run on the scripted provider's models; the deprecation warnings are
 # read from the log rather than from a stubbed deprecator, and owners are
 # objects that include `Accounting::Usage::Owner`. "delegates around_join to

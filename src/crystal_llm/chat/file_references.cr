@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/chat/file_references.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/chat/file_references.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -92,8 +92,7 @@ module CrystalLLM
 
         text, extension = readable(content)
         file = write("results/#{safe_name(tool_call.name)}-#{safe_id(tool_call.id)}.#{extension}", text)
-        "#{text[0, PREVIEW]}\n\n[This result has #{text.size} characters, so only the start is shown. " \
-        "All of it is in #{file.path}: read more with read_file, or search it with search_files.]"
+        start_of_result(content, text, file)
       rescue error : Exception
         CrystalLLM.logger.warn { "Could not save a long tool result in the chat's files: #{error.class}" }
         content
@@ -186,6 +185,15 @@ module CrystalLLM
       rescue error : Exception
         CrystalLLM.logger.warn { "Could not keep an attachment in the chat's files: #{error.class}" }
         attachment
+      end
+
+      # A failed result stays an error, so a tool sequence still stops after
+      # it.
+      private def start_of_result(content : String, text : String, file : StoredFile) : String
+        error = Message.tool_error_text(content)
+        start = "#{(error || text)[0, PREVIEW]}\n\n[This result has #{text.size} characters, so only the start is " \
+                "shown. All of it is in #{file.path}: read more with read_file, or search it with search_files.]"
+        error ? {"error" => start}.to_json : start
       end
 
       private def too_long?(attachment : Attachment) : Bool

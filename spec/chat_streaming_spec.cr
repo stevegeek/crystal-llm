@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_streaming_spec.rb @ ruby_llm 2.2.3. The live
+# ported from spec/ruby_llm/chat_streaming_spec.rb @ ruby_llm 2.3.0. The live
 # examples that loop over CHAT_MODELS run once against the fake provider, and
 # the error examples also against OpenAI on a local server. "Gemini token
 # accounting" streams the response upstream recorded for it

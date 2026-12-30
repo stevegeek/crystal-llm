@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_tool_namespaces_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_tool_namespaces_spec.rb @ ruby_llm 2.3.0.
 #
 # The Anthropic examples run against a local server that answers each
 # Messages request with the next scripted turn, as ruby_llm stubs

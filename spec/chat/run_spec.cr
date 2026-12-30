@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat/run_spec.rb @ ruby_llm 2.2.3. ruby_llm
+# ported from spec/ruby_llm/chat/run_spec.rb @ ruby_llm 2.3.0. ruby_llm
 # stubs `Accounting::Usage.record`; here a ledger receives what it records.
 
 require "../spec_helper"

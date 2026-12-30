@@ -1,8 +1,9 @@
-# ported from spec/ruby_llm/chat/tool_concurrency_shutdown_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat/tool_concurrency_shutdown_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm stops the Async task that runs the workers, or raises
 # Async::Stop from a result callback. A Crystal fiber cannot be stopped from
 # outside, so a callback that raises ends the run only once every worker has
-# finished, with its cleanup run, and the run raises what the callback raised.
+# finished, with its cleanup run and its result reported, and the run raises
+# what the callback raised first.
 # Not ported: "closes worker resources when the host stops the parent async
 # task" and "preserves cancellation before any worker is started" (they stop
 # an Async task from outside, or make `Async::Queue.new` raise Async::Stop,
@@ -24,7 +25,7 @@ describe CrystalLLM::Chat::ToolConcurrency do
     calls = %w[first second].to_h { |name| {name, CrystalLLM::ToolCall.new(id: name, name: name)} }
     on_result = ->(call : CrystalLLM::ToolCall, _value : String) do
       reported << call.name
-      release.send(nil)
+      release.send(nil) if call.name == "first"
       raise ToolConcurrencyShutdownSpec::Stop.new
     end
 
@@ -43,6 +44,6 @@ describe CrystalLLM::Chat::ToolConcurrency do
 
     workers.all?(&.dead?).should be_true
     closed.sort.should eq(%w[first second])
-    reported.should eq(%w[first])
+    reported.should eq(%w[first second])
   end
 end

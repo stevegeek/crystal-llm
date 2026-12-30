@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_thinking_replay_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_thinking_replay_spec.rb @ ruby_llm 2.3.0
 # Every example is ported.
 
 require "./spec_helper"

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_functions_spec.rb @ ruby_llm 2.2.3. Chats
+# ported from spec/ruby_llm/chat_functions_spec.rb @ ruby_llm 2.3.0. Chats
 # are built on the fake provider ("fake-1" stands for the default and for
 # `model_for(:openai, :temperature)`) except those of "#with_model", which
 # use OpenAI and Anthropic as upstream does; the request payload examples
@@ -35,6 +35,12 @@ module ChatFunctionsSpec
   end
 
   class Unnamed < CrystalLLM::Tool
+  end
+
+  class Nameless < CrystalLLM::Tool
+    def self.tool_name : String
+      ""
+    end
   end
 
   # A record that turns into a Message, as a persisted message does.
@@ -82,6 +88,15 @@ describe CrystalLLM::Chat do
       chat.tools.keys.should contain("tool1")
       chat.tools.keys.should contain("tool2")
       chat.tools.size.should eq(2)
+    end
+
+    # Every Crystal class has a name, so a tool without one names itself so.
+    it "rejects a tool that has no name" do
+      chat = ChatSpec.chat
+
+      expect_raises(ArgumentError, /has no name/) { chat.with_tools(ChatFunctionsSpec::Nameless) }
+      expect_raises(ArgumentError, /has no name/) { chat.with_tools(ChatFunctionsSpec::Nameless.new) }
+      chat.tools.should be_empty
     end
 
     it "ignores nil entries mixed with tools" do
@@ -344,7 +359,7 @@ describe CrystalLLM::Chat do
       payload = ChatFunctionsSpec.openai_chat("gpt-5.4").with_temperature(0.2).render
 
       payload["temperature"].should eq(0.2)
-      payload["include"].should eq(["reasoning.encrypted_content"])
+      payload["store"].should eq(false)
     end
 
     it "sends the temperature you set even when the registry marks the model as rejecting it" do

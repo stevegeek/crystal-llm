@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_tool_rounds_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_tool_rounds_spec.rb @ ruby_llm 2.3.0
 # Not ported: "refuses 1.5", "refuses \"25\"", "refuses :many", "refuses true"
 # and "names rounds among the valid options" (`rounds:` takes an Int and the
 # options are keyword arguments, so these are compile errors in Crystal).

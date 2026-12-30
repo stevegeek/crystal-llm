@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_owner_spec.rb @ ruby_llm 2.2.3. ruby_llm
+# ported from spec/ruby_llm/chat_owner_spec.rb @ ruby_llm 2.3.0. ruby_llm
 # stubs `provider.complete` and `provider.compact`; here a provider whose
 # `complete` and `compact` answer through a Proc does, and owners are
 # objects that include `Accounting::Usage::Owner` where ruby_llm uses
@@ -30,8 +30,15 @@ module ChatOwnerSpec
 
   class_getter seen = [] of Seen
 
+  # The fake wire format, with a compaction endpoint.
+  class CompactingChat < FakeLLM::Chat
+    def manual_compaction?(compaction : Payload) : Bool
+      true
+    end
+  end
+
   class Probe < CrystalLLM::Provider
-    protocol :chat, FakeLLM::Chat
+    protocol :chat, CompactingChat
 
     class_property on_complete : Proc(CrystalLLM::Message) = -> { ChatOwnerSpec.answer }
     class_property on_compact : Proc(CrystalLLM::Message) = -> { ChatOwnerSpec.answer("Compacted") }

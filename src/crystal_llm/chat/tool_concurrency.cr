@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/chat/tool_concurrency.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/chat/tool_concurrency.rb @ ruby_llm 2.3.0
 require "wait_group"
 
 module CrystalLLM
@@ -9,8 +9,11 @@ module CrystalLLM
     #
     # - Ruby offers `:threads` and `:fibers`. Crystal's concurrency is
     #   fibers, so "fibers" is the only mode, and the `async` gem check, the
-    #   Rails executor wrapping, and the error for a thread that exits
-    #   without a result have no counterpart.
+    #   Rails executor wrapping with its `worker_context`, and the error for
+    #   a thread that exits without a result have no counterpart.
+    # - When a call around the round expires (`Tool.timeout`), ruby_llm
+    #   raises in the threads or stops the fibers. Here each call stops at
+    #   its next checkpoint, and `Chat#within_timeout` waits for none.
     # - Ruby fibers and threads inherit fiber storage when they are created.
     #   Crystal fibers do not, so every call runs with a snapshot of the
     #   caller's `Support::FiberStorage` (the cancellation checkpoint, the
@@ -49,8 +52,9 @@ module CrystalLLM
       #
       # Returns `{tool_call, value}` for every call in the order the model
       # gave them, and calls *on_result* with each as it finishes, on the
-      # calling fiber. A call that raises does not stop the others: the
-      # first error is raised once the round is over.
+      # calling fiber. A call that raises does not stop the others, nor does
+      # an *on_result* that raises: the first error is raised once the round
+      # is over.
       def self.run(mode : String | Symbol, tool_calls, *, exclusive : Proc(ToolCall, Bool)? = nil,
                    paused : Proc(T, Bool)? = nil, workers : Int32? = nil,
                    on_result : Proc(ToolCall, T, Nil)? = nil, config : Configuration? = nil,
@@ -193,7 +197,11 @@ module CrystalLLM
             errors << error
           else
             results[result.index] = {result.tool_call, result.value}
-            on_result.try(&.call(result.tool_call, result.value))
+            begin
+              on_result.try(&.call(result.tool_call, result.value))
+            rescue error : Exception
+              errors << error
+            end
           end
         end
 

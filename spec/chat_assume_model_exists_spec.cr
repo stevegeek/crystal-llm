@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_assume_model_exists_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_assume_model_exists_spec.rb @ ruby_llm 2.3.0
 # Every upstream example is ported. The registry holds the fake models
 # only, so the OpenAI model is missing from it, and the VCR answer comes
 # from a local server speaking the Responses API.

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_compact_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_compact_spec.rb @ ruby_llm 2.3.0
 # xAI's compaction endpoint answers from a local server.
 # Not ported: "compacts and continues a conversation with xai / openai /
 # azure / ollama", which are live.
@@ -54,7 +54,7 @@ describe CrystalLLM::Chat do
       partial = chat.add_message(CrystalLLM::Message.new(role: :assistant, content: "Partial",
         continuation: JSON::Any.new("more")))
 
-      result = chat.compact
+      result = chat.compact.not_nil!
 
       chat.messages.last(2).should eq([partial, result])
     end
@@ -70,13 +70,15 @@ describe CrystalLLM::Chat do
       chat.before_message { events << "before" }
       chat.after_message { |message| events << message }
 
-      result = chat.compact
+      result = chat.compact.not_nil!
 
       result.should be_a(CrystalLLM::Message)
       result.role.should eq("assistant")
       result.content.should eq("")
       result.finish_reason.should eq("stop")
-      result.raw_content.should eq(ChatCompactSpec.json(ChatCompactSpec.body))
+      result.compaction?.should be_true
+      result.raw_content.should eq(JSON::Any.new(ChatCompactSpec.json(ChatCompactSpec.body).as_h
+        .merge({CrystalLLM::Message::COMPACTION => JSON::Any.new({} of String => JSON::Any)})))
       chat.messages.should eq(history + [result])
       events.should eq(["before", result])
       result.tokens.input.should eq(23)
@@ -170,12 +172,14 @@ describe CrystalLLM::Chat do
     end
   end
 
-  it "does not enable manual compaction for other Responses dialects" do
+  it "summarizes on its own side for Responses dialects without the endpoint" do
     CrystalLLM::Provider.register(:deepseek, CrystalLLM::Providers::DeepSeek)
     context = CrystalLLM.context { |config| config.deepseek_api_key = "test" }
     chat = context.chat(model: "deepseek-v4-flash", provider: :deepseek, protocol: :responses)
 
-    expect_raises(CrystalLLM::Error, /doesn't support manual compaction/) { chat.compact }
+    chat.add_message(role: :user, content: "Hello")
+
+    chat.compact.should be_nil
   end
 
   it "rejects malformed compaction responses without adding a message" do

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/chat/message_queue.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/chat/message_queue.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class Chat
     # What holds a chat's queued messages. `MessageQueue` keeps them in
@@ -32,6 +32,9 @@ module CrystalLLM
     # taken or withdrawn once. A message that fails to join stays queued,
     # with the ones taken after it, and those that joined are already
     # yielded.
+    #
+    # Divergence: ruby_llm also guards the moment a message joins against a
+    # Timeout that interrupts it. Nothing interrupts a Crystal fiber there.
     #
     # :nodoc:
     class MessageQueue < Queue
@@ -72,16 +75,14 @@ module CrystalLLM
           ready, @messages = @messages.partition { |message| message.steer? || !steering_only }
           ready
         end
-        taken.each_with_index do |queued, index|
-          joined = index
-          begin
+        begin
+          while queued = taken.first?
             message = @add.call(queued)
-            joined = index + 1
+            taken.shift
             yield message, queued
-          rescue error : Exception
-            @lock.synchronize { @messages = taken.skip(joined) + @messages }
-            raise error
           end
+        ensure
+          @lock.synchronize { @messages = taken + @messages } unless taken.empty?
         end
       end
     end

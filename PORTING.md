@@ -985,7 +985,7 @@ Weather.new.call(tool_call.arguments, tool_call: tool_call) # the Hash the model
   is a compile error that says so.
 - **Results**: `Tool.result(value)` normalizes what `execute` or a handler
   returns into `ToolResult` (`String | JSON::Any | Attachment | SearchResults |
-  Array(Attachment | JSON::Any) | Tool::Halt`). Hashes, NamedTuples, numbers,
+  Array(Attachment | JSON::Any) | Tool::Halt | Tool::BackgroundResult`). Hashes, NamedTuples, numbers,
   and nil become `JSON::Any`; an Array that holds an Attachment keeps its
   parts. `Tool.split_result(result)` returns `{text, attachments}` for the
   tool result message, raising ArgumentError for a mix that is not Strings and
@@ -1008,6 +1008,12 @@ Weather.new.call(tool_call.arguments, tool_call: tool_call) # the Hash the model
 - Class-level declarations are copied to a subclass when it is defined
   (`Tool.declarations`). `Tool::Deferred` and `Tool::Flattened` are Tools that
   forward the tool surface to the tool they wrap (`#tool`).
+- **`timeout`** cannot interrupt a running fiber. A timed call runs in a child
+  fiber, stops at its next `Support::Cancellation` checkpoint, and is left
+  behind after a short grace when it never checks: the chat goes on with the
+  timeout's error, and what the call returns later is dropped.
+- **`background`** tools need a provider whose `background_tool_calls?` is
+  true. Such a call answers with a `Tool::BackgroundResult` first (see "Chat").
 - `DynamicTool.new(name, description, schema) { |arguments| ... }` remains for
   a tool whose shape is only known while the program runs. A tool whose
   arguments are only known then (MCP) overrides `call`, `name`, `description`,
@@ -1063,7 +1069,7 @@ they need from the chat:
 - `Question::Conversation` (include it in Chat): `answer(question : Question,
   value : JSON::Any?, values : Hash(String, JSON::Any))`, `decline(question :
   Question, note : JSON::Any?)`, `approve(question : Question, *, remember :
-  Bool)`. `Question#answer(value = nil, **values)` converts its arguments and
+  Bool, arguments : Hash(String, JSON::Any)?)`. `Question#answer(value = nil, **values)` converts its arguments and
   calls these; `Chat#answer(question_or_id, value = nil, **values)` is the
   public form on top.
 - `Chat::ToolSequences` and `Chat::ToolSearch` are modules of private methods.
@@ -1149,6 +1155,27 @@ or the Integer cap), and the concurrency mode (`"fibers"`). Option Hashes are
   running a call gives a `Chat::ToolOutcome` (`ToolResult | Paused`).
 - **Instrumentation**: `Support::Instrumentation::Value` holds Chat,
   ToolResult, `Thinking::Config`, and `Array(Hash(String, JSON::Any))`.
+
+**Compaction, validation, timing, and limits** (2.3.0).
+
+- **`with_compaction(model:)`** and `compact(model:)` take an id or a Model; a
+  Model is kept as the Hash of its id and provider (`Chat.compaction_options`).
+  `compact` returns `Message?`: nil when nothing comes before the latest turn.
+  A protocol says what it compacts itself with `server_compaction?` and
+  `manual_compaction?`; `Chat::Compaction` writes the summary otherwise.
+- **`with_schema(schema, validate:, retries:)`**: a validator is a Proc or an
+  object with `call(JSON::Any)`, or a class whose `new` takes the answer as a
+  `Hash(String, JSON::Any)` and that has `valid?` and `errors`. Errors are a
+  String, a list, an object with `full_messages`, or nil. A Proc literal given
+  to an agent's `schema` becomes a method of the agent.
+- **`with_tool_options(cost:)`** sums dollars as `BigDecimal`, so decimal costs
+  add up exactly.
+- **`around_tool_call`** callbacks return the call's result: what their block
+  returns, or `run.call`'s value when it is the last expression.
+- **`Chat::Timing.clock`** is the clock of the `chat.crystal_llm` figures
+  (`time_to_first_chunk`, `output_tokens_per_second`); specs replace it.
+- `scoped_callbacks(after_message: ->(message : Message) { ... }) { }` takes
+  Procs by name, and a copy of the chat leaves them behind.
 
 **The prepended modules.** ruby_llm prepends `AgentRun`, `Rescuable`, and
 `Ownership`, which wrap each operation with `define_method`. Here they are
@@ -2179,4 +2206,4 @@ llm_requests.last.options["schema"]
   the v2.2.3 tag rather than patched forward. Neither `crest` nor
   `awscr-signer` is a dependency any more: the transport runs on the standard
   library and SigV4 is upstream's own implementation. Every ported file now
-  carries `@ ruby_llm 2.2.3`.
+  carries `@ ruby_llm 2.3.0`.

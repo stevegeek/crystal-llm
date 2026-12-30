@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/tool_rescue_from_spec.rb @ ruby_llm 2.2.3: the
+# ported from spec/ruby_llm/tool_rescue_from_spec.rb @ ruby_llm 2.3.0: the
 # examples that run the tool through a chat (spec/tool_rescue_from_spec.cr
 # has those that need none, and the Tool-level forms of these). ruby_llm
 # stubs `provider.complete`; these examples script the provider instead.

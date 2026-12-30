@@ -92,7 +92,7 @@ module CrystalLLM
                     \{% end %}
                   \{% end %}
                 \{% end %}
-                return nil if within == \{{ type }}
+                return nil if within && within.name == \{{ type.name.stringify }}
               \{% end %}
             \{% end %}
           \{% end %}

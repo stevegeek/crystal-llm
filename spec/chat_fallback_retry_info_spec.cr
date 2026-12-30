@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_fallback_retry_info_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_fallback_retry_info_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm falls back from Vertex AI to Gemini, whose protocol reads the
 # RetryInfo of a rate limit (`Protocols::Gemini::RetryInfo#retry_delay`).
 # Other providers are not depended on here, so the chat model is "hint-1" of

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/chat/tool_sequences.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/chat/tool_sequences.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class Chat
     # Tool lookup by namespace and the ordered batches of client toolsets.
@@ -19,11 +19,13 @@ module CrystalLLM
     # - `execution_decision(call : ToolCall) : Bool?`, whether the call may
     #   run: true, false when it was declined, nil while its approval is
     #   pending
+    # - `offered_tool_search(call : ToolCall) : Tool?`, the `tool_search`
+    #   tool a call names although the current model does not get it
     #
     # :nodoc:
     module ToolSequences
       private def tool_for(call : ToolCall) : Tool?
-        tool = tools[call.qualified_name]?
+        tool = tools[call.qualified_name]? || offered_tool_search(call)
         tool if tool && tool.namespace == call.namespace && tool.name == call.name
       end
 
@@ -52,7 +54,17 @@ module CrystalLLM
 
       private def skipped_result(call : ToolCall) : Hash(String, JSON::Any)?
         error = skipped_tool_call_error(call)
-        {"error" => JSON::Any.new(error)} if error && sequence_failed?(call)
+        {"error" => JSON::Any.new(error)} if error && sequence_failed?(call) && !closes_tool_sequence?(call)
+      end
+
+      private def closes_tool_sequence?(call : ToolCall, response : Message? = response_for(call)) : Bool
+        return false unless response
+
+        @provider.closes_tool_sequence?(call, response, model: @model, protocol: @protocol)
+      end
+
+      private def response_for(call : ToolCall) : Message?
+        messages.reverse_each.find(&.tool_calls.has_key?(call.id))
       end
 
       private def skipped_tool_call_error(call : ToolCall) : String?
@@ -68,7 +80,7 @@ module CrystalLLM
       # waits on an approval or a Task stays pending. Calls in *running* run
       # in this round, in order, so they hold nothing back.
       private def exclusive_blocked?(call : ToolCall, running = nil) : Bool
-        response = messages.reverse_each.find(&.tool_calls.has_key?(call.id))
+        response = response_for(call)
         return false unless response
 
         exclusive = exclusive_call?(call)
@@ -89,7 +101,7 @@ module CrystalLLM
       private def earlier_sequence_calls(call : ToolCall) : Array(ToolCall)
         return [] of ToolCall unless ordered?(call)
 
-        response = messages.reverse_each.find(&.tool_calls.has_key?(call.id))
+        response = response_for(call)
         return [] of ToolCall unless response
 
         response.tool_calls.values.take_while { |candidate| candidate.id != call.id }

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_remembered_approvals_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_remembered_approvals_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm stubs `provider.complete`; these examples script the provider
 # instead. Every upstream example is ported.
 

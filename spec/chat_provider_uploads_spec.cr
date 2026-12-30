@@ -23,6 +23,10 @@ module ChatProviderUploadsSpec
       json(model: request_model.id, messages: messages.map { |message| render_message(message) })
     end
 
+    def manual_compaction?(compaction : Payload) : Bool
+      true
+    end
+
     def compaction_url : String
       "compact"
     end

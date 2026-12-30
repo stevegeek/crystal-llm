@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/chat/context_budget.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/chat/context_budget.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class Chat
     # Fits tool results to shares of the model's context window, as set with
@@ -24,6 +24,10 @@ module CrystalLLM
       TOO_LONG = "[This tool result was left out to fit the context window. " \
                  "Ask for less, such as a narrower query or the next page.]"
       NOTE_ROOM = 200
+
+      def self.size_of(message : Message) : Int64
+        message.content.to_s.size.to_i64 + message.tool_calls.sum(0_i64) { |call| call.arguments.to_json.size.to_i64 }
+      end
 
       def self.normalize(budget : Nil, **shares) : Budget?
         nil
@@ -69,13 +73,40 @@ module CrystalLLM
         !@window.nil?
       end
 
-      def cap(content : String) : String
+      def cap(content : String, *, reserved : Int = 0) : String
         limit = characters("per_result")
-        return content unless limit && content.size > limit
+        return content unless limit
 
-        shown = {limit - NOTE_ROOM, 0}.max
-        "#{content[0, shown]}\n\n[Result truncated: #{shown} of #{content.size} characters shown. " \
+        limit = {limit - reserved, 0_i64}.max
+        return content unless content.size > limit
+
+        shown = {limit - NOTE_ROOM, 0_i64}.max
+        error = Message.tool_error_text(content)
+        error ? cut_error(error, shown, content.size, limit) : cut(content, shown, content.size)
+      end
+
+      # An error result stays an error when it is cut, so a tool sequence
+      # still stops after it. Only its message is kept, shortened until the
+      # serialized result fits: escaping makes it longer than its text.
+      private def cut_error(error : String, shown : Int64, total : Int32, limit : Int64) : String
+        shown = {shown, error.size.to_i64}.min
+        loop do
+          result = {"error" => cut(error, shown, total)}.to_json
+          return result unless result.size > limit && shown > 0
+
+          shown = shown * limit // result.size
+        end
+      end
+
+      private def cut(text : String, shown : Int64, total : Int32) : String
+        "#{text[0, shown]}\n\n[Result truncated: #{shown} of #{total} characters shown. " \
         "Ask for a narrower query or the next page.]"
+      end
+
+      # Whether `cap` would keep none of *content*'s own text.
+      def keeps_none?(content : String) : Bool
+        limit = characters("per_result")
+        !limit.nil? && content.size > limit && limit <= NOTE_ROOM
       end
 
       def fit(list : Array(Message)) : Array(Message)
@@ -127,7 +158,7 @@ module CrystalLLM
       end
 
       private def size_of(message : Message) : Int64
-        message.content.to_s.size.to_i64 + message.tool_calls.sum(0_i64) { |call| call.arguments.to_json.size.to_i64 }
+        ContextBudget.size_of(message)
       end
     end
   end

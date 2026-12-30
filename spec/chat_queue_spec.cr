@@ -1,10 +1,16 @@
-# ported from spec/ruby_llm/chat_queue_spec.rb @ ruby_llm 2.2.3. ruby_llm
+# ported from spec/ruby_llm/chat_queue_spec.rb @ ruby_llm 2.3.0. ruby_llm
 # stubs `provider.complete`; these examples script the provider instead,
 # and threads are fibers. Roles are Strings, and so are events and a
 # message's sender, where ruby_llm uses Symbols. Not ported: "runs
 # after_message for a message that joined before a later one failed",
 # which makes `Chat#add_message` fail through a method stub
-# (`and_wrap_original`); Crystal has no method stubs.
+# (`and_wrap_original`); Crystal has no method stubs. Nor are the examples
+# whose Timeout interrupts a join, a callback, or the taking of messages
+# ("keeps the message queued and out of the conversation when a timeout
+# stops the callback", "keeps a message in one place when a timeout arrives
+# just after it joins", "keeps the messages queued when a timeout arrives as
+# they are taken", and "keeps later messages queued, and the joined one out,
+# when a timeout stops after_message"): nothing raises into a running fiber.
 
 require "./spec_helper"
 require "./support/chat_helpers"
@@ -309,6 +315,21 @@ describe CrystalLLM::Chat do
       chat.messages.should be_empty
       chat.queued_messages.map(&.content).should eq(["Hello"])
       ChatQueueSpec.requests.should be_empty
+    end
+
+    it "takes the joined message out when the callback removed earlier messages before raising" do
+      chat = ChatQueueSpec.chat
+      chat.with_instructions("Be brief")
+      chat.around_join do |_queued, join|
+        chat.with_instructions(nil)
+        join.call
+        raise IO::Error.new("audit failed")
+      end
+      chat.queue("Hello")
+
+      expect_raises(IO::Error) { chat.complete }
+      chat.messages.should be_empty
+      chat.queued_messages.map(&.content).should eq(["Hello"])
     end
 
     it "rejects attributes for join on a plain chat" do

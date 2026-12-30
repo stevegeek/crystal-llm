@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/agent.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/agent.rb @ ruby_llm 2.3.0
 require "./agent/declarations"
 
 module CrystalLLM
@@ -68,6 +68,10 @@ module CrystalLLM
   #   compile errors where the declaration shows them (a block where none
   #   is taken, a callback with both a method name and a block, an unknown
   #   option); values are checked when they are declared, as upstream.
+  # - ruby_llm applies the `context` declaration while `create` builds the
+  #   record, so the record's own creation hooks see it. Here `create` runs
+  #   the class's `create` first, and applies the context with the rest of
+  #   the configuration, once the record is saved.
   # - Every Crystal class has a name, so ruby_llm's anonymous-agent cases
   #   (no conventional prompt, `to_tool` refused) do not arise.
   class Agent
@@ -357,11 +361,14 @@ module CrystalLLM
 
     # Sets how chats this agent builds use their tools, applied via
     # `Chat#with_tool_options`. Accepts `choice:`, `calls:`, `concurrency:`,
-    # `workers:`, and `rounds:`. A block defers evaluation until the chat
-    # is built. Called with no arguments, returns the configured options.
+    # `workers:`, `rounds:`, `cost:`, and `timeout:`. A block defers
+    # evaluation until the chat is built. Called with no arguments, returns
+    # the configured options.
     #
     #     tool_options choice: :required, calls: :one
     #     tool_options rounds: 25, calls: 50
+    #     tool_options rounds: 25, cost: 1.00
+    #     tool_options timeout: 30
     macro tool_options(**options, &block)
       {% if options.empty? && !block %}
         {{ @type }}.declared_tool_options
@@ -572,10 +579,10 @@ module CrystalLLM
     #     compaction at: 50_000
     def self.compaction(options : Bool | Hash | NamedTuple | Nil = true, **more) : Hash(String, JSON::Any) | Bool
       value = case options
-              when true       then Support::JSONValue.object(**more)
+              when true       then Chat.compaction_options(more)
               when false      then more.empty? ? false : nil
-              when Hash       then Support::JSONValue.any(options).as_h.merge(Support::JSONValue.object(**more))
-              when NamedTuple then Support::JSONValue.any(options).as_h.merge(Support::JSONValue.object(**more))
+              when Hash       then Chat.compaction_options(options).merge(Chat.compaction_options(more))
+              when NamedTuple then Chat.compaction_options(options).merge(Chat.compaction_options(more))
               end
       raise ArgumentError.new("compaction accepts true, false, or compaction options") if value.nil?
 
@@ -841,7 +848,48 @@ module CrystalLLM
     #       string :feedback
     #     end
     #     schema -> { strict ? StrictSchema : nil }
-    macro schema(value = nil, &block)
+    #
+    # Pass `validate:` and `retries:` to check each answer as
+    # `Chat#with_schema` describes. A `-> { }` literal runs on the agent,
+    # with access to its inputs, `chat`, and helper methods.
+    #
+    #     schema PersonSchema, retries: 2, validate: ->(person : JSON::Any) {
+    #       "Age must be at least 18" if person["age"].as_i < 18
+    #     }
+    #
+    # A class is checked through its own validations:
+    #
+    #     schema BookingSchema, validate: Booking, retries: 2
+    #
+    # Without a schema, the two apply to the one declared before.
+    macro schema(value = nil, **options, &block)
+      {% for name in options.keys %}
+        {% raise "schema takes validate: and retries:, got #{name.id}:" unless %w[validate retries].includes?(name.stringify) %}
+      {% end %}
+      {% validate = options[:validate] || nil %}{% retries = options[:retries] || nil %}
+      {% unless validate.is_a?(NilLiteral) && retries.is_a?(NilLiteral) && value.is_a?(NilLiteral) && !block %}
+        {% if validate.is_a?(ProcLiteral) %}
+          {% ::CrystalLLM::Agent::BLOCKS << nil %}{% validator_number = ::CrystalLLM::Agent::BLOCKS.size %}
+          # :nodoc:
+          def __agent_validator_{{ validator_number }}({{ validate.args.splat }})
+            {{ validate.body }}
+          end
+        {% end %}
+        {{ @type }}.__declare_schema_validation(
+          {% if validate.is_a?(ProcLiteral) %}
+            ->(%agent : ::CrystalLLM::Agent) do
+              ::CrystalLLM::Chat::OutputValidation::Validator.new do |%output|
+                ::CrystalLLM::Chat::OutputValidation.error_messages(
+                  %agent.as({{ @type }}).__agent_validator_{{ validator_number }}({% unless validate.args.empty? %}%output{% end %}))
+              end
+            end,
+          {% elsif validate.is_a?(NilLiteral) %}
+            nil,
+          {% else %}
+            ::CrystalLLM::Agent.output_validator({{ validate }}),
+          {% end %}
+          {{ retries }}, replace: {{ !value.is_a?(NilLiteral) || !block.is_a?(Nop) }})
+      {% end %}
       {% if value.is_a?(NilLiteral) && !block %}
         {{ @type }}.declared_schema
       {% elsif block %}
@@ -857,8 +905,24 @@ module CrystalLLM
 
     # Sets the structured output schema for chats this agent builds, from a
     # value only.
-    def self.schema(value = nil) : SchemaValue | Deferred(SchemaValue)
+    def self.schema(value = nil, *, validate = nil, retries : Int? = nil) : SchemaValue | Deferred(SchemaValue)
+      __declare_schema_validation(Agent.output_validator(validate), retries, replace: !value.nil?)
       value.nil? ? declared_schema : __declare_schema(Agent.schema_value(value))
+    end
+
+    # :nodoc:
+    def self.output_validator(validate) : Proc(Agent, Chat::OutputValidation::Validator)?
+      validator = Chat::OutputValidation.validator(validate)
+      return unless validator
+
+      ->(_agent : Agent) { validator }
+    end
+
+    # :nodoc:
+    def self.__declare_schema_validation(validator : Proc(Agent, Chat::OutputValidation::Validator)?, retries : Int?, *,
+                                         replace : Bool) : Nil
+      given = SchemaValidation.new(validator, retries.try(&.to_i32))
+      declarations.schema_validation = replace ? given : declarations.schema_validation.merge(given)
     end
 
     # :nodoc:
@@ -1768,9 +1832,12 @@ module CrystalLLM
     end
 
     private def apply_schema(chat : Chat) : Nil
+      validation = self.class.declarations.schema_validation
+      validator = validation.validator.try(&.call(self))
+      retries = validation.retries || 1
       case value = evaluate(self.class.declarations.schema)
-      when Hash   then chat.with_schema(value)
-      when Schema then chat.with_schema(value)
+      when Hash   then chat.with_schema(value, validate: validator, retries: retries)
+      when Schema then chat.with_schema(value, validate: validator, retries: retries)
       end
     end
 
@@ -1837,7 +1904,7 @@ module CrystalLLM
     end
 
     # Delegates to `Chat#around_tool_call`.
-    def around_tool_call(&block : ToolCall, Proc(Chat::ToolOutcome) ->) : Chat
+    def around_tool_call(&block : ToolCall, Proc(Chat::ToolOutcome) -> _) : Chat
       chat.around_tool_call(&block)
     end
 
@@ -1964,9 +2031,10 @@ module CrystalLLM
     end
 
     # Compacts the model context through `Chat#compact` and returns its
-    # Message. Exceptions use `rescue_from` handlers.
-    def compact : Message
-      rescuing { operations.compact }
+    # Message, or nil when there is nothing to compact. Exceptions use
+    # `rescue_from` handlers.
+    def compact(*, instructions : String? = nil, model : String | Model | Nil = nil) : Message?
+      rescuing { operations.compact(instructions: instructions, model: model) }
     end
 
     # Runs the `rescue_from` handler matching *exception* and returns its
@@ -1983,7 +2051,20 @@ module CrystalLLM
       value = super
       return value if value.is_a?(Message) || value.nil?
 
+      @handled = {exception, Tool.result(value)}
       raise exception
+    end
+
+    @handled : {Exception, ToolResult}? = nil
+
+    # What a `rescue_from` handler returned for *exception* that could not
+    # stand in for the operation's Message, or nil when none did. An
+    # AgentTool returns it as the call's result.
+    #
+    # :nodoc:
+    def handled_value(exception : Exception) : ToolResult?
+      handled = @handled
+      handled[1] if handled && handled[0].same?(exception)
     end
 
     private def rescuing(& : -> T) : T forall T

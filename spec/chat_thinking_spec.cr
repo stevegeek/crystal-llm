@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_thinking_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_thinking_spec.rb @ ruby_llm 2.3.0
 # The OpenAI, Moonshot, Anthropic, Gemini, Bedrock, and OpenRouter examples
 # render through those providers; the live "with extended thinking" examples
 # run against the scripted provider, and check the thinking the chat hands it

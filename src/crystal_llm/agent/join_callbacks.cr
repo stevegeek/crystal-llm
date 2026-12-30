@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/agent/join_callbacks.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/agent/join_callbacks.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class Agent
     # Registers the block as a `Chat#around_join` callback on every chat

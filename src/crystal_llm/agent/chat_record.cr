@@ -23,9 +23,9 @@ module CrystalLLM
     # a `&block : Chunk ->`). An Agent bound to the record sends each form
     # the record defines to the record, which persists what it runs, as
     # ruby_llm's agent does with its record; the others run on `to_llm` (see
-    # `RecordHandle.for`). `ask`, `say`, `generate`, and `compact` may
-    # return nil (a record that leaves a run to another process does): the
-    # agent raises CrystalLLM::Error then, since its own return a Message.
+    # `RecordHandle.for`). `ask`, `say`, and `generate` may return nil (a
+    # record that leaves a run to another process does): the agent raises
+    # CrystalLLM::Error then, since its own return a Message.
     #
     # A record that keeps its files itself answers `with_file_store(*,
     # inline_limit : Int32 | Bool, tools : Array(String))`, with no store
@@ -99,7 +99,7 @@ module CrystalLLM
         run_tools : Proc(Nil)? = nil,
         step : Proc(Message?)? = nil,
         step_stream : Proc(Proc(CrystalLLM::Chunk, Nil), Message?)? = nil,
-        compact : Proc(Message)? = nil,
+        compact : Proc(String?, String | Model | Nil, Message?)? = nil,
         count_tokens : Proc(String?, Int64)? = nil,
         with_file_store : Proc(Int32 | Bool, Array(String), Nil)? = nil
 
@@ -140,6 +140,7 @@ module CrystalLLM
           {% plain = {} of StringLiteral => BoolLiteral %}
           {% streaming = {} of StringLiteral => BoolLiteral %}
           {% store = false %}
+          {% takes_options = false %}
           {% for type in [T] + T.ancestors %}
             {% for method in type.methods %}
               {% name = method.name.stringify %}
@@ -152,6 +153,7 @@ module CrystalLLM
                   {% streaming[name] = true %}
                 {% else %}
                   {% plain[name] = true %}
+                  {% takes_options = true if name == "compact" && method.args.any? { |arg| arg.name.stringify == "model" } %}
                 {% end %}
               {% end %}
             {% end %}
@@ -227,7 +229,16 @@ module CrystalLLM
           {% end %}
           run_tools: {% if plain["run_tools"] %} -> { record.run_tools; nil }, {% else %} nil, {% end %}
           compact: {% if plain["compact"] %}
-            -> { record.compact.as(Message?) || raise Error.new("#{T}" + "#compact returned no Message") },
+            ->(instructions : String?, model : String | Model | Nil) do
+              {% if takes_options %}
+                record.compact(instructions: instructions, model: model).as(Message?)
+              {% else %}
+                unless instructions.nil? && model.nil?
+                  raise ArgumentError.new("#{T}" + "#compact takes no instructions: or model:")
+                end
+                record.compact.as(Message?)
+              {% end %}
+            end,
           {% else %}
             nil,
           {% end %}
@@ -420,12 +431,12 @@ module CrystalLLM
       end
 
       # The record's `compact`, or `to_llm.compact` for a record without
-      # one. Raises CrystalLLM::Error when the record's returns nil.
-      def compact : Message
+      # one. Returns nil when there was nothing to compact.
+      def compact(*, instructions : String? = nil, model : String | Model | Nil = nil) : Message?
         if operation = @procs.compact
-          operation.call
+          operation.call(instructions, model)
         else
-          to_llm.compact
+          to_llm.compact(instructions: instructions, model: model)
         end
       end
 

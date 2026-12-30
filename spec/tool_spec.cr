@@ -1,8 +1,12 @@
-# ported from spec/ruby_llm/tool_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/tool_spec.rb @ ruby_llm 2.3.0
 
 require "./spec_helper"
 
 module ToolSpec
+  record Money, cents : Int32 do
+    include JSON::Serializable
+  end
+
   class SampleTool < CrystalLLM::Tool
   end
 
@@ -693,6 +697,30 @@ describe CrystalLLM::Tool do
       CrystalLLM::Tool.split_result([1, 2]).should eq({"[1,2]", [] of CrystalLLM::Attachment})
       CrystalLLM::Tool.split_result(CrystalLLM::SearchResults.new(title: "A", text: "found"))[0]
         .should contain(%("search_results"))
+    end
+
+    it "keeps &, < and > as the tool wrote them" do
+      result = {link: "/invoices?number=42&format=pdf", xml: "<number>42</number>"}
+
+      CrystalLLM::Tool.split_result(result)[0]
+        .should eq(%({"link":"/invoices?number=42&format=pdf","xml":"<number>42</number>"}))
+      CrystalLLM::Tool.split_result([{name: "Tom & Jerry"}])[0].should eq(%([{"name":"Tom & Jerry"}]))
+    end
+
+    it "converts times and serializable values, also nested in each other" do
+      result = {at: Time.utc(2026, 11, 25, 13), price: ToolSpec::Money.new(1050)}
+
+      CrystalLLM::Tool.split_result(result)[0]
+        .should eq(%({"at":"2026-11-25T13:00:00.000Z","price":{"cents":1050}}))
+      CrystalLLM::Tool.split_result({invoice: {issued_at: Time.utc(2026, 11, 1, 10)}})[0]
+        .should eq(%({"invoice":{"issued_at":"2026-11-01T10:00:00.000Z"}}))
+    end
+
+    it "keeps the search results shape" do
+      results = CrystalLLM::SearchResults.new({title: "Tom & Jerry", text: "<p>Cartoon</p>"})
+
+      CrystalLLM::Tool.split_result(results)[0]
+        .should eq(%({"search_results":[{"title":"Tom & Jerry","text":"<p>Cartoon</p>"}]}))
     end
 
     it "splits an attachment out of a mixed result" do

@@ -137,11 +137,13 @@ module CrystalLLM
         asked_by: nested ? tool_call : nil)
     end
 
-    private def self.nested_call(data : Hash(String, JSON::Any)?) : ToolCall?
-      return unless data
+    private def self.nested_call(data : Nil) : ToolCall?
+      nil
+    end
 
-      ToolCall.new(id: data["id"]?.try(&.as_s?), name: data["name"]?.try(&.as_s?),
-        namespace: data["namespace"]?.try(&.as_s?), arguments: data["arguments"]?)
+    private def self.nested_call(data : Hash(String, JSON::Any)) : ToolCall?
+      ToolCall.new(id: Support::JSONValue.string?(data["id"]?), name: Support::JSONValue.string?(data["name"]?),
+        namespace: Support::JSONValue.string?(data["namespace"]?), arguments: data["arguments"]?)
     end
 
     # Returns the response that declines a question, keeping *note* for the
@@ -232,10 +234,10 @@ module CrystalLLM
     # `Chat#answer` and the other methods that take a question take its id
     # too, so a form can send it. An approval has its tool call's id.
     def id : String
-      call = recorded_call
-      return @nonce if call.nil? || (approval? && !nested?)
+      recorded = recorded_call
+      return @nonce if recorded.nil? || (approval? && !nested?)
 
-      "#{call.id}/#{@nonce}"
+      "#{recorded.id}/#{@nonce}"
     end
 
     # Returns whether the question asks whether its call may run: the
@@ -312,22 +314,20 @@ module CrystalLLM
 
     # Approves the call an approval asks about, as `Chat#approve` does, and
     # returns `self`. With `remember: true`, later calls to the same tool run
-    # without asking for the rest of the chat. With *arguments*, a Hash or
-    # NamedTuple, the tool runs with them in place of the model's.
+    # without asking for the rest of the chat. With *arguments*, the tool
+    # runs with them in place of the model's.
     #
     #     question.approve(arguments: question.tool_call.not_nil!.arguments.merge({"amount" => JSON::Any.new(50)}))
     #
     # Raises ArgumentError for a question that is not an approval, and for
     # *arguments* on a question no chat asked.
-    def approve(*, remember : Bool = false, arguments : Hash | NamedTuple | Nil = nil) : self
+    def approve(*, remember : Bool = false, arguments = nil) : self
       Question.decided_call(self, "answer")
       chat = @chat
-      if chat.nil? && !arguments.nil?
-        raise ArgumentError.new("Only a chat can run a call with other arguments")
-      end
+      raise ArgumentError.new("Only a chat can run a call with other arguments") unless chat || arguments.nil?
 
       if chat
-        chat.approve(self, remember: remember, arguments: arguments.nil? ? nil : Support::JSONValue.any(arguments).as_h)
+        chat.approve(self, remember: remember, arguments: Chat::ToolCallState.arguments_hash(arguments))
       else
         respond(ACCEPTED)
       end
@@ -368,7 +368,7 @@ module CrystalLLM
     # :nodoc:
     def approval_response(*, remember : Bool, arguments : Hash(String, JSON::Any)?) : Hash(String, JSON::Any)
       call = @tool_call
-      raise ArgumentError.new("This approval has no tool call.") if call.nil?
+      raise ArgumentError.new("This approval has no tool call.") unless call
       if remember
         raise ArgumentError.new("#{call.name} was called from code, where calls are approved one at a time " \
                                 "and cannot be remembered")
@@ -376,6 +376,25 @@ module CrystalLLM
       return ACCEPTED if arguments.nil?
 
       ACCEPTED.merge({"arguments" => JSON::Any.new(Chat::ToolCallState.approved_arguments(call, arguments))})
+    end
+
+    # Returns whether *question* asks what this one asks, so that an answer
+    # to one answers the other: the same message and the same kind of answer,
+    # with the same choices or fields, however the keys that describe them
+    # are ordered or stored. A page to visit is the same page under another
+    # address, since a sign-in link often changes on every run.
+    #
+    # :nodoc:
+    def asks?(question : Question) : Bool
+      comparable == question.comparable
+    end
+
+    # Records *response* as the question's own, and returns `self`.
+    #
+    # :nodoc:
+    def respond(response : Hash(String, JSON::Any)) : self
+      @response = response
+      self
     end
 
     # Returns the call of the chat whose record keeps the answer:
@@ -401,25 +420,6 @@ module CrystalLLM
     # :nodoc:
     def tool_call_approval? : Bool
       approval? && !nested?
-    end
-
-    # Returns whether *question* asks what this one asks, so that an answer
-    # to one answers the other: the same message and the same kind of answer,
-    # with the same choices or fields, however the keys that describe them
-    # are ordered or stored. A page to visit is the same page under another
-    # address, since a sign-in link often changes on every run.
-    #
-    # :nodoc:
-    def asks?(question : Question) : Bool
-      comparable == question.comparable
-    end
-
-    # Records *response* as the question's own, and returns `self`.
-    #
-    # :nodoc:
-    def respond(response : Hash(String, JSON::Any)) : self
-      @response = response
-      self
     end
 
     # Returns *input*, the state the question's call paused on, with

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/chat/ownership.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/chat/ownership.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class Chat
     # Attributes every provider attempt a chat's operations make, including

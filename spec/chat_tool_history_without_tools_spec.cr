@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_tool_history_without_tools_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_tool_history_without_tools_spec.rb @ ruby_llm 2.3.0.
 # The live Bedrock Converse example runs against the fake provider,
 # asserting what the chat sends and answers: a history of tool calls asked
 # about without declaring tools.

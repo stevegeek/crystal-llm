@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/agent_spec.rb @ ruby_llm 2.2.3. Upstream tags
+# ported from spec/ruby_llm/agent_spec.rb @ ruby_llm 2.3.0. Upstream tags
 # the file live, but only "can ask using the first configured chat model"
 # calls a provider; here the scripted provider answers it. The other
 # examples build chats on the models upstream names, with placeholder keys,

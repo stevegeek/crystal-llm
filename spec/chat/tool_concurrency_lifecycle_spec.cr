@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat/tool_concurrency_lifecycle_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat/tool_concurrency_lifecycle_spec.rb @ ruby_llm 2.3.0.
 # Crystal runs tool calls on fibers only, so the example runs once,
 # for "fibers", where ruby_llm runs it for threads and for fibers. ruby_llm's
 # tool calls are plain values; here they are ToolCalls named after them.

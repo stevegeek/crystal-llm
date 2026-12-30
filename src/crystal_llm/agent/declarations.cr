@@ -30,7 +30,7 @@ module CrystalLLM
     alias MCPEntry = MCP | MCP.class | MCP::Definition
 
     # A value of `tool_options`.
-    alias ToolOption = String | Int32 | Bool | Tool | Tool.class | Nil
+    alias ToolOption = String | Int32 | Float64 | Bool | Tool | Tool.class | Nil
 
     # What `schema` holds once evaluated, as `Chat#with_schema` takes it.
     #
@@ -43,7 +43,7 @@ module CrystalLLM
     # The names `tool_options` takes.
     #
     # :nodoc:
-    TOOL_OPTIONS = %w[choice calls concurrency workers rounds]
+    TOOL_OPTIONS = %w[choice calls concurrency workers rounds cost timeout]
 
     # A tool as an agent declares it: the Tool, Tool class, or Agent class
     # it was given, and how to get the Tool a chat registers. A class is
@@ -75,6 +75,22 @@ module CrystalLLM
     record FileStoreDeclaration, store : Chat::FileReferences::StoreArgument | Deferred(Chat::FileReferences::StoreArgument?) | Nil,
       inline_limit : Int32 | Bool, tools : Array(String)
 
+    # The `validate:` and `retries:` of a `schema` declaration. The validator
+    # runs on the agent configuring the chat.
+    record SchemaValidation, validator : Proc(Agent, Chat::OutputValidation::Validator)? = nil,
+      retries : Int32? = nil do
+      # Returns the declaration with the options *other* gives in place of
+      # its own.
+      def merge(other : SchemaValidation) : SchemaValidation
+        SchemaValidation.new(other.validator || validator, other.retries || retries)
+      end
+
+      # :nodoc:
+      def given? : Bool
+        !(validator.nil? && retries.nil?)
+      end
+    end
+
     # What an Agent class declares. A subclass starts from a copy of its
     # parent's, made when the subclass is defined.
     #
@@ -104,6 +120,7 @@ module CrystalLLM
       property provider_options : Hash(String, JSON::Any) | Deferred(Hash(String, JSON::Any)?) = {} of String => JSON::Any
       property headers : Hash(String, String) | Deferred(Hash(String, String)?) = {} of String => String
       property schema : SchemaValue | Deferred(SchemaValue) = nil
+      property schema_validation = SchemaValidation.new
       property fallbacks = [] of String | Model
       property fallback_options : NamedTuple(on: Array(Exception.class), drop_unsupported: Bool)? = nil
       property context : Context | Deferred(Context?) | Nil = nil
@@ -137,6 +154,8 @@ module CrystalLLM
         copy.end_user = end_user
         copy.owner = owner
         copy.schema = schema
+        copy.schema_validation = schema_validation
+        copy.description = description
         copy.context = context
         copy.context_budget = context_budget
         copy.chat_class = chat_class
@@ -243,6 +262,10 @@ module CrystalLLM
       value.to_i32
     end
 
+    private def self.tool_option(value : Float) : ToolOption
+      value.to_f64
+    end
+
     private def self.tool_option(value : Symbol) : ToolOption
       value.to_s
     end
@@ -262,11 +285,11 @@ module CrystalLLM
         # One kind at a time: `Chat#with_tool_options` takes each, but not
         # a value that may be a tool or a tool class.
         case choice = options["choice"]
-        when Nil         then chat.with_tool_options(choice: nil)
-        when String      then chat.with_tool_options(choice: choice)
-        when Tool        then chat.with_tool_options(choice: choice)
-        when Int32, Bool then raise ArgumentError.new("tool_options choice: takes a mode or a tool, got #{choice.inspect}")
-        else                  chat.with_tool_options(choice: choice)
+        when Nil                  then chat.with_tool_options(choice: nil)
+        when String               then chat.with_tool_options(choice: choice)
+        when Tool                 then chat.with_tool_options(choice: choice)
+        when Int32, Float64, Bool then raise ArgumentError.new("tool_options choice: takes a mode or a tool, got #{choice.inspect}")
+        else                           chat.with_tool_options(choice: choice)
         end
       end
       if options.has_key?("calls")
@@ -287,6 +310,15 @@ module CrystalLLM
         if options.has_key?({{ name }})
           limit = options[{{ name }}]
           unless limit.is_a?(Int32 | Nil)
+            raise ArgumentError.new("tool_options {{ name.id }}: takes a number, got #{limit.inspect}")
+          end
+          chat.with_tool_options({{ name.id }}: limit)
+        end
+      {% end %}
+      {% for name in %w[cost timeout] %}
+        if options.has_key?({{ name }})
+          limit = options[{{ name }}]
+          unless limit.is_a?(Int32 | Float64 | Nil)
             raise ArgumentError.new("tool_options {{ name.id }}: takes a number, got #{limit.inspect}")
           end
           chat.with_tool_options({{ name.id }}: limit)

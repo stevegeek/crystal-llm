@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/agent/callbacks.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/agent/callbacks.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class Agent
     # The Agent callback macros, such as `Agent.after_message`, which
@@ -29,7 +29,9 @@ module CrystalLLM
     # them. `around_tool_call` receives the ToolCall and a Proc that runs
     # the tool: a method yields to run it (or takes the Proc as a second
     # argument), a block takes it as its second parameter. When `if:` or
-    # `unless:` skips an around callback, the tool runs without it.
+    # `unless:` skips an around callback, the tool runs without it. A method
+    # or block that never runs the tool answers the call with what it
+    # returns, as `Chat#around_tool_call` describes.
     # Subclasses inherit the callbacks declared when they are defined.
     #
     # Divergences: the callbacks are compiled, so a method name, both a
@@ -85,7 +87,7 @@ module CrystalLLM
       {% unlesses = conditions[:unless] %}
       {% unlesses = unlesses.is_a?(NilLiteral) ? [] of Nil : (unlesses.is_a?(ArrayLiteral) ? unlesses : [unlesses]) %}
       # :nodoc:
-      def __agent_callback_{{ number }}({% for param in params %}{{ param[0].id }} : {{ param[1] }}, {% end %}) : ::Nil
+      def __agent_callback_{{ number }}({% for param in params %}{{ param[0].id }} : {{ param[1] }}, {% end %}){% unless around %} : ::Nil{% end %}
         {% for group in [{ifs, "unless"}, {unlesses, "if"}] %}
           {% for condition in group[0] %}
             {{ group[1].id }} (
@@ -113,8 +115,7 @@ module CrystalLLM
                 {% raise "#{hook.id} conditions are method names or -> { } literals, got #{condition}" %}
               {% end %}
             )
-              {% if around %}{{ args[1] }}.call{% end %}
-              return
+              return{% if around %} {{ args[1] }}.call{% end %}
             end
           {% end %}
         {% end %}
@@ -147,7 +148,7 @@ module CrystalLLM
             {% end %}
           \{% end %}
         {% end %}
-        nil
+        {% unless around %}nil{% end %}
       end
 
       {{ @type }}.__declare_callback({{ hook }}) do |__agent_chat, __agent_receivers, __agent_key|
@@ -193,6 +194,8 @@ module CrystalLLM
     #     end
     #
     # When `if:` or `unless:` skips the callback, the tool runs without it.
+    # A method or block that never runs the tool answers the call with what
+    # it returns, as `Chat#around_tool_call` describes.
     # See `Agent::HOOKS`.
     macro around_tool_call(method_name = nil, **conditions, &block)
       __callback("around_tool_call", [{"tool_call", ::CrystalLLM::ToolCall}, {"run", ::Proc(::CrystalLLM::Chat::ToolOutcome)}], true, {{ method_name }}, {{ conditions.double_splat }}) {{ block }}
@@ -238,7 +241,7 @@ module CrystalLLM
       receivers[key] = self
       return if registered
 
-      callbacks.each(&.register(chat, receivers, key))
+      callbacks.each { |callback| chat.agent_callback(key, callback) }
     end
   end
 end

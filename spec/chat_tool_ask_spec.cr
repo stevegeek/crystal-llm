@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/tool_ask_spec.rb @ ruby_llm 2.2.3: the examples
+# ported from spec/ruby_llm/tool_ask_spec.rb @ ruby_llm 2.3.0: the examples
 # that ask through a chat (spec/tool_ask_spec.cr has those that need none,
 # and the Tool-level forms of these). ruby_llm stubs `provider.complete`;
 # these examples script the provider instead. A tool reads what an example
@@ -190,6 +190,59 @@ module ChatToolAskSpec
     end
   end
 
+  class ChangingExpress < Survey
+    def execute
+      "express: #{ask(ChatToolAskSpec.wording).inspect}"
+    end
+  end
+
+  class ChangingSecond < Survey
+    def execute
+      "#{ask("Name?").inspect} likes #{ask(ChatToolAskSpec.wording)}"
+    end
+  end
+
+  class Ship < CrystalLLM::Tool
+    class_property? checked = false
+    description "Ships an order"
+
+    def self.tool_name : String
+      "ship"
+    end
+
+    def execute
+      ask("Use express?", choices: %w[yes no])
+      CrystalLLM::Task.new
+    end
+
+    def resume(task : CrystalLLM::Task, arguments : Hash(String, JSON::Any))
+      return "Shipped" if Ship.checked?
+
+      Ship.checked = true
+      task
+    end
+  end
+
+  class ShipTo < Ship
+    def resume(task : CrystalLLM::Task, arguments : Hash(String, JSON::Any))
+      "Shipped to #{ask("Which address?")}"
+    end
+  end
+
+  class Rounds < Survey
+    def execute
+      CrystalLLM::Task.new(data: {round: 1})
+    end
+
+    def resume(task : CrystalLLM::Task, arguments : Hash(String, JSON::Any))
+      name = ask("Name?")
+      destination = ask(ChatToolAskSpec.wording)
+      return CrystalLLM::Task.new(data: {round: 2}) if task.data["round"] == 1
+
+      "#{name}: #{destination}"
+    end
+  end
+
   class Revisit < Survey
     def execute
       ChatToolAskSpec.visits << "https://example.com/connect?state=#{ChatToolAskSpec.visits.size}"
@@ -255,6 +308,15 @@ describe CrystalLLM::Tool do
     chat.complete
 
     ChatToolAskSpec.result(chat).should eq("No seat chosen")
+  end
+
+  it "closes the call that waits for an answer when the chat is cancelled" do
+    chat = ChatToolAskSpec.asking(ChatToolAskSpec::BookFlight, ChatToolAskSpec.lisbon)
+    chat.cancel
+
+    expect_raises(CrystalLLM::CancelledError) { chat.complete }
+    chat.waiting?.should be_false
+    chat.ask("Never mind").content.should eq("Done")
   end
 
   it "refuses a choice it did not offer" do
@@ -502,6 +564,32 @@ describe CrystalLLM::Tool do
       ChatToolAskSpec.result(chat).to_s.should start_with("No seat chosen")
     end
 
+    it "drops the note of a declined question the tool replaced" do
+      ChatToolAskSpec.wording = "Express?"
+      chat = ChatToolAskSpec.asking(ChatToolAskSpec::ChangingExpress)
+      chat.pending_questions.first.decline("too expensive")
+      ChatToolAskSpec.wording = "Express for free?"
+      chat.complete
+      chat.pending_questions.first.answer("yes")
+      chat.complete
+
+      ChatToolAskSpec.result(chat).should eq(%(express: "yes"))
+    end
+
+    it "keeps the note of a declined question before a changed one" do
+      ChatToolAskSpec.wording = "Color?"
+      chat = ChatToolAskSpec.asking(ChatToolAskSpec::ChangingSecond)
+      chat.pending_questions.first.decline("private")
+      chat.complete
+      chat.pending_questions.first.decline("no idea")
+      ChatToolAskSpec.wording = "Colour?"
+      chat.complete
+      chat.pending_questions.first.answer("green")
+      chat.complete
+
+      ChatToolAskSpec.result(chat).should eq("nil likes green\n\nThe user declined: private")
+    end
+
     it "takes a page to visit as the same question under a new address" do
       chat = ChatToolAskSpec.asking(ChatToolAskSpec::Revisit)
       chat.pending_questions.first.answer
@@ -509,6 +597,52 @@ describe CrystalLLM::Tool do
 
       ChatToolAskSpec.result(chat).should eq("Connected")
     end
+  end
+
+  it "keeps the note of a declined question for the result of the task it goes on to" do
+    ChatToolAskSpec::Ship.checked = false
+    chat = ChatToolAskSpec.asking(ChatToolAskSpec::Ship)
+
+    chat.pending_questions.first.decline("too expensive")
+    3.times { chat.complete }
+
+    ChatToolAskSpec.result(chat).should eq("Shipped\n\nThe user declined: too expensive")
+  end
+
+  it "keeps the note of a declined question when the task it goes on to asks again" do
+    chat = ChatToolAskSpec.asking(ChatToolAskSpec::ShipTo)
+    chat.pending_questions.first.decline("too expensive")
+    2.times { chat.complete }
+
+    chat.pending_questions.map(&.message).should eq(["Which address?"])
+
+    chat.pending_questions.first.answer("Home")
+    chat.complete
+
+    ChatToolAskSpec.result(chat).should eq("Shipped to Home\n\nThe user declined: too expensive")
+  end
+
+  it "matches questions within the current task poll and starts fresh on its next poll" do
+    ChatToolAskSpec.wording = "Where?"
+    chat = ChatToolAskSpec.asking(ChatToolAskSpec::Rounds)
+    chat.complete
+    chat.pending_questions.first.answer("Ada")
+    chat.complete
+    chat.pending_questions.first.decline("private")
+    ChatToolAskSpec.wording = "Which city?"
+    chat.complete
+    chat.pending_questions.map(&.message).should eq(["Which city?"])
+    chat.pending_questions.first.answer("Oslo")
+    chat.complete
+
+    chat.pending_tasks.map(&.data).should eq([{"round" => JSON::Any.new(2_i64)}])
+    chat.complete
+    chat.pending_questions.map(&.message).should eq(["Name?"])
+    chat.pending_questions.first.answer("Ben")
+    chat.complete
+    chat.pending_questions.first.answer("Lima")
+    chat.complete
+    ChatToolAskSpec.result(chat).should eq("Ben: Lima")
   end
 
   it "pauses on a task after its question, and resumes the task" do

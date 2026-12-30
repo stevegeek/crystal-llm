@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_before_request_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_before_request_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm renders these on Anthropic; here they render on OpenAI Chat
 # Completions, so the provider-native content block goes into a message
 # whose content is a list of parts (one with an image), and the tool's

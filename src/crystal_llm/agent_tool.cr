@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/agent_tool.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/agent_tool.rb @ ruby_llm 2.3.0
 module CrystalLLM
   # The Tool an Agent class becomes when it goes wherever tools go, so a
   # model can hand work to it: a subagent. `Agent.to_tool` returns one, and
@@ -16,7 +16,8 @@ module CrystalLLM
   # `task`, everything the agent needs written to stand alone, plus the
   # agent's inputs that `to_tool` was not given. Each call runs a fresh
   # instance of the agent on the task, under the owner of the chat that
-  # called it, and returns the content of its last answer.
+  # called it, and returns the content of its last answer, or the value of
+  # the `Agent.rescue_from` handler that ran.
   #
   # The agent lives only as long as its call, so it has to finish within
   # it. When it stops to wait instead, for an approval, a question, or a
@@ -100,6 +101,11 @@ module CrystalLLM
     # waits for, when it stops to wait instead of answering.
     def execute(task : String, inputs : Tool::Rest)
       chosen = inputs.to_h.select { |name, _| @input_parameters.includes?(name) }
+      missing = @input_parameters.reject { |name| chosen.has_key?(name) }
+      unless missing.empty?
+        return {"error" => "Invalid tool arguments: missing keyword#{"s" if missing.size > 1}: #{missing.join(", ")}"}
+      end
+
       agent = begin
         @run.call(chosen)
       rescue error : Tool::Signature::InvalidArgument
@@ -107,10 +113,14 @@ module CrystalLLM
       end
       owner = Accounting::Usage.owner
       agent.with_owner(owner) unless owner.nil?
-      message = agent.ask(task)
+      answer = begin
+        agent.ask(task)
+      rescue error : Exception
+        return agent.handled_value(error) || raise error
+      end
       raise ConfigurationError.new(stopped(agent)) if agent.waiting?
 
-      message.content
+      answer.content
     end
 
     private def stopped(agent : Agent) : String

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_compaction_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_compaction_spec.rb @ ruby_llm 2.3.0
 # The live "anthropic claude-sonnet-4-6" example runs offline: a local
 # server answers with the response ruby_llm recorded in its cassette (see
 # spec/support/recorded_chat.cr).
@@ -16,6 +16,7 @@ module ChatCompactionSpec
     CrystalLLM::Provider.register(:anthropic, CrystalLLM::Providers::Anthropic)
     CrystalLLM::Provider.register(:openrouter, CrystalLLM::Providers::OpenRouter)
     CrystalLLM::Provider.register(:gemini, CrystalLLM::Providers::Gemini)
+    CrystalLLM::Provider.register(:minimax, CrystalLLM::Providers::MiniMax)
     config.openai_api_key = "test-key"
     config.anthropic_api_key = "test-key"
     config.openrouter_api_key = "test-key"
@@ -23,6 +24,7 @@ module ChatCompactionSpec
     config.azure_api_key = "test-key"
     config.azure_api_base = "https://resource.openai.azure.com"
     config.xai_api_key = "test-key"
+    config.minimax_api_key = "test-key"
   end
 
   def self.render_with_compaction(*, model : String, provider : Symbol, protocol : Symbol? = nil,
@@ -90,7 +92,7 @@ describe CrystalLLM::Chat do
     it "names the portable options when given one it does not have" do
       chat = ChatCompactionSpec.anthropic_chat
 
-      expect_raises(ArgumentError, /:at, :instructions, :pause_after.*:compact_threshold/m) do
+      expect_raises(ArgumentError, /:at, :instructions, :pause_after, :model.*:compact_threshold/m) do
         chat.with_compaction(compact_threshold: 50_000)
       end
     end
@@ -149,10 +151,32 @@ describe CrystalLLM::Chat do
         %([{"type": "compaction", "compact_threshold": 200000}])))
     end
 
-    it "maps to the context-compression plugin on OpenRouter" do
+    it "sends nothing on Anthropic dialects that ignore context_management" do
+      payload = ChatCompactionSpec.render_with_compaction(model: "MiniMax-M2.5", provider: :minimax, at: 50_000)
+
+      payload.has_key?("context_management").should be_false
+    end
+
+    it "sends nothing on OpenRouter, where CrystalLLM writes the summary" do
       payload = ChatCompactionSpec.render_with_compaction(model: "claude-haiku-4-5", provider: :openrouter)
 
-      payload["plugins"].should eq(ChatCompactionSpec.json(%([{"id": "context-compression"}])))
+      payload.has_key?("plugins").should be_false
+    end
+
+    it "sends nothing to OpenAI when the summary has instructions OpenAI cannot take" do
+      payload = ChatCompactionSpec.render_with_compaction(model: "gpt-5.6-luna", provider: :openai,
+        protocol: :responses, at: 200_000, instructions: "Keep every decision.")
+
+      payload.has_key?("context_management").should be_false
+    end
+
+    it "sends nothing to Anthropic when another model writes the summary" do
+      payload = ChatCompactionSpec.anthropic_chat
+        .with_compaction(at: 50_000, model: "gpt-5.6-luna")
+        .ask_later("Hello")
+        .render
+
+      payload.has_key?("context_management").should be_false
     end
 
     it "drops compaction for providers that manage context themselves" do
@@ -213,6 +237,41 @@ describe CrystalLLM::Chat do
     end
   end
 
+  # Anthropic compacts on its own unless model: is given; naming the chat's
+  # own model has CrystalLLM write the summary, in place.
+  {
+    {"claude-haiku-4-5", "anthropic", nil, "claude-haiku-4-5"},
+    {"gemini-2.5-flash", "gemini", nil, nil},
+    {"amazon.nova-2-lite-v1:0", "bedrock", nil, nil},
+    {"gpt-5.6-luna", "openai", "chat_completions", nil},
+  }.each do |(model, provider, protocol, summarizer)|
+    describe "summaries CrystalLLM writes on #{model} (#{provider})" do
+      it "summarizes the earlier turns in place after an answer and answers from the summary" do
+        cassette = "chat_summaries_rubyllm_writes_on_#{model.gsub(/[.:]/, "_")}_#{provider}_summarizes_the_earlier_" \
+                   "turns_in_place_after_an_answer_and_answers_from_the_summary"
+        RecordedChat.with_provider(provider, cassette) do |requests|
+          chat = CrystalLLM.chat(model: model, provider: provider, protocol: protocol)
+          summarizer ? chat.with_compaction(at: 20, model: summarizer) : chat.with_compaction(at: 20)
+          chat.add_message(role: :user, content: "The project codename is Thimble. We write it in Ruby.")
+          chat.add_message(role: :assistant, content: "Noted: Thimble, written in Ruby.")
+
+          chat.ask("Which database should a small Ruby web app start with? Answer in one sentence.")
+          summary = chat.messages.last
+
+          summary.compaction?.should be_true
+          summary.content.to_s.should contain("Thimble")
+          summary.tokens.input.not_nil!.should be > 0
+
+          answer = chat.ask("What is the project codename? Answer with one word.")
+
+          answer.content.to_s.should contain("Thimble")
+          chat.messages.count(&.compaction?).should eq(1)
+          ChatCompactionSpec.same_requests(cassette, requests)
+        end
+      end
+    end
+  end
+
   describe "request headers" do
     it "asks Anthropic for the compaction beta" do
       headers = ChatCompactionSpec.anthropic.apply_compaction_headers({} of String => String,
@@ -222,10 +281,10 @@ describe CrystalLLM::Chat do
     end
 
     it "keeps betas another feature already asked for" do
-      headers = ChatCompactionSpec.anthropic.apply_compaction_headers({"anthropic-beta" => "mcp-client-2025-11-20"},
+      headers = ChatCompactionSpec.anthropic.apply_compaction_headers({"anthropic-beta" => "mcp-client-2026-11-21"},
         {} of String => JSON::Any)
 
-      headers["anthropic-beta"].should eq("mcp-client-2025-11-20,compact-2026-01-12")
+      headers["anthropic-beta"].should eq("mcp-client-2026-11-21,compact-2026-01-12")
     end
 
     it "asks for the beta once when it is already there" do

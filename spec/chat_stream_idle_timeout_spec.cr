@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_stream_idle_timeout_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_stream_idle_timeout_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm streams from Anthropic against a raw local server; these examples
 # stream from the fake provider against a local server, with timeouts scaled
 # down (an idle timeout of 0.3 seconds, a request timeout of 1 second) so the

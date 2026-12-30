@@ -1,19 +1,25 @@
-# ported from lib/ruby_llm/chat.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/chat.rb @ ruby_llm 2.3.0
+require "big"
 require "json"
 require "./chat/agent_run"
+require "./chat/background_calls"
 require "./chat/code_tools"
+require "./chat/compaction"
 require "./chat/context_budget"
 require "./chat/file_references"
 require "./chat/message_queue"
+require "./chat/output_validation"
 require "./chat/ownership"
 require "./chat/rescuable"
 require "./chat/run"
+require "./chat/timing"
 require "./chat/tool_call_ids"
 require "./chat/tool_call_state"
 require "./chat/tool_concurrency"
 require "./chat/tool_search"
 require "./chat/tool_sequences"
 require "./support/spell_checker"
+require "./tools/wait"
 
 module CrystalLLM
   # A Chat is a conversation with an AI model. It holds the messages
@@ -49,6 +55,10 @@ module CrystalLLM
   #   run.call }`, `around_join { |queued, join| join.call }`.
   # - `with_tool_options` takes keywords, so an unknown option does not
   #   compile (ruby_llm raises ArgumentError).
+  # - `with_schema` takes a JSON Schema in braces, not as bare keywords.
+  # - A tool call past its timeout stops where it next checks for a
+  #   cancellation, since Crystal cannot raise in a running fiber. The chat
+  #   goes on without a call that never checks (`Tool.timeout`).
   # - The modules ruby_llm prepends (`AgentRun`, `Rescuable`, `Ownership`)
   #   are included, and each operation runs inside their wrappers.
   class Chat
@@ -59,15 +69,20 @@ module CrystalLLM
     include CodeTools
     include ToolSearch
     include ToolSequences
+    include BackgroundCalls
+    include OutputValidation
     include AgentRun
     include Rescuable
     include Ownership
 
     # The provider-neutral options `with_compaction` accepts.
-    COMPACTION_OPTIONS = %w[at instructions pause_after]
+    COMPACTION_OPTIONS = %w[at instructions pause_after model]
 
     private THINKING_OPTIONS  = %w[effort budget display]
     private TOOL_CHOICE_MODES = %w[auto none required]
+
+    # How long a tool call past its timeout gets to stop at a checkpoint.
+    private TIMEOUT_GRACE = 0.2.seconds
 
     private UNFINISHED_TOOL_RESULT = %({"error":"The tool call did not finish."})
 
@@ -84,7 +99,15 @@ module CrystalLLM
 
     # What running a tool call comes to: its result, or `PAUSED`. A Task the
     # tool returned pauses the call, so it is never an outcome.
-    alias ToolOutcome = Tool::Content | Tool::Halt | Paused
+    alias ToolOutcome = Tool::Content | Tool::Halt | Tool::BackgroundResult | Paused
+
+    # Whether a message with *role* and *finish_reason* may be a placeholder
+    # a stopped run left, before what it carries is read.
+    #
+    # :nodoc:
+    def self.placeholder_shape?(role : String, finish_reason : String?) : Bool
+      role == "assistant" && finish_reason.nil?
+    end
 
     # Marks an option of `with_tool_options` that was not given.
     #
@@ -120,11 +143,18 @@ module CrystalLLM
     #
     # :nodoc:
     class Callbacks
+      # Runs an `around_tool_call` block. It returns how to read what the
+      # block returned, since that only answers a call whose tool never ran.
+      alias AroundToolCall = Proc(ToolCall, Proc(ToolOutcome), Proc(ToolOutcome?))
+
+      HOOKS = %w[before_message after_message around_join before_tool_call around_tool_call after_tool_result
+        after_tool_progress after_file_write before_fallback after_fallback before_request unsupported_attachment]
+
       getter before_message = [] of Proc(Nil)
       getter after_message = [] of Proc(Message, Nil)
       getter around_join = [] of Proc(QueuedMessage, Join, Nil)
       getter before_tool_call = [] of Proc(ToolCall, Nil)
-      getter around_tool_call = [] of Proc(ToolCall, Proc(ToolOutcome), Nil)
+      getter around_tool_call = [] of AroundToolCall
       getter after_tool_result = [] of Proc(Tool::Content, Nil)
       getter after_tool_progress = [] of Proc(ToolCall, Progress, Nil)
       getter after_file_write = [] of Proc(StoredFile, Nil)
@@ -135,39 +165,42 @@ module CrystalLLM
 
       def dup : Callbacks
         copy = Callbacks.new
-        copy.before_message.concat(before_message)
-        copy.after_message.concat(after_message)
-        copy.around_join.concat(around_join)
-        copy.before_tool_call.concat(before_tool_call)
-        copy.around_tool_call.concat(around_tool_call)
-        copy.after_tool_result.concat(after_tool_result)
-        copy.after_tool_progress.concat(after_tool_progress)
-        copy.after_file_write.concat(after_file_write)
-        copy.before_fallback.concat(before_fallback)
-        copy.after_fallback.concat(after_fallback)
-        copy.before_request.concat(before_request)
-        copy.unsupported_attachment.concat(unsupported_attachment)
+        {% for hook in HOOKS %}
+          copy.{{ hook.id }}.concat({{ hook.id }})
+        {% end %}
         copy
       end
 
-      # Adds the `after_message` and `before_fallback` blocks of *scope*, the
-      # kinds `Chat#scoped_callbacks` takes.
-      def add(scope : Callbacks) : Nil
-        after_message.concat(scope.after_message)
-        before_fallback.concat(scope.before_fallback)
+      # What tells the blocks of *hook* apart: a block that closes over
+      # something has closure data of its own.
+      def closures(hook : String) : Array(Void*)
+        {% begin %}
+          case hook
+            {% for name in HOOKS %}
+              when {{ name }} then {{ name.id }}.map(&.closure_data)
+            {% end %}
+          else raise ArgumentError.new("Unknown callback: #{hook}")
+          end
+        {% end %}
       end
 
-      # Takes the blocks of *scope* out again.
-      def remove(scope : Callbacks) : Nil
-        after_message.reject! { |block| scope.after_message.includes?(block) }
-        before_fallback.reject! { |block| scope.before_fallback.includes?(block) }
+      # Puts the last block of *hook* in place of the one at *index*.
+      def move_last(hook : String, index : Int32) : Nil
+        {% for name in HOOKS %}
+          if hook == {{ name }}
+            block = {{ name.id }}.pop
+            {{ name.id }}[index] = block
+          end
+        {% end %}
       end
 
-      # A copy without the blocks of *scopes*.
-      def without(scopes : Array(Callbacks)) : Callbacks
-        copy = dup
-        scopes.each { |scope| copy.remove(scope) }
-        copy
+      # Takes each of *blocks*, given by hook, out once.
+      def remove(blocks : Array({String, Void*, Void*})) : Nil
+        {% for name in HOOKS %}
+          {{ name.id }}.reject! do |block|
+            blocks.includes?({ {{ name }}, block.pointer, block.closure_data })
+          end
+        {% end %}
       end
     end
 
@@ -270,6 +303,16 @@ module CrystalLLM
     @tool_call_cap : Int32?
     @tool_workers : Int32?
     @tool_rounds : Int32?
+    @tool_cost : Int32 | Float64 | Nil
+    @tool_timeout : Int32 | Float64 | Nil
+    @turn_rounds = 0
+    @turn_usage_start = 0
+    @scoped_callbacks = [] of {String, Void*, Void*}
+    @callback_error : Exception? = nil
+    @generated_response : Message? = nil
+    @provider_refusal : ContextLengthExceededError? = nil
+    @compacting = false
+    @compaction_warned = false
     @concurrency_chosen = false
     @context_budget_chosen = false
     @context_budget_warned = false
@@ -278,7 +321,6 @@ module CrystalLLM
     @cancelled = false
     @stand_ins : Array(Fallback)?
     @callbacks : Callbacks
-    @scoped_callbacks = [] of Callbacks
     @attachment_replacements : Hash(Attachment, Attachment?)
     @run : Run
     @tool_call_state : ToolCallState
@@ -288,13 +330,13 @@ module CrystalLLM
     @code_execution_tool : CodeExecution? = nil
     @skill_loader : Skill::Loader? = nil
 
-    # Returns the `choice`, `calls`, `concurrency`, `workers`, and `rounds`
-    # set with `with_tool_options`, with nil for anything left at the
-    # default.
+    # Returns the `choice`, `calls`, `concurrency`, `workers`, `rounds`,
+    # `cost`, and `timeout` set with `with_tool_options`, with nil for
+    # anything left at the default.
     def tool_options : NamedTuple(choice: String?, calls: String | Int32 | Nil, concurrency: String?,
-      workers: Int32?, rounds: Int32?)
+      workers: Int32?, rounds: Int32?, cost: Int32 | Float64 | Nil, timeout: Int32 | Float64 | Nil)
       {choice: tool_choice, calls: tool_prefs["calls"]?.try(&.as_s?) || @tool_call_cap, concurrency: concurrency,
-       workers: @tool_workers, rounds: @tool_rounds}
+       workers: @tool_workers, rounds: @tool_rounds, cost: @tool_cost, timeout: @tool_timeout}
     end
 
     # Creates a chat with *model*, or with the configured default model when
@@ -388,11 +430,13 @@ module CrystalLLM
       @provider_tools = @provider_tools.map { |entry| Support::Utils.deep_dup(entry) }
       @provider_options = Support::Utils.deep_dup(@provider_options)
       @fallbacks = @fallbacks.dup
-      @callbacks = @callbacks.without(@scoped_callbacks)
-      @scoped_callbacks = [] of Callbacks
+      @callbacks = @callbacks.dup
+      @callbacks.remove(@scoped_callbacks)
+      @scoped_callbacks = [] of {String, Void*, Void*}
       @skills = @skills.dup
       @skill_loader = build_skill_loader
-      @tool_search_tool = nil
+      @local_tool_search = nil
+      @wait_tool = nil
       options = @code_execution
       with_code_execution(options) if options.is_a?(CodeExecution::Options)
       if references = @file_references
@@ -401,6 +445,7 @@ module CrystalLLM
       queue = source.message_queue
       @message_queue = queue.is_a?(MessageQueue) ? build_message_queue(queue.to_a) : queue
       @cancelled = false
+      @background_polled = false
       copy_rescuable_state
     end
 
@@ -466,6 +511,7 @@ module CrystalLLM
     def ask_later(message : String | MCP::Prompt | Nil = nil, *, with attachments = nil) : self
       owned do
         rescued_chat do
+          end_waits_for_person
           raise_if_pending_tool_calls!
           raise_if_prompt_attachments!(message, attachments)
           take_queued_messages
@@ -578,37 +624,36 @@ module CrystalLLM
 
     # Runs the loop like `complete`. With `steering_only: true` the loop
     # goes on with the turn that is running, so messages queued with
-    # `steer: false` stay queued.
+    # `steer: false` stay queued. With `recount: false` the *rounds* and
+    # *cost* limits keep counting from the run before, for a record that
+    # goes on with the same `complete`.
     #
     # :nodoc:
-    def continue_turn(*, steering_only : Bool = true, on_chunk : Protocol::ChunkHandler? = nil) : Message?
-      rounds = 0
-      stalled = false
-      within_run do
-        until settled?(steering_only) || waiting?
-          boundary = pending_tool_response.nil?
-          raise_if_tool_rounds_spent!(rounds) if boundary
-          move = advance(steering_only: steering_only, on_chunk: on_chunk)
-          break if placeholder?(move)
-
-          rounds += 1 if boundary && pending_tool_response
-          stalled = stalled_round?(stalled, generated: boundary, move: move)
-          steering_only ||= boundary
-        end
+    def continue_turn(*, steering_only : Bool = true, recount : Bool = true,
+                      on_chunk : Protocol::ChunkHandler? = nil) : Message?
+      if recount
+        @turn_rounds = 0
+        @turn_usage_start = usage_entries.size
       end
+      previous = last_conversation_message
+      paused = within_run do
+        paused_on(compact_when_due(before_answer: true)) ||
+          answer_with_steering(steering_only, on_chunk) || answer_until_valid(previous, on_chunk)
+      end
+      stop_waiting
       @cancelled = false
-      turn_result
+      paused || turn_result
     end
 
     # Returns whether the chat has no pending response or tool execution:
     # nothing is staged, the model answered without requesting tools, or a
-    # tool ended the turn with `Tool#halt` once its round finished, and no
-    # queued message steers the turn. Messages queued with `steer: false`
-    # don't count, so the chat is complete while they wait for the next
-    # `complete`.
+    # tool ended the turn with `Tool#halt` once its round finished, no
+    # queued message steers the turn, and no call to a `Tool.background`
+    # tool still runs. Messages queued with `steer: false` don't count, so
+    # the chat is complete while they wait for the next `complete`.
     @[Raises]
     def complete? : Bool
-      settled?(true)
+      settled?(true) && background_calls.empty?
     end
 
     # Adds *message* to the queue: a user message that waits outside the
@@ -696,7 +741,7 @@ module CrystalLLM
     # :nodoc:
     def run_around_join(queued : QueuedMessage, &add : Hash(String, JSON::Any) -> Message?) : Message?
       joined = nil.as(Message?)
-      size = messages.size
+      earlier = messages.dup
       begin
         chain = Proc(Hash(String, JSON::Any), Nil).new do |attributes|
           joined ||= add.call(attributes)
@@ -716,7 +761,7 @@ module CrystalLLM
         chain.call({} of String => JSON::Any)
         joined
       rescue error : Exception
-        @messages.delete_at(size..) if @messages.size > size
+        @messages.select! { |message| earlier.any?(&.same?(message)) }
         raise error
       end
     end
@@ -735,40 +780,54 @@ module CrystalLLM
     #
     #     chat.approve(tool_call, remember: true)
     #
-    # Approving a call that already has a result remembers nothing.
+    # With *arguments*, the tool runs with that Hash in place of the
+    # arguments the model gave, and the call's result tells the model which
+    # arguments were approved. The model's call stays as it made it.
+    #
+    #     chat.approve(tool_call, arguments: tool_call.arguments.merge({"amount" => JSON::Any.new(50)}))
+    #
+    # Approving a call that already has a result remembers nothing and
+    # changes no arguments. Approving again without *arguments* runs the
+    # model's, unless the call already started: it keeps the arguments it
+    # started with.
     #
     # A `run_code` call that asks for another sandbox is approved one call
     # at a time: passing `remember: true` for it raises ArgumentError, and
     # the approval never applies to another call. Raises ArgumentError for
-    # a Question that is not an approval.
-    def approve(question : Question | ToolCall | String, *, remember : Bool = false,
-                arguments : Hash(String, JSON::Any)? = nil) : self
-      if nested = program_approval(question)
-        return approve_program_call(question, nested, remember: remember, arguments: arguments)
-      end
+    # a Question that is not an approval, and for *arguments* on a
+    # `ToolCall#remote?` call, which the provider runs as the model gave it.
+    def approve(question : Question | ToolCall | String, *, remember : Bool = false, arguments = nil) : self
+      given = ToolCallState.arguments_hash(arguments)
+      nested = program_approval(question)
+      return approve_program_call(question, nested, remember: remember, arguments: given) if nested
 
-      raise ArgumentError.new("Only a call made from code takes other arguments") if arguments
       call = Question.decided_call(question, "answer")
       raise ArgumentError.new("This approval has no tool call.") if call.nil?
 
       name = remember ? remembered_tool_identity(call) : nil
+      given = approvable_arguments(call, given)
       record_tool_call_decision(call, true)
-      @tool_call_state.remember(name) if name && !tool_call_answered?(call)
+      return self if tool_call_answered?(call)
+
+      @tool_call_state.remember(name) if name
+      record_approved_arguments(call, given)
+      question.respond(Question::ACCEPTED) if question.is_a?(Question)
       self
     end
 
     # Returns whether the conversation can't continue until something
     # outside it happens: every remaining pending tool call waits on an
-    # answer to a question or a run in another process. `complete` stops
-    # here, and `pending_questions` tells what it waits on. Stop a loop you
-    # drive with `step` here too:
+    # answer to a question, a Task, or a run in another process, or the
+    # model answered while a call to a `Tool.background` tool runs.
+    # `complete` stops here, and `pending_questions` and `pending_tasks`
+    # tell what it waits on. Stop a loop you drive with `step` here too:
     #
     #     until chat.complete? || chat.waiting?
     #       chat.step
     #     end
     def waiting? : Bool
       response = pending_tool_response
-      return false unless response
+      return background_waiting? unless response
 
       pending = pending_tool_calls(response)
       !pending.empty? && pending.all? do |tool_call|
@@ -796,12 +855,10 @@ module CrystalLLM
     # Consults each pending tool's approval resolver when one is declared,
     # so resolvers must be idempotent reads.
     def pending_questions : Array(Question)
-      response = pending_tool_response
-      return [] of Question unless response
-
+      pending = pending_tool_response.try { |response| pending_tool_calls(response).values } || [] of ToolCall
       questions = [] of Question
-      pending_tool_calls(response).each do |tool_call|
-        if approval_pending?(tool_call)
+      in_call_order(background_calls + pending).each do |tool_call|
+        if pending.any?(&.same?(tool_call)) && approval_pending?(tool_call)
           questions << Question.approval(tool_call, chat: self)
         else
           questions.concat(unanswered_questions(tool_call))
@@ -869,15 +926,21 @@ module CrystalLLM
       self
     end
 
+    # Returns whether the message being recorded holds compacted context,
+    # so a record made for it before it arrives can be marked as one.
+    #
+    # :nodoc:
+    def compacting? : Bool
+      @compacting
+    end
+
     # Returns the ids among *tool_call_ids* of the calls a person declined.
     #
     # :nodoc:
-    def denied_tool_call_ids(tool_call_ids : Enumerable(String)) : Array(String)
+    def denied_tool_call_ids(tool_call_ids : Enumerable(String?)) : Array(String?)
       wanted = tool_call_ids.to_set
-      messages.flat_map(&.tool_calls.to_a).compact_map do |call|
-        id = call.id
-        id if id && wanted.includes?(id) && @tool_call_state.denied?(call)
-      end
+      calls = messages.flat_map { |message| message.tool_calls.values.select { |call| wanted.includes?(call.id) } }
+      @tool_call_state.denied_ids(calls)
     end
 
     # Returns whether *tool_call* requires approval and has no recorded
@@ -889,13 +952,14 @@ module CrystalLLM
       return approval_decision(nil, tool_call).nil? if tool_call.remote?
 
       tool = tool_for(tool_call)
-      return false unless tool && tool.requires_approval?(tool_call)
+      return false unless tool && tool.requires_approval?(effective_tool_call(tool_call))
 
       approval_decision(tool, tool_call).nil?
     end
 
     # Returns the Task objects that tool calls wait on, as they were when the
-    # chat last checked, with an MCP::Task for each MCP tool call.
+    # chat last checked, with an MCP::Task for each MCP tool call, and the
+    # tasks of calls that run in the background (see `Tool.background`).
     # `Task#refresh` checks on one without resuming the chat; `complete`
     # resumes every call with `Tool#resume`.
     #
@@ -912,15 +976,7 @@ module CrystalLLM
     #     sleep (chat.pending_tasks.first.poll_interval || 1).seconds
     #     chat.complete
     def pending_tasks : Array(Task)
-      response = pending_tool_response
-      return [] of Task unless response
-
-      tasks = [] of Task
-      pending_tool_calls(response).each do |tool_call|
-        state = tool_call_input(tool_call)
-        tasks << task_for(tool_call, state) if state && state.has_key?("task") && !unanswered?(state)
-      end
-      tasks
+      (pending_task_states + background_task_states).map { |tool_call, state| task_for(tool_call, state) }
     end
 
     # Cancels the current in-flight chat operation. Every cancellation
@@ -929,7 +985,9 @@ module CrystalLLM
     # the chat can be reused. Tool calls left without a result are closed as
     # unfinished, so the next `ask` can go on and no tool runs twice. A tool
     # that already returned keeps its result. The text a cancelled stream
-    # showed stays as a reply that is `Message#cancelled?`.
+    # showed stays as a reply that is `Message#cancelled?`. A chat that a
+    # running tool uses, such as its agent's, stops at its next checkpoint
+    # too.
     def cancel : self
       @cancelled = true
       self
@@ -955,10 +1013,11 @@ module CrystalLLM
     def with_instructions(instructions : String?, *, append : Bool = false, cache_until_here = false) : self
       boundary = cache_until_here == false ? nil : Message.cache_boundary_options(cache_until_here)
       @messages.reject! { |message| message.role == "system" } unless append
-      unless instructions.nil?
-        @messages << Message.new(role: :system, content: instructions)
-        @messages.last.cache_until_here(**boundary) if boundary
-      end
+      return self if instructions.nil?
+
+      message = Message.new(role: :system, content: instructions)
+      message.cache_until_here(**boundary) if boundary
+      @messages.insert(unfinished?(@messages.last?) ? -2 : -1, message)
       self
     end
 
@@ -978,7 +1037,7 @@ module CrystalLLM
     #
     # A namespaced tool is registered under its namespace and name joined,
     # as in "crm_customer_lookup". Raises ArgumentError when that key
-    # belongs to another tool.
+    # belongs to another tool, or when a tool's `tool_name` is empty.
     #
     # To replace the registered tools, clear them first:
     #
@@ -1023,6 +1082,7 @@ module CrystalLLM
       @skill_loader.try { |loader| built_in << loader if skills.any? }
       built_in.concat(@file_tools)
       tool_search_tool.try { |tool| built_in << tool }
+      wait_tool.try { |tool| built_in << tool }
       (built_in + mcp.reachable_tools).each do |tool|
         next if hidden_from_model?(tool)
 
@@ -1144,15 +1204,30 @@ module CrystalLLM
     # calls each holds. It is off by default. Once the last round's results
     # are saved, `complete` raises ToolRoundLimitError instead of asking the
     # model again, and another `complete` continues with a fresh count, as
-    # does a pause for a person. `step` is not limited. An omitted option is
-    # left unchanged; passing nil explicitly resets that option
-    # (`concurrency: nil` returns to the configured default, `rounds: nil`
-    # and `workers: nil` remove the limit). Returns `self`.
+    # does a pause for a person. `step` is not limited. *cost* limits what
+    # one `complete` may spend, in US dollars, as `cost` counts it: every
+    # provider attempt of the turn, fallbacks and compaction summaries
+    # included. It is off by default. Once the turn has spent that much,
+    # `complete` raises CostLimitError before asking the model again, as
+    # *rounds* does, and so it does once the turn's cost is unknown, because
+    # a model has no price. A failed attempt whose cost is unknown, such as
+    # a request that timed out, is left out of the sum, so a retry or a
+    # fallback goes on. The request that crosses the limit still finishes,
+    # so a turn can spend more than it. *timeout* limits how many seconds
+    # each local tool call may run, for tools that declare no `Tool.timeout`
+    # of their own. A call past it is stopped and answered with an error
+    # result, as `Tool.timeout` describes. It is off by default. An omitted
+    # option is left unchanged; passing nil explicitly resets that option
+    # (`concurrency: nil` returns to the configured default, and `nil` for
+    # *rounds*, *workers*, *cost*, or *timeout* removes the limit). Returns
+    # `self`.
     #
     #     chat.with_tools(Weather, Search).with_tool_options(choice: :required)
     #     chat.with_tool_options(calls: :one, concurrency: :fibers)
     #     chat.with_tool_options(concurrency: true, workers: 4)
     #     chat.with_tool_options(rounds: 25, calls: 50)
+    #     chat.with_tool_options(cost: 0.50)
+    #     chat.with_tool_options(timeout: 30)
     #     chat.with_tool_options(choice: nil)
     #
     # A tool choice is a String, as ruby_llm's is a Symbol: a tool named
@@ -1162,12 +1237,16 @@ module CrystalLLM
                           calls : String | Symbol | Int | Nil | Omitted = Omitted.new,
                           concurrency : Bool | String | Symbol | Nil | Omitted = Omitted.new,
                           workers : Int | Nil | Omitted = Omitted.new,
-                          rounds : Int | Nil | Omitted = Omitted.new) : self
+                          rounds : Int | Nil | Omitted = Omitted.new,
+                          cost : Number | Nil | Omitted = Omitted.new,
+                          timeout : Number | Nil | Omitted = Omitted.new) : self
       apply_tool_choice(choice) unless choice.is_a?(Omitted)
       apply_tool_calls(calls) unless calls.is_a?(Omitted)
       apply_tool_concurrency(concurrency) unless concurrency.is_a?(Omitted)
       @tool_workers = normalize_limit("workers", workers) unless workers.is_a?(Omitted)
       @tool_rounds = normalize_limit("rounds", rounds) unless rounds.is_a?(Omitted)
+      @tool_cost = normalize_cost_limit(cost) unless cost.is_a?(Omitted)
+      @tool_timeout = normalize_tool_timeout(timeout) unless timeout.is_a?(Omitted)
       self
     end
 
@@ -1202,14 +1281,19 @@ module CrystalLLM
     # narrowed by name misses some, and an *on* that adds an error should
     # add it to the default list. Cancelling the chat never triggers a
     # fallback, and neither does another process taking over a persisted
-    # chat or an error your streaming block raises. Pass nil to remove all
-    # fallbacks and restore the default error classes. Returns `self`.
+    # chat or an error your streaming block or a message or fallback
+    # callback raises. Nor does any error raised once the reply is in the
+    # transcript, such as one from an instrumentation subscriber. Pass nil
+    # to remove all fallbacks and restore the default error classes. Returns
+    # `self`.
     #
     # While a fallback is left, a timeout, a failed connection, or a retry
     # wait longer than two seconds moves on to it at once instead of
     # retrying the same model. A fallback that took over answers the rest
     # of that `complete`, including its tool rounds; the next one starts on
-    # the chat's own model.
+    # the chat's own model. A fallback CrystalLLM can't use is skipped: an
+    # unknown model, a provider without its configuration, or a model
+    # CrystalLLM can't turn `with_thinking` on or off for.
     #
     #     chat.with_fallbacks("gpt-4.1-mini", "claude-haiku-4-5")
     #     chat.with_fallbacks(nil)
@@ -1359,30 +1443,68 @@ module CrystalLLM
       with_caching(options)
     end
 
-    # Enables provider-side context compaction, so a long conversation keeps
-    # going instead of overflowing the context window. The provider
-    # condenses the earlier turns itself and returns a block that CrystalLLM
-    # replays on later requests. With no arguments the provider's own
-    # defaults apply. The options are provider-neutral:
+    # Enables context compaction, so a long conversation keeps going
+    # instead of overflowing the context window: the earlier turns are
+    # condensed into a summary that stands in for them in every later
+    # request. `messages` keeps every message. The options mean the same on
+    # every provider:
     #
-    # - *at*: the input-token count that triggers compaction.
-    # - *instructions*: a custom prompt for the summary the provider writes.
+    # - *at*: the input-token count that triggers compaction. Without it,
+    #   the provider's own default, or where CrystalLLM writes the summary,
+    #   the lowest of 60% of the model's context window, the prompt size
+    #   where its price for long prompts starts, and 400,000 tokens. Pass it
+    #   for a model the registry has no window for, or the chat never
+    #   compacts (CrystalLLM logs a warning once).
+    # - *instructions*: a custom prompt for the summary.
     # - *pause_after*: end the turn once compaction runs, instead of
     #   continuing straight into the answer.
+    # - *model*: the model that writes the summary, a model id or a Model
+    #   from the registry, billed at its own price. Without it, the chat's
+    #   model.
     #
-    # Each provider applies the options it supports. Unsupported options
-    # are ignored with a debug log. Pass false to disable; passing nil
-    # raises ArgumentError. Returns `self`.
+    # Where the provider compacts on its own with every option given
+    # (Anthropic, and OpenAI or Azure with no more than *at*), the request
+    # asks it to. Elsewhere CrystalLLM writes the summary itself: once a
+    # turn's last response measured *at* input tokens or more, it keeps the
+    # latest whole turns that fit 15% of *at*, always at least the latest
+    # one, summarizes the turns before them, and adds the summary to
+    # `messages` as an assistant message, whose `Message#compaction?` is
+    # true. The summary covers enough that the next request lands near half
+    # of *at*, and the next compaction waits until the conversation has
+    # grown by a quarter of *at* since. Between the tool rounds of a long
+    # turn it first leaves out results the model already answered from, with
+    # no summary, and summarizes the turns before the running one only when
+    # that is not enough. Unless *model* names another model than the
+    # chat's, the summary is asked for at the end of the request the chat
+    # would send next, so it reads the provider's prompt cache; a reply that
+    # calls a tool, has no text, or fails is written again from a
+    # transcript, as it always is for another *model* and after a refusal as
+    # too long. Its request is streamed, its output capped at 8,192 tokens
+    # or a quarter of a smaller summary model's window, and it goes through
+    # the usage ledger like any other. A transcript is cut to fit the
+    # summary model's window. A summary that doesn't finish, or that would
+    # cover turns none of which fit that window, is never stored. A
+    # compaction that fails is logged and instrumented, never raised: the
+    # turn has its answer, and the next one tries again. A turn compacts
+    # before its answer when the previous measured response reached *at* and
+    # there are turns older than the ones kept; cancelling that summary
+    # stops the turn, as a cancel during the answer does. A request the
+    # provider refuses as too long (ContextLengthExceededError) is sent once
+    # more after everything before the latest turn is summarized, and the
+    # first refusal raises when that can't help.
+    #
+    # Pass false to disable; passing nil raises ArgumentError. Raises
+    # ModelNotFoundError for a *model* the registry doesn't have. Returns
+    # `self`.
     #
     #     chat.with_compaction
     #     chat.with_compaction(at: 50_000)
     #     chat.with_compaction(at: 100_000, instructions: "Keep every decision.")
+    #     chat.with_compaction(at: 100_000, model: "gemini-3.5-flash-lite")
     #     chat.with_compaction(false)
     #
-    # What a provider does when the threshold is crossed differs. Anthropic
-    # and OpenAI summarize the compacted span into an opaque block that
-    # replaces it; OpenRouter drops messages from the middle of the
-    # conversation instead, and has no threshold of its own.
+    # A Model given as *model* is kept in `compaction` as the Hash of its
+    # "id" and "provider".
     def with_compaction(enabled : Bool? = true) : self
       raise ArgumentError.new("with_compaction accepts true, false, or compaction options") if enabled.nil?
 
@@ -1503,14 +1625,14 @@ module CrystalLLM
     end
 
     private def build_code_execution_tool(options : CodeExecution::Options) : CodeExecution
-      written = ->(file : StoredFile) { @callbacks.after_file_write.each(&.call(file)); nil }
+      written = ->(file : StoredFile) { run_callbacks { @callbacks.after_file_write.each(&.call(file)) }; nil }
       CodeExecution.new(
         sandbox: options.sandbox,
         attachments: -> { messages.flat_map(&.attachments) },
         file_store: -> { file_store },
         attached_files: -> { @file_references.try(&.attached_files(messages)) || [] of StoredFile },
         written: written,
-        skills: -> { skills.to_h { |skill| {Skill::Loader.mount_path(skill), skill.path} } },
+        skills: -> { mounted_skills },
         chat: self,
         config: -> { @config },
         package_cache_dir: @config.package_cache_dir,
@@ -1608,7 +1730,7 @@ module CrystalLLM
       FileReferences.validate(store, inline_limit: inline_limit, tools: tools) unless store.nil?
       resolved = store.nil? ? nil : FileReferences.resolve(store)
       @file_references.try(&.forget(@attachment_replacements))
-      written = ->(file : StoredFile) { @callbacks.after_file_write.each(&.call(file)); nil }
+      written = ->(file : StoredFile) { run_callbacks { @callbacks.after_file_write.each(&.call(file)) }; nil }
       @file_references = resolved && FileReferences.new(store: resolved, inline_limit: inline_limit, tools: tools,
         config: -> { @config }, written: written)
       @file_tools = build_file_tools(written)
@@ -1687,7 +1809,8 @@ module CrystalLLM
     # Sets extra HTTP headers sent with completion requests, replacing any
     # previously set headers; nil clears them. Returns `self`. The
     # provider's own headers, such as authentication and API version
-    # headers, win over a header of the same name set here.
+    # headers, win over a header of the same name set here, and a header set
+    # here wins over the same one in `Configuration#request_headers`.
     #
     #     chat.with_headers({"anthropic-beta" => "fine-grained-tool-streaming-2025-05-14"})
     def with_headers(headers : Hash | NamedTuple | Nil) : self
@@ -1710,27 +1833,55 @@ module CrystalLLM
     #     response = chat.ask("Generate a person named Alice who is 30 years old")
     #     response.parsed # => {"name" => "Alice", "age" => 30}
     #
+    # Pass *validate* a Proc, or an object with a `call`, to check each
+    # answer beyond what the schema can express. It receives the parsed
+    # answer, a `JSON::Any`, and returns its errors: a String, an Array of
+    # Strings, an object with `full_messages`, or nil or an empty Array when
+    # the answer is valid. An answer that fails stays in the conversation, a
+    # user message lists its errors, and the model answers again, up to
+    # *retries* times, 1 by default. An answer that is not valid JSON fails
+    # too. When the retries are spent, `complete` raises
+    # OutputValidationError.
+    #
+    #     chat.with_schema(PersonSchema, retries: 2, validate: ->(person : JSON::Any) {
+    #       "Age must be at least 18" if person["age"].as_i < 18
+    #     })
+    #
+    # Pass *validate* a class to check each answer with its validations. It
+    # needs a `new` that takes the parsed answer, a `Hash(String,
+    # JSON::Any)`, and instances that respond to `valid?` and `errors`. An
+    # invalid instance sends its errors back to the model the same way. An
+    # answer that is not a JSON object fails without building one, and an
+    # error `new` raises is raised as it is.
+    #
+    #     chat.with_schema(BookingSchema, validate: Booking)
+    #
     # Pass nil to remove the schema, returning the chat to plain text
-    # responses.
-    def with_schema(schema : Nil) : self
+    # responses. A schema set without *validate* removes the validator.
+    def with_schema(schema : Nil, *, validate = nil, retries : Int = 1) : self
+      check_output_retries(retries)
       @schema = nil
+      apply_output_validation(nil, retries)
       self
     end
 
     # :ditto:
-    def with_schema(schema : Hash | NamedTuple) : self
+    def with_schema(schema : Hash | NamedTuple, *, validate = nil, retries : Int = 1) : self
+      check_output_retries(retries)
+      validator = OutputValidation.validator(validate)
       @schema = normalize_schema_payload(Support::JSONValue.any(schema).as_h)
+      apply_output_validation(validator, retries)
       self
     end
 
     # :ditto:
-    def with_schema(schema : Schema.class) : self
-      with_schema(schema.new.to_json_schema)
+    def with_schema(schema : Schema.class, *, validate = nil, retries : Int = 1) : self
+      with_schema(schema.new.to_json_schema, validate: validate, retries: retries)
     end
 
     # :ditto:
-    def with_schema(schema) : self
-      with_schema(schema.to_json_schema)
+    def with_schema(schema, *, validate = nil, retries : Int = 1) : self
+      with_schema(schema.to_json_schema, validate: validate, retries: retries)
     end
 
     # Registers a callback that runs before each assistant response or tool
@@ -1795,12 +1946,43 @@ module CrystalLLM
     # it sets reaches the tool, also with concurrent tool execution. It runs
     # after `before_tool_call` and before `after_tool_result`. Several
     # blocks nest in the order they were registered, the first outermost.
-    # The result is the tool's, whatever the block returns. A block that
-    # never calls *run* skips the tool, and the model is told the call did
-    # not run.
-    def around_tool_call(&block : ToolCall, Proc(ToolOutcome) ->) : self
-      @callbacks.around_tool_call << block
+    # When the block calls *run*, the result is the tool's, whatever the
+    # block returns. One that rescues an error the tool raised gives the
+    # model its message.
+    #
+    # A block that never calls *run* skips the tool, and what it returns
+    # becomes the call's result, as if the tool had returned it:
+    #
+    #     chat.around_tool_call do |tool_call, run|
+    #       next {error: "Orders are read-only."} if tool_call.name == "cancel_order"
+    #
+    #       run.call
+    #     end
+    #
+    # When it returns nil, the model is told the call did not run. An outer
+    # block's *run* returns the result an inner block gave. Once the tool
+    # has run, its result stays, also when *run* is called again and a block
+    # answers that time.
+    #
+    # Only a tool pauses a call. A Task the block returns is sent to the
+    # model as text, because the tool's `Tool#resume` would have to carry on
+    # a task it never started. Call *run* and let the tool return it.
+    def around_tool_call(&block : ToolCall, Proc(ToolOutcome) -> _) : self
+      @callbacks.around_tool_call << Callbacks::AroundToolCall.new do |tool_call, run|
+        value = block.call(tool_call, run)
+        Proc(ToolOutcome?).new { Chat.answered_outcome(value) }
+      end
       self
+    end
+
+    # What an `around_tool_call` block's value answers a skipped call with.
+    #
+    # :nodoc:
+    def self.answered_outcome(value) : ToolOutcome?
+      return if value.nil? || value.is_a?(Paused)
+
+      result = Tool.result(value)
+      result.is_a?(Task) ? result.to_s.as(ToolOutcome) : result.as(ToolOutcome)
     end
 
     # Registers a callback that receives each local tool's result after
@@ -1878,25 +2060,6 @@ module CrystalLLM
       self
     end
 
-    # Runs the block with *after_message* and *before_fallback* registered,
-    # and takes them out again when the block ends. A copy of the chat made
-    # meanwhile starts without them. ruby_llm takes a Hash of any callbacks.
-    #
-    # :nodoc:
-    def scoped_callbacks(*, after_message : Proc(Message, Nil), before_fallback : Proc(Fallback, Nil), & : -> T) : T forall T
-      scope = Callbacks.new
-      scope.after_message << after_message
-      scope.before_fallback << before_fallback
-      @scoped_callbacks << scope
-      @callbacks.add(scope)
-      begin
-        yield
-      ensure
-        @callbacks.remove(scope)
-        @scoped_callbacks.delete(scope)
-      end
-    end
-
     # Deprecated: iterate `messages` instead. Yields each Message in the
     # conversation. The Enumerable methods built on it, such as `map` and
     # `count`, are deprecated with it. Warns through `CrystalLLM.deprecator`.
@@ -1959,38 +2122,71 @@ module CrystalLLM
       end
     end
 
-    # Compacts the conversation's model context and returns an assistant
-    # Message. The message can have empty text and carries the provider's
-    # compacted context internally. Every earlier message remains in
-    # `messages`.
+    # Compacts the conversation's model context now and returns the
+    # assistant Message that holds it, or nil when there is nothing older
+    # than the latest turn to summarize. Where CrystalLLM writes the
+    # summary, it covers every turn before the latest one, however few.
+    # Every earlier message remains in `messages`.
     #
     #     chat.ask "Remember these project requirements..."
     #     chat.compact
     #     chat.ask "Which requirement should we implement first?"
     #
-    # Uses the current instructions, headers, and request hooks. Records
-    # reported usage and runs the normal message callbacks. Raises Error
-    # when the provider has no manual compaction endpoint, and
-    # PendingToolCallsError until pending tool calls have been answered.
+    # - *instructions*: a custom prompt for the summary.
+    # - *model*: the model that writes the summary, a model id or a Model
+    #   from the registry, billed at its own price.
+    #
+    # Each defaults to what `with_compaction` gave, and neither turns on
+    # automatic compaction, so an application can compact from a job of its
+    # own after an answer:
+    #
+    #     chat.compact(model: "gemini-3.5-flash-lite")
+    #
+    # A provider with a compaction endpoint (OpenAI, Azure, xAI, and
+    # Ollama's Responses API) compacts on its own, unless there are
+    # *instructions* or a *model*; the message then has empty text and
+    # carries the provider's compacted context internally. Elsewhere
+    # CrystalLLM writes the summary as `with_compaction` describes, whatever
+    # the conversation measures. When the summary model's window can't hold
+    # every turn before the latest one, the oldest are left out of its
+    # request and the summary still stands in for them: they stay in
+    # `messages` but are no longer sent.
+    #
+    # Uses the current instructions, request hooks, and headers, which go
+    # only to the chat's own provider. Records reported usage and runs the
+    # normal message callbacks. Raises PendingToolCallsError until pending
+    # tool calls have been answered, and ModelNotFoundError for a *model*
+    # the registry doesn't have.
     @[Raises]
-    def compact : Message
+    def compact(*, instructions : String? = nil, model : String | Model | Nil = nil) : Message?
       owned do
         rescued do
           raise_if_cancelled!
           raise_if_pending_tool_calls!
-          usage_start = usage_entries.size
-          payload = instrumentation_payload(streaming: false)
-          CrystalLLM.instrument("compaction.crystal_llm", payload, config: @config) do |event|
-            result = provider_compaction
-            record_out_of_band_usage(result) if usage_entries.size == usage_start
-            record_generated_message(result, usage_start, keep_unfinished: true)
-            record_completion_event(event, result)
-            result
+          options = compaction_options
+          options = options.merge({"instructions" => JSON::Any.new(instructions)}) if instructions
+          options = options.merge({"model" => Chat.compaction_value(model)}) if model
+          if manual_compaction?(options)
+            compact_on_provider
+          else
+            summarize_context(summarizer(options), latest_only: true)
           end
         rescue error : CancelledError
           @cancelled = false
           raise error
         end
+      end
+    end
+
+    private def compact_on_provider : Message
+      usage_start = usage_entries.size
+      payload = instrumentation_payload(streaming: false)
+      CrystalLLM.instrument("compaction.crystal_llm", payload, config: @config) do |event|
+        result = provider_compaction
+        record_out_of_band_usage(result) if usage_entries.size == usage_start
+        recording_compaction { record_generated_message(result, usage_start, keep_unfinished: true) }
+        record_completion_event(event, result)
+        result
       end
     end
 
@@ -2031,6 +2227,29 @@ module CrystalLLM
 
     # :nodoc:
     def tool_call_state=(@tool_call_state : ToolCallState)
+    end
+
+    # Runs the block with *callbacks*, a Proc for each callback name,
+    # registered, and takes those Procs out again when the block ends. A
+    # copy of the chat made meanwhile starts without them.
+    #
+    #     chat.scoped_callbacks(after_message: ->(message : Message) { log(message) }) { chat.complete }
+    #
+    # :nodoc:
+    def scoped_callbacks(**callbacks : **T, &) forall T
+      outer = @scoped_callbacks
+      added = [] of {String, Void*, Void*}
+      {% for name in T.keys %}
+        @callbacks.{{ name.id }} << callbacks[{{ name.symbolize }}]
+        added << { {{ name.stringify }}, callbacks[{{ name.symbolize }}].pointer, callbacks[{{ name.symbolize }}].closure_data }
+      {% end %}
+      @scoped_callbacks = outer + added
+      begin
+        yield
+      ensure
+        @scoped_callbacks = outer
+        @callbacks.remove(added)
+      end
     end
 
     # The chat's queue, built on first use.
@@ -2097,8 +2316,8 @@ module CrystalLLM
 
     # Receives a completion produced out-of-band (e.g. by a batch), running
     # the same callbacks as a synchronous completion so persistence works
-    # unchanged. The block runs once the response is in the chat, before the
-    # `after_message` callbacks.
+    # unchanged. The block runs once the response is in the conversation,
+    # before the callbacks that follow it.
     #
     # :nodoc:
     def add_completion(response : Message, *, record_usage : Bool = false) : Message
@@ -2145,7 +2364,7 @@ module CrystalLLM
           thinking: resolved_thinking,
           citations: @citations,
           caching: request_caching,
-          compaction: request_compaction,
+          compaction: server_compaction,
           end_user: @end_user,
           protocol: @protocol,
           before_request: @callbacks.before_request
@@ -2215,9 +2434,16 @@ module CrystalLLM
       owned do
         rescued do
           agent_run do
+            deliver_background_results
             resuming = !answered?
-            run_tools unless pending_tasks.empty?
+            run_tools if resumable_tasks?
+            @background_polled = true
             continue_turn(steering_only: resuming, on_chunk: on_chunk)
+          rescue error : CancelledError
+            @cancelled = false
+            raise error
+          ensure
+            @background_polled = false
           end
         end
       end
@@ -2239,11 +2465,7 @@ module CrystalLLM
           agent_run do
             raise_if_cancelled!
 
-            if fallbacks.empty? && !@drop_unsupported
-              generate_once(on_chunk: on_chunk)
-            else
-              with_model_restored { generate_with_fallbacks(on_chunk) }
-            end
+            compacting_when_too_long { generate_on_model(on_chunk) }
           rescue error : CancelledError
             @cancelled = false
             raise error
@@ -2256,6 +2478,8 @@ module CrystalLLM
     end
 
     private def register_tool(tool : Tool, defer : Bool?) : Nil
+      raise ArgumentError.new("#{tool.class} has no name. Define `def self.tool_name`") if tool.name.empty?
+
       name = tool.qualified_name
       existing = @tools[name]?
       if existing && {existing.namespace, existing.name} != {tool.namespace, tool.name}
@@ -2360,22 +2584,35 @@ module CrystalLLM
       caching.merge({"key" => JSON::Any.new(key)})
     end
 
-    # What a request gets of `compaction`: the options, or nothing when it
-    # is off or was never set.
-    private def request_compaction : Hash(String, JSON::Any)?
-      @compaction.as?(Hash(String, JSON::Any))
-    end
-
     private def normalize_compaction(options : Hash | NamedTuple) : Hash(String, JSON::Any)
-      compaction = {} of String => JSON::Any
-      options.each { |name, value| compaction[name.to_s] = Support::JSONValue.any(value) }
+      compaction = Chat.compaction_options(options)
       unsupported = compaction.keys - COMPACTION_OPTIONS
-      return compaction if unsupported.empty?
+      if unsupported.empty?
+        compaction["model"]?.try { |model| summary_model(model) }
+        return compaction
+      end
 
       raise ArgumentError.new(
         "with_compaction accepts #{format_option_keys(COMPACTION_OPTIONS)}, " \
         "got #{format_option_keys(unsupported)}. Provider-specific settings " \
         "go through with_provider_options.")
+    end
+
+    # Returns *options* for `with_compaction` as the JSON values a chat
+    # keeps. A Model is the Hash of its id and provider.
+    #
+    # :nodoc:
+    def self.compaction_options(options : Hash | NamedTuple) : Hash(String, JSON::Any)
+      compaction = {} of String => JSON::Any
+      options.each { |name, value| compaction[name.to_s] = compaction_value(value) }
+      compaction
+    end
+
+    # :nodoc:
+    def self.compaction_value(value) : JSON::Any
+      return Support::JSONValue.any({id: value.id, provider: value.provider}) if value.is_a?(Model)
+
+      Support::JSONValue.any(value)
     end
 
     private def format_option_keys(keys : Array(String)) : String
@@ -2450,18 +2687,32 @@ module CrystalLLM
     end
 
     private def run_before_message : Nil
-      @callbacks.before_message.each(&.call)
+      run_callbacks { @callbacks.before_message.each(&.call) }
     end
 
     private def run_after_message(message : Message) : Nil
-      @callbacks.after_message.each(&.call(message))
+      run_callbacks { @callbacks.after_message.each(&.call(message)) }
     end
 
     private def run_fallback_callbacks(callbacks : Array(Proc(Fallback, Nil)), fallback : Fallback) : Nil
-      callbacks.each(&.call(fallback))
+      run_callbacks { callbacks.each(&.call(fallback)) }
+    end
+
+    # A callback's error never moves the chat on to a fallback model, so the
+    # chat remembers which one it was.
+    private def run_callbacks(& : ->) : Nil
+      without_fallback_ready { yield }
+    rescue error : Exception
+      @callback_error = error
+      raise error
     end
 
     private def raise_if_cancelled! : Nil
+      observe_cancellation
+      Support::Cancellation.check
+    end
+
+    private def observe_cancellation : Nil
       @cancelled = true if @run.cancellation_requested?
       raise CancelledError.new if @cancelled
     end
@@ -2470,13 +2721,17 @@ module CrystalLLM
     # stops at its failure. A chat cancelled while a request failed was going
     # to stop anyway, so the cancellation is what the caller hears about.
     private def cancellable_request(& : -> T) : T forall T
-      checkpoint = Proc(Nil).new { raise_if_cancelled! }
+      checkpoint = Proc(Nil).new { observe_cancellation }
       begin
-        Support::Cancellation.watch(checkpoint) { yield }
+        Support::Cancellation.nest(checkpoint) { yield }
       rescue error : Error
         raise_if_cancelled!
         raise error
       end
+    end
+
+    private def mounted_skills : Hash(String, String)
+      skills.to_h { |skill| {Skill::Loader.mount_path(skill), skill.path} }
     end
 
     private def build_file_tools(written : Proc(StoredFile, Nil)) : Array(Tool)
@@ -2499,7 +2754,62 @@ module CrystalLLM
       end
     end
 
+    # Runs the turn, then compacts after its answer. A message that steers
+    # while that summary is written, or while it fails, joins the turn.
+    # Returns the summary a turn paused on with *pause_after*, or nil.
+    # Stops once the turn waits, as for an approval, once the summary was
+    # cancelled, or, with *pause_after*, once a summary was written, even
+    # with steering still queued, which the call that resumes it answers.
+    private def answer_with_steering(steering_only : Bool, on_chunk : Protocol::ChunkHandler?) : Message?
+      paused = run_rounds(steering_only, on_chunk)
+      until paused
+        summary = cost_spent? ? nil : compact_when_due
+        break if summary == false || waiting? || message_queue.none?(steering_only: true)
+
+        paused = paused_on(summary) || run_rounds(true, on_chunk)
+      end
+      paused
+    end
+
+    # The tool rounds count for the whole turn, across the steering that
+    # joins it, so the *rounds* cap holds however often the turn resumes.
+    private def run_rounds(steering_only : Bool, on_chunk : Protocol::ChunkHandler?) : Message?
+      stalled = false
+      until settled?(steering_only) || waiting?
+        boundary = pending_tool_response.nil?
+        paused = boundary ? paused_on(start_round) : nil
+        return paused if paused
+
+        move = advance(steering_only: steering_only, on_chunk: on_chunk)
+        break if placeholder?(move)
+
+        @turn_rounds += 1 if boundary && pending_tool_response
+        stalled = stalled_round?(stalled, generated: boundary, move: move)
+        steering_only ||= boundary
+      end
+      nil
+    end
+
+    private def start_round : Message | Bool | Nil
+      raise_if_tool_rounds_spent!(@turn_rounds)
+      raise_if_cost_spent!
+      summary = compact_when_due(between_rounds: true)
+      raise_if_cost_spent! unless paused_on(summary)
+      summary
+    end
+
+    # The summary the turn pauses on: *summary*, with `pause_after:`.
+    private def paused_on(summary : Message | Bool | Nil) : Message?
+      summary if summary.is_a?(Message) && Support::JSONValue.truthy?(compaction_options["pause_after"]?)
+    end
+
+    private def poll_before_advance : Nil
+      deliver_background_results unless @background_polled || pending_tool_response
+      @background_polled = false
+    end
+
     private def advance(*, steering_only : Bool, on_chunk : Protocol::ChunkHandler?) : Message?
+      poll_before_advance
       return nil if settled?(steering_only)
 
       begin
@@ -2530,7 +2840,7 @@ module CrystalLLM
     end
 
     private def turn_result : Message?
-      pending_tool_response || halted_result || last_non_system_message || messages.last?
+      pending_tool_response || trailing_tool_results.find(&.halted?) || last_non_system_message || messages.last?
     end
 
     private def raise_if_tool_rounds_spent!(rounds : Int32) : Nil
@@ -2540,6 +2850,59 @@ module CrystalLLM
       raise ToolRoundLimitError.new(
         "Reached the tool round limit (#{limit}). Every tool call has its result, so call complete " \
         "to continue, or raise the limit with with_tool_options(rounds:).")
+    end
+
+    # *cause* is the failed attempt that would have gone to a fallback.
+    private def raise_if_cost_spent!(cause : Exception? = nil) : Nil
+      return unless cost_spent?
+
+      limit = @tool_cost
+      spent = turn_cost
+      if spent.nil?
+        raise CostLimitError.new(
+          "Can't keep the turn within the cost limit ($#{limit}): a request's cost is unknown. Give its model " \
+          "a price with config.price, or remove the limit with with_tool_options(cost: nil).", cause: cause)
+      end
+
+      raise CostLimitError.new(
+        "Reached the cost limit ($#{limit}) after spending $#{spent.to_f64.round(6)}. Every tool call has " \
+        "its result, so call complete to continue, or raise the limit with with_tool_options(cost:).", cause: cause)
+    end
+
+    # Only a run is limited: `step`, `generate`, and `compact` ask the model
+    # outside one, whatever the last `complete` spent.
+    private def cost_spent? : Bool
+      limit = @tool_cost
+      return false unless limit && @stand_ins
+
+      spent = turn_cost
+      spent.nil? || spent >= exact_amount(limit)
+    end
+
+    # Sums decimal amounts exactly: as Floats, 0.01 and 0.06 add up to less
+    # than 0.07, and a turn that spent its limit would ask once more. nil
+    # when an entry's cost is unknown.
+    private def turn_cost : BigDecimal?
+      spent = BigDecimal.new(0)
+      usage_entries.skip(@turn_usage_start).each do |entry|
+        total = entry.cost_available? ? entry.cost.total : nil
+        next if total.nil? && entry.failed?
+        return unless total
+
+        spent += exact_amount(total)
+      end
+      spent
+    end
+
+    private def exact_amount(amount : Number) : BigDecimal
+      BigDecimal.new(amount.to_s)
+    end
+
+    private def stop_waiting : Nil
+      raise_if_cancelled! if waiting?
+    rescue error : CancelledError
+      stop_tool_round
+      raise error
     end
 
     private def stop_tool_round : Nil
@@ -2553,7 +2916,15 @@ module CrystalLLM
     end
 
     private def last_conversation_message : Message?
-      messages.reverse_each.find { |message| message.role != "system" && !placeholder?(message) }
+      latest_conversation_messages.first?
+    end
+
+    # The conversation's messages, latest first, without the instructions,
+    # the summaries, and what a stopped run left blank.
+    private def latest_conversation_messages : Iterator(Message)
+      messages.reverse_each.reject do |message|
+        message.role == "system" || placeholder?(message) || Compaction.summary?(message)
+      end
     end
 
     private def answered? : Bool
@@ -2564,18 +2935,19 @@ module CrystalLLM
 
       case last.role
       when "user" then false
-      when "tool" then !halted_result.nil? || last.cancelled?
+      when "tool" then ended_by_tools?
       else             !last.tool_call? && !unfinished?(last)
       end
     end
 
     # A tool that halted ends the turn once its round has every result.
-    private def halted_result : Message?
-      messages.reverse_each do |message|
-        break unless message.tool_result?
-        return message if message.halted?
-      end
-      nil
+    private def ended_by_tools? : Bool
+      trailing_tool_results.any? { |result| result.halted? || result.cancelled? } ||
+        latest_conversation_messages.skip_while(&.tool_result?).first?.try(&.cancelled?) == true
+    end
+
+    private def trailing_tool_results : Array(Message)
+      latest_conversation_messages.take_while(&.tool_result?).to_a
     end
 
     private def generate_once(*, stream_tracker : Protocol::ChunkHandler? = nil, usage_start : Int32? = nil,
@@ -2605,22 +2977,33 @@ module CrystalLLM
       announced = !on_chunk.nil?
       last = messages.last?
       resumed = unfinished?(last) ? last : nil
+      timing = Timing.new
       progress = Protocol::ProgressRecorder.new do |partial|
-        run_before_message unless announced
-        announced = true
-        record_progress(partial)
+        timing.pause do
+          run_before_message unless announced
+          announced = true
+          record_progress(partial)
+        end
         nil
       end
+      call_entries = [] of Accounting::Usage::Entry
       usage_recorder = Protocol::UsageRecorder.new do |entry|
+        call_entries << entry
         record_usage_entry(entry)
+        nil
+      end
+      timed_tracker = Protocol::ChunkHandler.new do |chunk|
+        timing.chunk(chunk)
+        stream_tracker.try(&.call(chunk))
         nil
       end
 
       CrystalLLM.instrument("chat.crystal_llm", payload, config: @config) do |event|
         result = provider_completion(usage_recorder: usage_recorder, progress_recorder: progress,
-          stream_tracker: stream_tracker, on_chunk: on_chunk)
+          stream_tracker: timed_tracker, on_request: -> { timing.start }, on_chunk: on_chunk)
+        timing.finish
         event["response_tokens"] = result.tokens
-        record_out_of_band_usage(result) if usage_entries.size == entries_before
+        call_entries << record_out_of_band_usage(result) if call_entries.empty?
         record_generated_message(result, usage_start, announce: !announced, resumed: resumed)
         record_completion_event(event, result)
         result
@@ -2628,6 +3011,7 @@ module CrystalLLM
         unless event["response_tokens"]?
           event["response_tokens"] = Tokens.aggregate(usage_entries[entries_before..].map(&.tokens))
         end
+        timing.record(event, Tokens.aggregate(call_entries.map(&.tokens)))
       end
     end
 
@@ -2651,6 +3035,7 @@ module CrystalLLM
       note_fallback(result)
       run_before_message if announce
       keep_unfinished ? add_message(result) : replace_unfinished(result)
+      @generated_response = result
       run_after_message(result)
     end
 
@@ -2724,7 +3109,7 @@ module CrystalLLM
       guarded = on_chunk.try do |block|
         Protocol::ChunkHandler.new do |chunk|
           begin
-            block.call(chunk)
+            without_fallback_ready { block.call(chunk) }
           rescue error : Exception
             block_failed = true
             raise error
@@ -2737,26 +3122,35 @@ module CrystalLLM
       begin
         loop do
           chunks_yielded = false
+          @generated_response = nil
           tracker = Protocol::ChunkHandler.new do |_chunk|
             chunks_yielded = true
             nil
           end
 
-          begin
-            result = with_fallback_ready(fallback_queue) do
+          result = begin
+            with_fallback_ready(fallback_queue) do
               generate_once(stream_tracker: tracker, usage_start: usage_start, on_chunk: guarded)
             end
-            finish_fallback(active_fallback, response: result)
-            return result
           rescue error : Exception
-            finish_fallback(active_fallback, fallback_error: error)
-            raise error if block_failed || unfinished?(messages.last?)
+            callback_failed = error.same?(@callback_error)
+            finish_failed_attempt(active_fallback, error: error, response: @generated_response)
+            if block_failed || callback_failed || @generated_response || unfinished?(messages.last?)
+              raise error
+            end
 
             active_fallback, attempt = next_attempt!(fallback_queue, drops, error: error, attempt: attempt,
               streaming: streaming, chunks_yielded: chunks_yielded)
+            nil
           end
+          next unless result
+
+          finish_fallback(active_fallback, response: result)
+          return result
         end
       ensure
+        @callback_error = nil
+        @generated_response = nil
         @answering_fallback = false
         restore_parameters(drops)
       end
@@ -2799,6 +3193,10 @@ module CrystalLLM
       Transport::Connection.with_fallback_ready(ready) { yield }
     end
 
+    private def without_fallback_ready(&)
+      Transport::Connection.with_fallback_ready(nil) { yield }
+    end
+
     # Retries the same model without each parameter it rejects, when the
     # chat opted in, then moves on to the next model with every parameter
     # back. Each parameter is dropped at most once per model.
@@ -2816,8 +3214,9 @@ module CrystalLLM
         chunks_yielded: chunks_yielded)
     end
 
-    # Clears the setting *error* names for one retry, and returns how to put
-    # it back, or nil when the chat did not opt in or never set it.
+    # Clears the setting *error* names, and the provider option that sets
+    # the same request field, for one retry. Returns how to put them back,
+    # or nil when the chat did not opt in or set neither.
     #
     # Divergence: ruby_llm names a setting of its own with a Symbol and a
     # provider option with a String. Both are Strings here, so a name among
@@ -2829,7 +3228,10 @@ module CrystalLLM
       parameter = error.parameter
       return unless parameter
 
-      drop_setting(parameter) || drop_provider_option(parameter)
+      setting = drop_setting(parameter)
+      field = error.request_field || (setting ? nil : parameter)
+      restores = [setting, field.try { |name| drop_provider_option(name) }].compact
+      Proc(Nil).new { restores.reverse_each(&.call) } unless restores.empty?
     end
 
     private def drop_setting(parameter : String) : Proc(Nil)?
@@ -2860,12 +3262,29 @@ module CrystalLLM
       end
     end
 
-    private def drop_provider_option(parameter : String) : Proc(Nil)?
-      return unless @provider_options.has_key?(parameter)
-
+    private def drop_provider_option(field : String) : Proc(Nil)?
       original = @provider_options
-      @provider_options = original.reject(parameter)
+      options = without_path(original, field.split('.'))
+      return if options.same?(original)
+
+      @provider_options = options
       Proc(Nil).new { @provider_options = original }
+    end
+
+    # Returns *options* without the entry at *path*, dropping a Hash left
+    # empty, and the whole entry when the path leads through anything but
+    # a Hash. Returns *options* itself when it has no such entry.
+    private def without_path(options : Hash(String, JSON::Any), path : Array(String)) : Hash(String, JSON::Any)
+      key = path.first
+      return options unless options.has_key?(key)
+
+      value = options[key].as_h?
+      return options.reject(key) if path.size == 1 || value.nil?
+
+      rest = without_path(value, path.skip(1))
+      return options if rest.same?(value)
+
+      rest.empty? ? options.reject(key) : options.merge({key => JSON::Any.new(rest)})
     end
 
     private def restore_parameters(drops : Array(Proc(Nil))) : Nil
@@ -2910,6 +3329,7 @@ module CrystalLLM
     end
 
     private def with_resolved_model(model : Model) : self
+      CrystalLLM.deprecator.deprecated_model(model, config: @config)
       @provider = Provider.resolve!(model.provider).new(@config)
       @model = model
       self
@@ -2921,6 +3341,7 @@ module CrystalLLM
       fallback = switch_to_usable_fallback(fallback_queue)
       raise error unless fallback
 
+      raise_if_cost_spent!(error)
       @stand_ins.try do |stand_ins|
         stand_ins.clear
         stand_ins << fallback
@@ -2941,7 +3362,30 @@ module CrystalLLM
     end
 
     private def switch_to_usable_fallback(fallback_queue : Array(Fallback)) : Fallback?
-      Fallback.next_usable(fallback_queue) { |fallback| switch_to_fallback_model(fallback) }.try(&.first)
+      Fallback.next_usable(fallback_queue) do |fallback|
+        model, provider, protocol = @model, @provider, @protocol
+        begin
+          switch_to_fallback_model(fallback)
+          check_fallback_thinking
+        rescue error : ConfigurationError
+          @model, @provider, @protocol = model, provider, protocol
+          raise error
+        end
+      end.try(&.first)
+    end
+
+    private def check_fallback_thinking : Nil
+      resolved_thinking
+    rescue error : ArgumentError
+      raise ConfigurationError.new(error.message)
+    end
+
+    private def finish_failed_attempt(fallback : Fallback?, *, error : Exception, response : Message?) : Nil
+      if response
+        finish_fallback(fallback, response: response)
+      else
+        finish_fallback(fallback, fallback_error: error)
+      end
     end
 
     private def finish_fallback(fallback : Fallback?, *, response : Message? = nil,
@@ -2968,10 +3412,10 @@ module CrystalLLM
     # before the first other message, and the files `run_code` returned
     # reach the model as `CodeExecution.for_model` shows them.
     private def preprocessed_messages(list : Array(Message) = messages) : Array(Message)
-      list = request_history(list)
+      list = request_history(Compaction.view(list))
       list = @file_references.try(&.view(list)) || list
       list = context_budget_for_model.try(&.fit(list)) || list
-      list = CodeExecution.for_model(with_skill_listing(list))
+      list = with_results_in_place(CodeExecution.for_model(with_skill_listing(list)))
       @provider.preprocess_messages(list, model: @model, protocol: @protocol,
         unsupported_attachment: unsupported_attachment_handler)
     end
@@ -3083,6 +3527,7 @@ module CrystalLLM
     private def provider_completion(*, usage_recorder : Protocol::UsageRecorder,
                                     progress_recorder : Protocol::ProgressRecorder? = nil,
                                     stream_tracker : Protocol::ChunkHandler? = nil,
+                                    on_request : Proc(Nil),
                                     on_chunk : Protocol::ChunkHandler?) : Message
       raise_if_cancelled!
       check_requested_tool_choice
@@ -3096,37 +3541,50 @@ module CrystalLLM
         nil
       end
       handler = wrap_streaming_block(tool_call_ids: tool_call_ids, stream_tracker: tracker, on_chunk: on_chunk)
+      on_request.call
 
       sent = request_messages
-      response = replacing_missing_uploads(request_messages, Proc(Bool).new { streamed }) do |sent_messages|
-        sent = sent_messages
-        cancellable_request do
-          @provider.complete(
-            sent_messages,
-            tools: request_tools,
-            provider_tools: @provider_tools,
-            tool_prefs: request_tool_prefs,
-            temperature: @temperature,
-            max_output_tokens: @max_output_tokens,
-            model: @model,
-            provider_options: Support::Utils.deep_dup(@provider_options),
-            headers: @headers,
-            schema: @schema,
-            thinking: resolved_thinking,
-            citations: @citations,
-            caching: request_caching,
-            compaction: request_compaction,
-            end_user: @end_user,
-            protocol: @protocol,
-            before_request: @callbacks.before_request,
-            usage_recorder: usage_recorder,
-            progress_recorder: progress_recorder,
-            on_chunk: handler
-          )
+      any_streamed = Proc(Bool).new { streamed }
+      response = noting_refusal(any_streamed) do
+        replacing_missing_uploads(request_messages, any_streamed) do |sent_messages|
+          sent = sent_messages
+          cancellable_request do
+            @provider.complete(
+              sent_messages,
+              tools: request_tools,
+              provider_tools: @provider_tools,
+              tool_prefs: request_tool_prefs,
+              temperature: @temperature,
+              max_output_tokens: @max_output_tokens,
+              model: @model,
+              provider_options: Support::Utils.deep_dup(@provider_options),
+              headers: @headers,
+              schema: @schema,
+              thinking: resolved_thinking,
+              citations: @citations,
+              caching: request_caching,
+              compaction: server_compaction,
+              end_user: @end_user,
+              protocol: @protocol,
+              before_request: @callbacks.before_request,
+              usage_recorder: usage_recorder,
+              progress_recorder: progress_recorder,
+              on_chunk: handler
+            )
+          end
         end
       end
       @file_references.try(&.record_shown(sent))
       tool_call_ids.assign(response)
+    end
+
+    # Remembers the error of a request the provider refused as too long
+    # before anything streamed.
+    private def noting_refusal(streamed : Proc(Bool), & : -> Message) : Message
+      yield
+    rescue error : ContextLengthExceededError
+      @provider_refusal = error if error.response && !streamed.call
+      raise error
     end
 
     private def provider_compaction : Message
@@ -3143,6 +3601,436 @@ module CrystalLLM
           )
         end
       end
+    end
+
+    # The options of `with_compaction`, empty when it is off.
+    private def compaction_options : Hash(String, JSON::Any)
+      @compaction.as?(Hash(String, JSON::Any)) || {} of String => JSON::Any
+    end
+
+    # What a request gets of `compaction`: the options, or nothing when it
+    # is off or CrystalLLM writes the summary itself.
+    private def server_compaction : Hash(String, JSON::Any)?
+      compaction = @compaction.as?(Hash(String, JSON::Any))
+      return if compaction.nil? || compaction.has_key?("model")
+
+      compaction if @provider.server_compaction?(compaction, model: @model, protocol: @protocol)
+    end
+
+    private def manual_compaction?(options : Hash(String, JSON::Any)) : Bool
+      @provider.manual_compaction?(options, model: @model, protocol: @protocol)
+    end
+
+    private def generate_on_model(on_chunk : Protocol::ChunkHandler?) : Message
+      return generate_once(on_chunk: on_chunk) if fallbacks.empty? && !@drop_unsupported
+
+      with_model_restored { generate_with_fallbacks(on_chunk) }
+    end
+
+    # A request the provider refuses as too long is sent once more after
+    # CrystalLLM compacts everything before the latest turn. The first
+    # refusal is what the caller hears about when there is nothing to
+    # compact or the request is still too long. Nothing streamed before a
+    # refusal. Only the provider's own refusal counts: a response it sent
+    # back before anything streamed. The same error from a callback, a
+    # `before_request` hook, or a stream block is the caller's to handle.
+    private def compacting_when_too_long(& : -> Message) : Message
+      @provider_refusal = nil
+      begin
+        yield
+      rescue error : ContextLengthExceededError
+        raise error unless error.same?(@provider_refusal) && compacted_after_refusal?
+
+        begin
+          yield
+        rescue ContextLengthExceededError
+          raise error
+        end
+      end
+    end
+
+    private def compacted_after_refusal? : Bool
+      return false unless @compaction.is_a?(Hash) && !server_compaction
+
+      count = messages.size
+      begin
+        !summarize_context(summarizer, latest_only: true, in_place: false).nil?
+      rescue error : Error
+        raise error if callers_error?(error, count)
+
+        CrystalLLM.logger.warn do
+          "CrystalLLM could not compact a conversation the provider refused as too long (#{error.class})"
+        end
+        false
+      end
+    end
+
+    private def summarizer(options : Hash(String, JSON::Any) = compaction_options) : Compaction
+      stored_path = Proc(Attachment, String?).new { |attachment| stored_path(attachment) }
+      Compaction.new(options, @model, stored_path: stored_path, keep: open_background_messages)
+    end
+
+    # Where an attachment is in the chat's files, for a summary to name.
+    private def stored_path(attachment : Attachment) : String?
+      @file_references.try(&.store_attachment(attachment).path)
+    rescue error : CancelledError
+      raise error
+    rescue error : Exception
+      CrystalLLM.logger.warn { "CrystalLLM could not name an attachment's place in the chat's files (#{error.class})" }
+      nil
+    end
+
+    # Compacts once the last measured response says it is due: at the
+    # edges of a turn, before the answer when the turn starts above the
+    # threshold and after it, and *between_rounds* of a turn, once every
+    # tool call has its result. Between rounds, leaving out the results
+    # the model already answered from comes first, and the turns before
+    # the running one are summarized only when that is not enough. A
+    # cancel before the answer stops the turn, as it would during the
+    # answer; after it, the turn keeps its answer, only the summary is
+    # dropped, and it returns false, so steering stays queued.
+    private def compact_when_due(*, before_answer : Bool = false, between_rounds : Bool = false) : Message | Bool | Nil
+      return unless compaction_edge?(between_rounds)
+
+      compaction = summarizer
+      return warn_about_unknown_threshold unless compaction.threshold
+      return unless compaction.due?(messages)
+
+      count = messages.size
+      begin
+        summarize_context(compaction, mask_first: between_rounds)
+      rescue CostLimitError
+        nil
+      rescue error : CancelledError
+        raise error if before_answer || between_rounds
+
+        false
+      rescue error : Error
+        raise error if callers_error?(error, count)
+
+        CrystalLLM.logger.warn do
+          "CrystalLLM could not compact the conversation (#{error.class}); the next turn tries again"
+        end
+        nil
+      end
+    end
+
+    # An error a callback raised, or one raised once the summary is stored,
+    # did not come from writing it, so it is the caller's to handle.
+    private def callers_error?(error : Exception, count : Int32) : Bool
+      return true if error.same?(@callback_error)
+
+      messages.skip(count).any? { |message| Compaction.summary?(message) }
+    end
+
+    private def warn_about_unknown_threshold : Nil
+      return if @compaction_warned
+
+      @compaction_warned = true
+      CrystalLLM.logger.warn do
+        "CrystalLLM has no context window for #{@model.id}, so this chat never compacts. " \
+        "Pass at: to with_compaction."
+      end
+    end
+
+    private def turn_edge? : Bool
+      return false if pending_tool_response
+
+      answered? || last_conversation_message.try(&.role) == "user"
+    end
+
+    private def round_edge? : Bool
+      pending_tool_response.nil? && last_conversation_message.try(&.tool_result?) == true
+    end
+
+    private def compaction_edge?(between_rounds : Bool) : Bool
+      @compaction.is_a?(Hash) && !server_compaction && (between_rounds ? round_edge? : turn_edge?)
+    end
+
+    # The model that writes a summary, with its provider and the protocol
+    # it is asked over.
+    #
+    # :nodoc:
+    alias SummaryWriter = {Model, Provider, String?}
+
+    private def summarize_context(compaction : Compaction, *, latest_only : Bool = false, mask_first : Bool = false,
+                                  in_place : Bool = true) : Message?
+      plan = compaction.plan(messages, latest_only: latest_only, mask_first: mask_first)
+      return unless plan
+      return leave_out_results(compaction, plan) if plan.covered.empty?
+
+      queue = fallbacks.dup
+      stand_in = compaction.summary_model.nil? ? resumed_summary_writer(queue) : nil
+      writer = stand_in || summary_model(compaction.summary_model)
+      in_place &&= stand_in.nil?
+      usage_start = usage_entries.size
+      CrystalLLM.instrument("compaction.crystal_llm", summary_payload(writer), config: @config) do |event|
+        response, writer, fallback = summary_with_fallbacks(compaction, plan, writer, queue: queue, in_place: in_place)
+        event.merge!(summary_writer_payload(writer))
+        result = compaction.summary(response, writer[1].slug, plan)
+        result.stood_in(model: response.model, provider: writer[1].slug) if stand_in || fallback
+        recorded_by(fallback) do
+          recording_compaction { record_generated_message(result, usage_start, keep_unfinished: true) }
+          record_completion_event(event, result)
+        end
+        finish_fallback(fallback, response: result)
+        result
+      end
+    rescue error : CancelledError
+      @cancelled = false
+      raise error
+    end
+
+    # As for an answer, a message callback that raises still finishes the
+    # fallback, with the response once it is stored.
+    private def recorded_by(fallback : Fallback?, &) : Nil
+      outer = @generated_response
+      @generated_response = nil
+      begin
+        yield
+      rescue error : Exception
+        finish_failed_attempt(fallback, error: error, response: @generated_response)
+        raise error
+      ensure
+        @generated_response = outer
+      end
+    end
+
+    private def summary_with_fallbacks(compaction : Compaction, plan : Compaction::Plan, writer : SummaryWriter, *,
+                                       queue : Array(Fallback), in_place : Bool) : {Message, SummaryWriter, Fallback?}
+      attempt = 0
+      fallback = nil.as(Fallback?)
+      loop do
+        response = begin
+          with_fallback_ready(queue) do
+            write_summary(compaction, plan, writer, in_place: in_place && fallback.nil?, queue: queue)
+          end
+        rescue error : Exception
+          finish_fallback(fallback, fallback_error: error)
+          raise error unless fallback_error?(error)
+
+          fallback, writer = next_summary_writer(queue, error, from: writer[0], attempt: attempt += 1) || raise error
+          nil
+        end
+        return {response, writer, fallback} if response
+      end
+    end
+
+    private def write_summary(compaction : Compaction, plan : Compaction::Plan, writer : SummaryWriter, *,
+                              in_place : Bool, queue : Array(Fallback)) : Message
+      model, provider, protocol = writer
+      response = in_place && own_model?(model, provider) ? summarized_in_place(compaction, plan, queue) : nil
+      return response if response
+
+      raise_if_cost_spent!
+      summary_completion(compaction, plan, model: model, provider: provider, protocol: protocol)
+    end
+
+    private def resumed_summary_writer(queue : Array(Fallback)) : SummaryWriter?
+      stand_in = @stand_ins.try(&.last?)
+      return unless stand_in
+
+      index = queue.index(&.same?(stand_in))
+      return unless index
+
+      queue.shift(index + 1)
+      summary_writer(stand_in)
+    end
+
+    private def next_summary_writer(queue : Array(Fallback), error : Exception, *, from : Model,
+                                    attempt : Int32) : {Fallback, SummaryWriter}?
+      found = Fallback.next_usable(queue) { |fallback| summary_writer(fallback) }
+      return unless found
+
+      raise_if_cost_spent!(error)
+      fallback, writer = found
+      fallback = fallback.with_attempt(chat: self, error: error, from: from, to: writer[0], attempt: attempt,
+        streaming: false, chunks_yielded: false)
+      run_fallback_callbacks(@callbacks.before_fallback, fallback)
+      {fallback, writer}
+    end
+
+    # Drops the fallbacks at the front of *queue* that can't be used, as
+    # `Fallback.next_usable` would, so each is reported once.
+    private def usable_fallback_left?(queue : Array(Fallback)) : Bool
+      until queue.empty? || usable_summary_writer?(queue.first)
+        queue.shift
+      end
+      !queue.empty?
+    end
+
+    private def usable_summary_writer?(fallback : Fallback) : Bool
+      summary_writer(fallback)
+      true
+    rescue error : ModelNotFoundError | ConfigurationError
+      CrystalLLM.logger.warn { "CrystalLLM skipped fallback #{fallback.id}: #{error.message}" }
+      false
+    end
+
+    private def summary_writer(fallback : Fallback) : SummaryWriter
+      if model = fallback.model
+        provider = Provider.resolve!(model.provider).new(@config).as(Provider)
+      else
+        model, provider = Chat.resolve_model(@config, fallback.id, fallback.provider, false)
+      end
+      {model, provider, provider.slug == @provider.slug ? @protocol : nil}
+    end
+
+    # Records what the turns kept leave out, with no summary to write.
+    # Returns nil: no summary was written, so nothing pauses on it.
+    private def leave_out_results(compaction : Compaction, plan : Compaction::Plan) : Nil
+      usage_start = usage_entries.size
+      CrystalLLM.instrument("compaction.crystal_llm", instrumentation_payload(streaming: false),
+        config: @config) do |event|
+        result = compaction.leaving_out(messages, plan)
+        recording_compaction { record_generated_message(result, usage_start, keep_unfinished: true) }
+        record_completion_event(event, result)
+      end
+      nil
+    end
+
+    # The event names the model that writes the summary, which can differ
+    # from the chat's.
+    private def summary_payload(writer : SummaryWriter) : Support::Instrumentation::Payload
+      payload = instrumentation_payload(streaming: false)
+      payload.merge!(summary_writer_payload(writer))
+      payload["cost"] = Cost.new(tokens: Tokens.new, model: writer[0])
+      payload
+    end
+
+    private def summary_writer_payload(writer : SummaryWriter) : Support::Instrumentation::Payload
+      model, provider, _ = writer
+      payload = Support::Instrumentation::Payload.new
+      payload["provider"] = provider.slug
+      payload["provider_class"] = provider.name
+      payload["model"] = model.id
+      payload["model_info"] = model
+      payload
+    end
+
+    # A model named by an alias resolves on its own to another id than the
+    # chat's, which was resolved on the chat's provider.
+    private def own_model?(model : Model, provider : Provider) : Bool
+      return false unless provider.slug == @provider.slug
+      return true if model.id == @model.id
+
+      Chat.resolve_model(@config, model.id, provider.slug, false)[0].id == @model.id
+    rescue ModelNotFoundError
+      false
+    end
+
+    # With the chat's own model, the summary is asked for at the end of the
+    # request the chat would send next, with the same instructions, tools,
+    # and messages, so it reads the provider's prompt cache. A reply that
+    # calls a tool, has no text, or fails gives nil, and the summary is
+    # written from a transcript instead. A forced tool choice would make
+    # the model call a tool, so it goes to the transcript at once.
+    private def summarized_in_place(compaction : Compaction, plan : Compaction::Plan,
+                                    queue : Array(Fallback)) : Message?
+      return if forced_tool_choice?
+
+      response = in_place_completion(compaction, plan)
+      return response if compaction.finished?(response)
+
+      CrystalLLM.logger.info { "CrystalLLM wrote no summary in place, so it writes one from a transcript" }
+      nil
+    rescue error : Error
+      raise error if fallback_error?(error) && usable_fallback_left?(queue)
+
+      CrystalLLM.logger.info do
+        "CrystalLLM could not write a summary in place (#{error.class}), so it writes one from a transcript"
+      end
+      nil
+    end
+
+    private def in_place_completion(compaction : Compaction, plan : Compaction::Plan) : Message
+      request = preprocessed_messages(messages + [compaction.ask_in_place(messages, plan)])
+      cancellable_request do
+        @provider.complete(
+          request,
+          tools: request_tools,
+          provider_tools: @provider_tools,
+          tool_prefs: request_tool_prefs,
+          temperature: @temperature,
+          model: @model,
+          max_output_tokens: compaction.output_room(@model.context_window),
+          provider_options: Support::Utils.deep_dup(@provider_options),
+          headers: @headers,
+          thinking: resolved_thinking,
+          citations: @citations,
+          caching: request_caching,
+          end_user: @end_user,
+          protocol: @protocol,
+          before_request: @callbacks.before_request,
+          usage_recorder: summary_usage_recorder,
+          on_chunk: Protocol::ChunkHandler.new { |_chunk| }
+        )
+      end
+    end
+
+    private def summary_usage_recorder : Protocol::UsageRecorder
+      Protocol::UsageRecorder.new do |entry|
+        record_usage_entry(entry)
+        nil
+      end
+    end
+
+    private def left_out_as_answered(covered : Array(Message)) : Array(Message)
+      budget = context_budget_for_model
+      return covered unless budget
+
+      view = Compaction.view(messages)
+      stored = Compaction.sources(messages)
+      sources = ({} of Message => Message).compare_by_identity
+      view.each_with_index { |message, index| sources[message] = stored[index] }
+      sent = request_history(view)
+      fits = budget.fit(sent)
+      fitted = ({} of Message => Message).compare_by_identity
+      sent.each_with_index { |message, index| fitted[sources.fetch(message, message)] = fits[index] }
+      covered.map { |message| fitted.fetch(message, message) }
+    end
+
+    # Streamed, so a long summary keeps the connection alive, and capped at
+    # the room the summary was given. Headers from `with_headers` go only to
+    # the chat's own provider: they can carry a gateway's credential.
+    private def summary_completion(compaction : Compaction, plan : Compaction::Plan, *, model : Model,
+                                   provider : Provider, protocol : String?) : Message
+      window = model.context_window
+      request = compaction.request(messages, left_out_as_answered(plan.covered), window: window)
+      cancellable_request do
+        provider.complete(
+          request,
+          tools: {} of String => Tool,
+          temperature: nil,
+          model: model,
+          protocol: protocol,
+          headers: provider.slug == @provider.slug ? @headers : {} of String => String,
+          max_output_tokens: compaction.output_room(window),
+          before_request: @callbacks.before_request,
+          usage_recorder: summary_usage_recorder,
+          on_chunk: Protocol::ChunkHandler.new { |_chunk| }
+        )
+      end
+    end
+
+    # A persistence layer reads `compacting?` to mark the record it creates
+    # for the message, before it is broadcast.
+    private def recording_compaction(&) : Nil
+      @compacting = true
+      begin
+        yield
+      ensure
+        @compacting = false
+      end
+    end
+
+    private def summary_model(model : JSON::Any?) : SummaryWriter
+      return {@model, @provider, @protocol} if model.nil?
+
+      id = model.as_s? || model["id"].as_s
+      provider = model.as_h?.try(&.["provider"]?).try(&.as_s?)
+      resolved, resolved_provider = Chat.resolve_model(@config, id, provider, false)
+      {resolved, resolved_provider, nil}
     end
 
     # A provider can delete a file CrystalLLM uploaded for an attachment. A
@@ -3201,11 +4089,14 @@ module CrystalLLM
 
       run_before_message
       index = -1
+      answer = IO::Memory.new
 
       Protocol::ChunkHandler.new do |chunk|
         raise_if_cancelled!
         chunk = tool_call_ids.assign(chunk).as(CrystalLLM::Chunk)
         chunk.index = (index += 1)
+        chunk.content.try { |content| answer << content }
+        chunk.answer_so_far(answer)
         stream_tracker.try(&.call(chunk))
         on_chunk.call(chunk)
         raise_if_cancelled!
@@ -3226,8 +4117,9 @@ module CrystalLLM
         decisions[id] = decision unless decision.nil?
       end
       executable, denied = partition_pending_tool_calls(local_calls)
-      running = executable
-      executable = executable.reject { |_id, tool_call| exclusive_blocked?(tool_call, running) }
+      running = {} of String? => ToolCall
+      executable.each { |id, tool_call| running[id] = tool_call unless exclusive_blocked?(tool_call, running) }
+      executable = running
       claimed = claim_tool_calls(executable, server_calls.select(decisions.keys).merge(denied))
       answer_claimed_tool_calls(claimed, server_calls, decisions, executable, denied)
       answer_capped_tool_calls(response)
@@ -3265,7 +4157,15 @@ module CrystalLLM
       cap = @tool_call_cap
       return [] of String? unless cap && response
 
-      response.tool_calls.reject(&.remote?).skip(cap).map(&.id)
+      cappable_tool_calls(response).skip(cap).map(&.id)
+    end
+
+    # A call that closes a sequence answers the provider's native call for
+    # the calls before it, so it runs whatever the cap.
+    private def cappable_tool_calls(response : Message) : Array(ToolCall)
+      response.tool_calls.values.reject do |tool_call|
+        tool_call.remote? || closes_tool_sequence?(tool_call, response)
+      end
     end
 
     private def capped_tool_call?(tool_call : ToolCall) : Bool
@@ -3282,7 +4182,7 @@ module CrystalLLM
 
     private def instrument_capped_tool_calls(response : Message) : Nil
       cap = @tool_call_cap || 0
-      requested = response.tool_calls.count { |tool_call| !tool_call.remote? }
+      requested = cappable_tool_calls(response).size
       payload = Support::Instrumentation::Payload.new
       payload["chat"] = self
       payload["provider"] = response.provider || @provider.slug
@@ -3303,7 +4203,7 @@ module CrystalLLM
         respond_to_tool_approvals(server_calls.select(claimed), decisions)
         deny_tool_calls(denied.select(claimed))
         runnable = answer_interrupted_tool_calls(executable.select(claimed))
-        if concurrency && executable.values.none? { |tool_call| ordered?(tool_call) }
+        if concurrency && @tool_call_state.concurrent? && executable.values.none? { |tool_call| ordered?(tool_call) }
           handle_concurrent_tool_calls(runnable)
         else
           handle_sequential_tool_calls(runnable)
@@ -3313,7 +4213,7 @@ module CrystalLLM
         stopped_by = error
         raise error
       ensure
-        release_tool_calls(claimed, stopped_by, finished: finished)
+        @tool_call_state.release(claimed, stopped_by, finished: finished)
       end
     end
 
@@ -3346,11 +4246,6 @@ module CrystalLLM
       end
     end
 
-    private def release_tool_calls(ids : Array(String?), stopped_by : Exception?, *, finished : Bool) : Nil
-      answered = messages.compact_map { |message| message.tool_call_id if message.tool_result? }
-      @tool_call_state.release(ids.reject { |id| answered.includes?(id) }, stopped_by, finished: finished)
-    end
-
     private def max_run_time_for(tool_call : ToolCall) : Int32 | Float64
       tool_for(tool_call).try(&.max_run_time) || @config.max_run_time
     end
@@ -3381,7 +4276,7 @@ module CrystalLLM
       return false if tool_call.malformed_arguments?
 
       tool = tool_for(tool_call)
-      return approval_decision(tool, tool_call) if tool && tool.requires_approval?(tool_call)
+      return approval_decision(tool, tool_call) if tool && tool.requires_approval?(effective_tool_call(tool_call))
 
       !@tool_call_state.denied?(tool_call)
     end
@@ -3435,10 +4330,34 @@ module CrystalLLM
     end
 
     private def remembered_tool_identity(tool_call : ToolCall | String) : ToolCallState::Identity
-      call = tool_call.is_a?(ToolCall) ? tool_call : find_tool_call(tool_call)
-      raise ArgumentError.new("Unknown tool call: #{tool_call.inspect}") unless call
+      ToolCallState.remembered_identity(known_tool_call(tool_call))
+    end
 
-      ToolCallState.remembered_identity(call)
+    private def approvable_arguments(tool_call : ToolCall | String,
+                                     arguments : Hash(String, JSON::Any)?) : Hash(String, JSON::Any)?
+      return if arguments.nil?
+
+      call = known_tool_call(tool_call)
+      ToolCallState.started_call!(call) if tool_call_started?(call)
+      ToolCallState.approved_arguments(call, arguments)
+    end
+
+    private def record_approved_arguments(tool_call : ToolCall | String,
+                                          arguments : Hash(String, JSON::Any)?) : Nil
+      id = tool_call.is_a?(ToolCall) ? tool_call.id : tool_call
+      call = find_tool_call(id)
+      return if arguments.nil? && call && tool_call_started?(call)
+
+      @tool_call_state.record_approved_arguments(id, arguments)
+    end
+
+    private def tool_call_started?(tool_call : ToolCall) : Bool
+      @tool_call_state.started?(tool_call) || !tool_call_input(tool_call).nil?
+    end
+
+    private def known_tool_call(tool_call : ToolCall | String) : ToolCall
+      call = tool_call.is_a?(ToolCall) ? tool_call : find_tool_call(tool_call)
+      call || raise ArgumentError.new("Unknown tool call: #{tool_call.inspect}")
     end
 
     private def tool_call_answered?(tool_call : ToolCall | String) : Bool
@@ -3464,7 +4383,7 @@ module CrystalLLM
 
     private def tool_call_approval(tool : Tool?, tool_call : ToolCall) : Bool?
       if resolver = tool.try(&.approval_resolver)
-        return resolver.call(tool_call)
+        return resolver.call(effective_tool_call(tool_call))
       end
 
       @tool_call_state.decision(tool_call)
@@ -3509,36 +4428,111 @@ module CrystalLLM
     private def execute_tool_with_callbacks(tool_call : ToolCall) : ToolOutcome
       raise_if_cancelled!
       @tool_call_state.started(tool_call)
-      @callbacks.before_tool_call.each(&.call(tool_call))
+      arguments = @tool_call_state.approved_arguments(tool_call)
+      tool_call = tool_call.with_arguments(Support::Utils.deep_dup(arguments)) if arguments
+      return error_result(edited_arguments_refusal(tool_call)) unless approved_to_run?(tool_call)
+
+      note = arguments ? edited_arguments_note(tool_call) : nil
+      run_callbacks { @callbacks.before_tool_call.each(&.call(tool_call)) }
       result = run_around_tool_call(tool_call) { execute_tool(tool_call) }
       return result if result.is_a?(Paused)
 
-      content = result.is_a?(Tool::Halt) ? result.content : result
-      @callbacks.after_tool_result.each(&.call(content))
-      result
+      content = result.is_a?(Tool::Halt | Tool::BackgroundResult) ? result.content : result
+      run_callbacks { @callbacks.after_tool_result.each(&.call(content)) }
+      note ? with_arguments_note(result, note) : result
+    end
+
+    # *tool_call* with the arguments it runs with: those a person approved,
+    # or the model's.
+    private def effective_tool_call(tool_call : ToolCall) : ToolCall
+      arguments = @tool_call_state.approved_arguments(tool_call)
+      arguments ? tool_call.with_arguments(Support::Utils.deep_dup(arguments)) : tool_call
+    end
+
+    # The arguments may have changed since the call was checked, in
+    # another process that stored or cleared an edit, so the approval is
+    # checked again on the ones the call runs with.
+    private def approved_to_run?(tool_call : ToolCall) : Bool
+      tool = tool_for(tool_call)
+      return true unless tool && tool.requires_approval?(tool_call)
+
+      approval_decision(tool, tool_call) == true
+    end
+
+    private def edited_arguments_refusal(tool_call : ToolCall) : String
+      "The #{tool_call.name} call was not approved with the arguments #{tool_call.arguments.to_json}."
+    end
+
+    private def edited_arguments_note(tool_call : ToolCall) : String
+      "The user approved this call with changed arguments: #{tool_call.arguments.to_json}"
+    end
+
+    # Keeps a structured result an object, so its error still parses, by
+    # giving the note a field of its own, one the tool's result does not
+    # use. Search results carry it as one more result, since some
+    # providers take nothing else beside them.
+    private def with_arguments_note(result : Tool::Content | Tool::Halt | Tool::BackgroundResult,
+                                    note : String) : Tool::Content | Tool::Halt | Tool::BackgroundResult
+      case result
+      when Tool::Halt             then Tool::Halt.new(noted_arguments(result.content, note))
+      when Tool::BackgroundResult then Tool::BackgroundResult.new(noted_arguments(result.content, note))
+      else                             noted_arguments(result.as(Tool::Content), note)
+      end
+    end
+
+    private def noted_arguments(result : Tool::Content, note : String) : Tool::Content
+      if result.is_a?(SearchResults)
+        approved = {"title" => JSON::Any.new("Approved arguments"), "text" => JSON::Any.new(note)}
+        return SearchResults.new(result.results + [approved])
+      end
+      content = result.is_a?(JSON::Any) ? result.as_h? : nil
+      return noted_content(result, [note]) unless content
+
+      field = "arguments_note"
+      while content.has_key?(field)
+        field = "approved_#{field}"
+      end
+      JSON::Any.new(content.merge({field => JSON::Any.new(note)}))
     end
 
     private def run_around_tool_call(tool_call : ToolCall, &execute : -> ToolOutcome) : ToolOutcome
       ran = false
-      result = nil.as(ToolOutcome?)
-      outcome = Proc(ToolOutcome).new do
-        value = result
-        ran && value ? value : error_result("The #{tool_call.name} call did not run.").as(ToolOutcome)
-      end
+      result = error_result("The #{tool_call.name} call did not run.").as(ToolOutcome)
       chain = Proc(ToolOutcome).new do
-        result = execute.call unless ran
+        unless ran
+          begin
+            result = execute.call
+          rescue error : Exception
+            result = error_result(error.message || error.class.name).as(ToolOutcome)
+            raise error
+          end
+        end
         ran = true
-        outcome.call
+        result
       end
       @callbacks.around_tool_call.reverse_each do |callback|
         inner = chain
         chain = Proc(ToolOutcome).new do
-          callback.call(tool_call, inner)
-          outcome.call
+          ran_inner = false
+          run = Proc(ToolOutcome).new do
+            ran_inner = true
+            inner.call
+          end
+          answer = callback.call(tool_call, run)
+          unless ran || ran_inner
+            answer.call.try { |answered| result = answered }
+          end
+          result
         end
       end
       chain.call
-      outcome.call
+    end
+
+    private def tool_result_finish_reason(result : ToolResult) : String?
+      case result
+      when Tool::Halt             then "halted"
+      when Tool::BackgroundResult then "background"
+      end
     end
 
     # A result longer than the inline limit is saved in the chat's files
@@ -3547,16 +4541,36 @@ module CrystalLLM
     # The MCP::Result of an MCP tool with a UI stays on the message
     # (`Message#mcp_result`).
     private def add_tool_result_message(tool_call : ToolCall, result : ToolResult) : Message
-      halted = result.is_a?(Tool::Halt)
-      result = result.content if result.is_a?(Tool::Halt)
+      finish_reason = tool_result_finish_reason(result)
+      result = result.content if result.is_a?(Tool::Halt | Tool::BackgroundResult)
       content, attachments = split_tool_result(result)
-      content = @file_references.try(&.spill(tool_for(tool_call), tool_call, content)) || content
-      content = context_budget_for_model.try(&.cap(content)) || content
+      content = bound_tool_result(tool_call, content)
       mcp_result = result.is_a?(MCP::Result) && result.ui_uri ? result : nil
       message = add_message(role: :tool, content: content, attachments: attachments, tool_call_id: tool_call.id,
-        provider_call_id: tool_call.provider_call_id, mcp_result: mcp_result, finish_reason: halted ? "halted" : nil)
+        provider_call_id: tool_call.provider_call_id, mcp_result: mcp_result, finish_reason: finish_reason)
       run_after_message(message)
       message
+    end
+
+    private def bound_tool_result(tool_call : ToolCall, content : String) : String
+      header = served_skill_header(tool_call, content)
+      content = content.lchop(header) if header
+      content = @file_references.try(&.spill(tool_for(tool_call), tool_call, content)) || content
+      content = cap_tool_result(tool_call, content, reserved: header.to_s.size)
+      header ? "#{header}#{content}" : content
+    end
+
+    # Hook for skills served by MCP servers: the header of a served skill
+    # stays whole, since it is what gates `run_code`.
+    private def served_skill_header(tool_call : ToolCall, content : String) : String?
+      nil
+    end
+
+    private def cap_tool_result(tool_call : ToolCall, content : String, *, reserved : Int32) : String
+      budget = context_budget_for_model
+      return content if budget.nil? || tool_for(tool_call).is_a?(Tools::Search)
+
+      budget.cap(content, reserved: reserved)
     end
 
     # The tool has run, so a result that cannot be sent goes back as an
@@ -3586,8 +4600,8 @@ module CrystalLLM
       agent_fields(payload)
 
       CrystalLLM.instrument("tool_call.crystal_llm", payload, config: @config) do |event|
-        checkpoint = Proc(Nil).new { raise_if_cancelled! }
-        result = Support::Cancellation.watch(checkpoint) do
+        checkpoint = Proc(Nil).new { observe_cancellation }
+        result = Support::Cancellation.nest(checkpoint) do
           Support::ProgressReporter.listen(progress_listener(tool_call)) { invoke_tool(tool, tool_call, arguments) }
         end
         unless result.is_a?(Paused)
@@ -3613,27 +4627,32 @@ module CrystalLLM
       callbacks = @callbacks.after_tool_progress
       return if callbacks.empty?
 
-      Proc(Progress, Nil).new { |progress| callbacks.each(&.call(tool_call, progress)) }
+      Proc(Progress, Nil).new { |progress| run_callbacks { callbacks.each(&.call(tool_call, progress)) } }
     end
 
-    # A tool that returns a Task pauses its call on it.
+    # The mcp area adds its rescue of an MCP task's error here
+    # (ruby_llm: `rescue MCP::TaskError`), which pauses a call whose task is
+    # still alive.
     private def invoke_tool(tool : Tool, tool_call : ToolCall, arguments : Hash(String, JSON::Any)) : ToolOutcome
       input = tool_call_input(tool_call)
       result = Tool.asking(tool, input) do
         rescuing_tool(tool) do
-          if input
-            tool.resume_call(input, arguments, tool_call: tool_call)
-          else
-            tool.call(arguments, tool_call: tool_call)
+          within_timeout(tool, tool_call, input) do
+            if input
+              tool.resume_call(input, arguments, tool_call: tool_call)
+            else
+              tool.call(arguments, tool_call: tool_call)
+            end
           end
         end
       end
-      return pause_tool_call(tool_call, result.to_h) if result.is_a?(Task)
+      return run_or_pause(tool, tool_call, result, input) if result.is_a?(Task)
 
-      record_tool_call_input(tool_call, nil) if input
+      record_tool_call_input(tool_call, nil) if input && !@delivering
       with_decline_notes(result, input)
     rescue error : InputRequiredError
-      pause_tool_call(tool_call, error.to_h)
+      notes = tool_call_input(tool_call).try(&.["notes"]?).try(&.as_a?) || [] of JSON::Any
+      pause_tool_call(tool_call, error.to_h, notes.map { |note| note_text(note) })
     end
 
     # The one place a tool's `Tool.rescue_from` handlers run, so they cover
@@ -3646,22 +4665,114 @@ module CrystalLLM
         yield
       rescue error : InputRequiredError | CancelledError | Tool::HaltSignal
         raise error
+      rescue error : ToolTimeoutError
+        tool.rescues?(error) ? tool.rescue_with_handler(error) : error_result(error.message.to_s)
       rescue error : Exception
         tool.rescue_with_handler(error)
       end
     end
 
-    private def with_decline_notes(result : Tool::Content | Tool::Halt, input : Hash(String, JSON::Any)?) : Tool::Content | Tool::Halt
-      requests = input.try(&.["requests"]?).try(&.as_a?) || [] of JSON::Any
-      notes = requests.compact_map do |request|
+    # What a tool run in a fiber of its own came to.
+    private record TimedResult, value : ToolResult?, error : Exception?
+
+    # Runs the block in a fiber of its own when the call has a timeout, and
+    # stops waiting for it once the time is up. The call then stops at its
+    # next checkpoint with a CancelledError, so the code it interrupts
+    # cleans up as for a cancelled chat. Each call expires with an error of
+    # its own, so a call nested inside another, as in a subagent, lets the
+    # outer call's expiry through. Checking on a task an MCP server already
+    # accepted is one request, not a run, so it keeps the task paused.
+    private def within_timeout(tool : Tool, tool_call : ToolCall, input : Hash(String, JSON::Any)?,
+                               &run : -> ToolResult) : ToolResult
+      seconds = tool.timeout
+      seconds = @tool_timeout if seconds.nil?
+      return run.call if !seconds.is_a?(Int32 | Float64) || (tool.is_a?(MCP::Tool) && input.try(&.has_key?("task")))
+
+      expiry = Support::Cancellation::Expired.new
+      expired = false
+      result = run_expiring(seconds, -> { raise expiry if expired }, -> { expired = true }, run)
+      return result if result.is_a?(ToolResult)
+      raise result if result && !result.same?(expiry)
+
+      raise ToolTimeoutError.new("The #{tool_call.name} call ran past its #{seconds}-second timeout and was " \
+                                 "stopped. #{MCP::Outages::PARTLY_RUN}")
+    end
+
+    # Runs *run* in a fiber with *checkpoint* watched, calling *expire* once
+    # *seconds* passed. Returns its value or its error, or nil when it was
+    # still running a moment after it expired.
+    private def run_expiring(seconds : Int32 | Float64, checkpoint : Proc(Nil), expire : Proc(Nil),
+                             run : Proc(ToolResult)) : ToolResult | Exception | Nil
+      finished = Channel(TimedResult).new(1)
+      around = Support::Cancellation::CHECKPOINT.get
+      abandoned = nil.as(Exception?)
+      stop = -> do
+        abandoned.try { |error| raise error }
+        checkpoint.call
+      end
+      storage = Support::FiberStorage.snapshot
+      spawn do
+        value = nil.as(ToolResult?)
+        Support::FiberStorage.inherit(storage) do
+          Support::Cancellation.nest(stop) { value = run.call }
+        end
+        finished.send(TimedResult.new(value, nil))
+      rescue error : Exception
+        finished.send(TimedResult.new(nil, error))
+      end
+
+      deadline = Time.instant + seconds.seconds
+      expired = false
+      loop do
+        wait = {deadline - Time.instant, Support::Cancellation::CHECK_INTERVAL.seconds}.min
+        select
+        when timed = finished.receive
+          return timed.error || timed.value
+        when timeout({wait, Time::Span.zero}.max)
+        end
+        raise_if_outer_call_expired(around) { |error| abandoned = error }
+        next if Time.instant < deadline
+        return if expired
+
+        expire.call
+        expired = true
+        deadline = Time.instant + TIMEOUT_GRACE
+      end
+    end
+
+    # An expired call around this one stops the wait at once. A cancelled
+    # chat does not: the tool stops at its own checkpoint, or finishes and
+    # keeps its result, as it does without a timeout.
+    private def raise_if_outer_call_expired(around : Proc(Nil)?, & : Exception ->) : Nil
+      around.try(&.call)
+    rescue error : Support::Cancellation::Expired
+      yield error
+      raise error
+    rescue CancelledError
+    end
+
+    private def with_decline_notes(result : Tool::Content | Tool::Halt | Tool::BackgroundResult,
+                                   input : Hash(String, JSON::Any)?) : Tool::Content | Tool::Halt | Tool::BackgroundResult
+      notes = decline_notes(input)
+      return result if notes.empty?
+
+      result.is_a?(Tool::Halt) ? Tool::Halt.new(noted_content(result.content, notes)) : noted_content(result.as(Tool::Content), notes)
+    end
+
+    # What to tell the model about each question a person declined: the
+    # notes kept with a task the call went on to, then those of *input*.
+    # A program's own calls take theirs in the program.
+    private def decline_notes(input : Hash(String, JSON::Any)?) : Array(String)
+      return [] of String unless input
+
+      notes = (input["notes"]?.try(&.as_a?) || [] of JSON::Any).map { |note| note_text(note) }
+      (input["requests"]?.try(&.as_a?) || [] of JSON::Any).each do |request|
         next if request["call"]?
 
         note = Support::JSONValue.presence(Support::JSONValue.dig?(request, "response", "note"))
-        "The user declined: #{note_text(note)}" if note
+        notes << "The user declined: #{note_text(note)}" if note
       end
-      return result if notes.empty?
-
-      result.is_a?(Tool::Halt) ? Tool::Halt.new(noted_content(result.content, notes)) : noted_content(result, notes)
+      notes
     end
 
     # The notes follow an MCP result as text blocks of its content.
@@ -3682,7 +4793,17 @@ module CrystalLLM
       parts
     end
 
-    private def pause_tool_call(tool_call : ToolCall, state : Hash(String, JSON::Any)) : Paused
+    # A tool that returns a Task pauses its call on it, or goes on in the
+    # background.
+    private def run_or_pause(tool : Tool, tool_call : ToolCall, task : Task,
+                             input : Hash(String, JSON::Any)?) : Tool::BackgroundResult | Paused
+      return run_in_background(tool_call, task) if input.nil? && !tool_call.is_a?(CodeExecution::ProgramCall) && background_call?(tool)
+
+      pause_tool_call(tool_call, task.to_h, decline_notes(input))
+    end
+
+    private def pause_tool_call(tool_call : ToolCall, state : Hash(String, JSON::Any), notes : Array(String)) : Paused
+      state = state.merge({"notes" => JSON::Any.new(notes.map { |note| JSON::Any.new(note) })}) unless notes.empty?
       record_tool_call_input(tool_call, state)
       PAUSED
     end
@@ -3757,7 +4878,9 @@ module CrystalLLM
 
       recorded = false
       @tool_call_state.settle(tool_call) do |input|
-        question.answered_input(input, response).tap { |answered| recorded = answered != input }
+        answered = question.answered_input(input, response)
+        recorded = answered != input
+        answered
       end
       recorded
     end
@@ -3891,8 +5014,46 @@ module CrystalLLM
 
     private def cancel_task(tool_call : ToolCall, state : Hash(String, JSON::Any)) : Nil
       task_for(tool_call, state).cancel
-    rescue error : Error | ConfigurationError | IO::Error
+    rescue error : Error | ConfigurationError
       CrystalLLM.logger.debug { "CrystalLLM could not cancel the task of tool call #{tool_call.id}: #{error.message}" }
+    rescue error : Exception
+      CrystalLLM.logger.warn do
+        "CrystalLLM could not cancel the task of tool call #{tool_call.id}: #{error.class}: #{error.message}"
+      end
+    end
+
+    private def pending_task_states : Array({ToolCall, Hash(String, JSON::Any)})
+      states = [] of {ToolCall, Hash(String, JSON::Any)}
+      response = pending_tool_response
+      return states unless response
+
+      pending_tool_calls(response).each do |tool_call|
+        state = tool_call_input(tool_call)
+        states << {tool_call, state} if state && state.has_key?("task") && !unanswered?(state)
+      end
+      states
+    end
+
+    # Whether a task waits to be resumed. Reads each first, so one that can't
+    # be loaded raises before anything runs, unless the chat is stopping.
+    private def resumable_tasks? : Bool
+      states = pending_task_states
+      states.each { |tool_call, state| check_task(tool_call, state) }
+      !states.empty?
+    end
+
+    private def check_task(tool_call : ToolCall, state : Hash(String, JSON::Any)) : Nil
+      task_for(tool_call, state)
+      nil
+    rescue error : Exception
+      raise error unless cancellation_requested?
+    end
+
+    private def cancellation_requested? : Bool
+      raise_if_cancelled!
+      false
+    rescue error : Exception
+      error.is_a?(CancelledError)
     end
 
     private def apply_tool_concurrency(value : Bool | String | Symbol | Nil) : Nil
@@ -3939,6 +5100,20 @@ module CrystalLLM
       raise ArgumentError.new("Invalid #{option} value: #{limit.inspect}. Valid values are positive integers")
     end
 
+    private def normalize_cost_limit(limit : Number?) : Int32 | Float64 | Nil
+      return if limit.nil?
+      return Tool.seconds(limit) if limit > 0 && limit.to_f64.finite?
+
+      raise ArgumentError.new("Invalid cost value: #{limit.inspect}. Valid values are positive amounts in US dollars")
+    end
+
+    private def normalize_tool_timeout(seconds : Number?) : Int32 | Float64 | Nil
+      return if seconds.nil?
+      return Tool.seconds(seconds) if Tool.timeout?(seconds)
+
+      raise ArgumentError.new("Invalid timeout value: #{seconds.inspect}. Valid values are positive numbers of seconds")
+    end
+
     private def normalize_tool_choice(choice : String | Symbol) : String
       choice.to_s
     end
@@ -3960,7 +5135,7 @@ module CrystalLLM
     end
 
     private def last_non_system_message : Message?
-      messages.reverse_each.find { |message| message.role != "system" }
+      messages.reverse_each.find { |message| message.role != "system" && !Compaction.summary?(message) }
     end
 
     private def pending_tool_response : Message?
@@ -3972,7 +5147,8 @@ module CrystalLLM
     # it, as the placeholder of a process that died after a tool finished.
     private def latest_response(list : Array(Message)) : Message?
       list.reverse_each.find do |message|
-        message.role != "system" && !message.tool_result? && !blank_response?(message)
+        message.role != "system" && !message.tool_result? && !blank_response?(message) &&
+          !Compaction.summary?(message)
       end
     end
 
@@ -3982,15 +5158,23 @@ module CrystalLLM
     #
     # :nodoc:
     def placeholder?(message : Message?) : Bool
-      return false unless message && blank_response?(message) && !unfinished?(message)
+      return false unless message && Chat.placeholder_shape?(message.role, message.finish_reason)
+      return false unless blank_response?(message) && !unfinished?(message)
 
-      message.finish_reason.nil? && message.tokens.input.nil?
+      message.tokens.input.nil?
     end
 
     private def blank_response?(message : Message) : Bool
       message.role == "assistant" && !message.tool_call? && message.content.to_s.strip.empty? &&
         message.attachments.empty? && message.thinking.nil? && message.server_tool_calls.empty? &&
-        message.raw_content.nil? && message.raw_reasoning.nil?
+        no_raw_output?(message)
+    end
+
+    # A compaction marker alone is the row made for a summary not yet
+    # stored, so it carries no output.
+    private def no_raw_output?(message : Message) : Bool
+      (message.raw_content.nil? || Message.compaction_placeholder?(message.raw_content)) &&
+        message.raw_reasoning.nil?
     end
 
     private def pending_tool_calls(response : Message) : ToolCall::Collection

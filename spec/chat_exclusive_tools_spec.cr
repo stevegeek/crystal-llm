@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_exclusive_tools_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_exclusive_tools_spec.rb @ ruby_llm 2.3.0.
 # Crystal runs tool calls on fibers only, so the examples run once, with
 # `concurrency: :fibers`, where ruby_llm runs them with threads and with
 # fibers. The tool that pauses on a task reads whether it finished from a
@@ -34,6 +34,8 @@ module ChatExclusiveToolsSpec
   logged_tool Click, "click", alone: true
   logged_tool Type, "type", alone: true
   logged_tool ApproveClick, "approve_click", alone: true, approval: true
+
+  logged_tool ApproveRead, "approve_read", approval: true
 
   class SubClick < Click
   end
@@ -147,6 +149,22 @@ describe CrystalLLM::Chat do
       chat.complete
 
       chat.messages.select(&.tool_result?).map(&.content).should eq(%w[read_a approve_click read_b])
+    end
+
+    it "holds the calls after an exclusive call that waits for an earlier approval" do
+      ChatSpec.script(ChatExclusiveToolsSpec.calls("read_a", "approve_read", "click", "read_b"),
+        ChatExclusiveToolsSpec.answer)
+      chat = ChatExclusiveToolsSpec.chat.with_tools(ChatExclusiveToolsSpec::ApproveRead)
+
+      chat.ask("Go")
+
+      (chat.waiting? && chat.pending_questions.any?(&.approval?)).should be_true
+      chat.messages.select(&.tool_result?).map(&.content).should eq(%w[read_a])
+
+      chat.approve(chat.pending_questions.find!(&.approval?))
+      chat.complete
+
+      chat.messages.select(&.tool_result?).map(&.content).should eq(%w[read_a approve_read click read_b])
     end
 
     it "holds the calls after an exclusive call that paused on a task" do

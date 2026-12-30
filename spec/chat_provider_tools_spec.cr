@@ -187,6 +187,12 @@ module ChatProviderToolsSpec
     AnthropicSpec.protocol(CrystalLLM::Providers::Anthropic.new(CrystalLLM.config))
   end
 
+  def self.mistral_conversation : CrystalLLM::Chat
+    CrystalLLM::Provider.register(:mistral, CrystalLLM::Providers::Mistral)
+    CrystalLLM.config.mistral_api_key = "test-key"
+    CrystalLLM.chat(model: "mistral-small-latest", provider: :mistral, protocol: :conversations)
+  end
+
   def self.json(text : String) : JSON::Any
     JSON.parse(text)
   end
@@ -300,6 +306,22 @@ describe CrystalLLM::Chat do
         ChatProviderToolsSpec.json(%([{"type": "url", "name": "example", "url": "https://mcp.example.com"}])))
       payload["tools"].as_a.should contain(
         ChatProviderToolsSpec.json(%({"type": "mcp_toolset", "mcp_server_name": "example"})))
+    end
+
+    it "sends the MCP beta that records each server tool list" do
+      handler = ->(context : HTTP::Server::Context, _count : Int32) do
+        context.response.content_type = "application/json"
+        context.response.print({content: [{type: "text", text: "hi"}], stop_reason: "end_turn"}.to_json)
+      end
+      TransportSpec.with_server(handler) do |base, requests|
+        chat = ChatProviderToolsSpec.anthropic_chat
+        CrystalLLM.config.anthropic_api_base = base
+        CrystalLLM.chat(model: chat.model.id, provider: :anthropic)
+          .with_provider_tools(mcp: {url: "https://mcp.example.com", name: "example"})
+          .ask("Hi")
+
+        requests.map(&.headers["anthropic-beta"]?).should eq(["mcp-client-2026-11-21"])
+      end
     end
 
     it "translates allowed_tools on the Anthropic MCP alias into toolset configs" do
@@ -417,6 +439,55 @@ describe CrystalLLM::Chat do
         ChatProviderToolsSpec.json(%({"type": "file_search", "vector_store_ids": ["vs_1", "vs_2"]})))
       xai["tools"].as_a.should contain(
         ChatProviderToolsSpec.json(%({"type": "file_search", "vector_store_ids": ["vs_1"], "max_num_results": 5})))
+    end
+
+    it "renders vector stores as each protocol names its file search stores" do
+      openai = CrystalLLM::VectorStore.new(id: "vs_1", provider: "openai")
+      gemini = CrystalLLM::VectorStore.new(id: "fileSearchStores/docs", provider: "gemini")
+
+      payloads = {
+        openai: ChatProviderToolsSpec.openai_chat.with_provider_tools(file_search: [openai, "vs_2"]).render,
+        xai:    ChatProviderToolsSpec.xai_chat
+          .with_provider_tools(file_search: {stores: openai, max_num_results: 5}).render,
+        gemini: ChatProviderToolsSpec.provider_chat("gemini-3.5-flash", "gemini")
+          .with_provider_tools(file_search: gemini).render,
+        mistral: ChatProviderToolsSpec.mistral_conversation
+          .with_provider_tools(file_search: CrystalLLM::VectorStore.new(id: "lib-1")).render,
+      }.map { |name, payload| {name.to_s, payload["tools"].as_a} }.to_h
+
+      payloads["openai"].should contain(
+        ChatProviderToolsSpec.json(%({"type": "file_search", "vector_store_ids": ["vs_1", "vs_2"]})))
+      payloads["xai"].should contain(
+        ChatProviderToolsSpec.json(%({"type": "file_search", "vector_store_ids": ["vs_1"], "max_num_results": 5})))
+      payloads["gemini"].should contain(
+        ChatProviderToolsSpec.json(%({"file_search": {"fileSearchStoreNames": ["fileSearchStores/docs"]}})))
+      payloads["mistral"].should contain(
+        ChatProviderToolsSpec.json(%({"type": "document_library", "library_ids": ["lib-1"]})))
+    end
+
+    it "renders Gemini web fetch as url context" do
+      payload = ChatProviderToolsSpec.provider_chat("gemini-3.5-flash", "gemini")
+        .with_provider_tools(:web_fetch).render
+
+      payload["tools"].as_a.should contain(ChatProviderToolsSpec.json(%({"url_context": {}})))
+    end
+
+    it "renders vector stores for the Gemini Interactions file search tool" do
+      renderer = CrystalLLM::Protocols::Interactions::SERVER_TOOL_ALIASES["file_search"]
+        .as(Proc(Hash(String, JSON::Any), Hash(String, JSON::Any)))
+
+      renderer.call(ChatProviderToolsSpec.hash(%({"stores": ["fileSearchStores/docs"]}))).should eq(
+        ChatProviderToolsSpec.hash(
+          %({"tool": {"type": "file_search", "file_search_store_names": ["fileSearchStores/docs"]}})))
+    end
+
+    it "keeps stores as ids in the chat tool options" do
+      chat = ChatProviderToolsSpec.openai_chat
+        .with_provider_tools(file_search: CrystalLLM::VectorStore.new(id: "vs_1"))
+
+      chat.provider_tools.should eq([
+        ChatProviderToolsSpec.hash(%({"name": "file_search", "options": {"stores": ["vs_1"]}})),
+      ])
     end
 
     it "renders xAI Responses aliases with passthrough options" do

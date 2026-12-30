@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/agent_rescue_from_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/agent_rescue_from_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm stubs the operation (or `provider.complete`) to raise; here the
 # scripted provider raises the error, and each operation that does not call
 # the provider fails as it would: `run_tools` through a tool that raises,
@@ -541,7 +541,7 @@ describe CrystalLLM::Agent do
           ChatSpec.script
           chat = AgentRescueFromSpec::GuardedChat.chat
           AgentRescueFromSpec.pending_call(chat)
-          chat.compact.content.should eq("rescued CrystalLLM::PendingToolCallsError")
+          chat.compact.not_nil!.content.should eq("rescued CrystalLLM::PendingToolCallsError")
         when "run_tools"
           ChatSpec.script
           chat = AgentRescueFromSpec::GuardedChat.chat

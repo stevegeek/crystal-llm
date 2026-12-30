@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/agent_rails_spec.rb @ ruby_llm 2.2.3 (the parts the core agent code does), against an in-memory ChatRecord.
+# ported from spec/ruby_llm/agent_rails_spec.rb @ ruby_llm 2.3.0 (the parts the core agent code does), against an in-memory ChatRecord.
 # `MemoryChat` keeps what an `acts_as_chat` record keeps of the agent's
 # work: its model and provider, its system message rows (replaced, appended,
 # or left alone as ruby_llm's record does), the instructions applied

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_tool_call_claims_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_tool_call_claims_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm drives these through `ActiveRecord::ChatToolCallState` over a
 # stubbed record; here `ClaimingState`, a `Chat::ToolCallState` subclass,
 # stands in for it, keeping the claims the record would refuse and the calls

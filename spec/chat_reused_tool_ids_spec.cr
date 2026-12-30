@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_reused_tool_ids_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_reused_tool_ids_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm stubs `complete` on the OpenAI provider of the chat; here an
 # OpenAI provider whose `complete` answers from a script stands in for it,
 # so rendering, approvals, and replay still go through the OpenAI protocols.

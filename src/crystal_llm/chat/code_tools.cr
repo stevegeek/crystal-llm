@@ -161,14 +161,13 @@ module CrystalLLM
 
       private def approval_free_tool_names(offered : Hash(String, Tool)) : Array(String)
         registered = tools
-        built_in = [@code_execution_tool, @skill_loader, tool_search_tool] of Tool?
+        built_in = [@code_execution_tool, @skill_loader, tool_search_tool, wait_tool] of Tool?
         built_in.concat(@file_tools)
-        {% if @type.has_method?(:wait_tool) %} built_in << wait_tool {% end %}
         names = offered.keys - built_in.compact.map(&.qualified_name)
         names -= deferred_tool_names unless native_code_tools?
         names.select do |name|
           tool = registered[name]
-          tool.approval_free? && !(tool.responds_to?(:background?) && tool.background?)
+          tool.approval_free? && !tool.background?
         end
       end
 
