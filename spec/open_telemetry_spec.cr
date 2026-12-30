@@ -280,6 +280,15 @@ describe CrystalLLM::OpenTelemetry do
       json_attribute(chat_span, "gen_ai.input.messages")[0]["parts"].as_a.last.should eq(described)
     end
 
+    it "records an MCP result as the content the model receives" do
+      result = CrystalLLM::MCP::Result.new(JSON.parse(%({"content": [{"type": "text", "text": "From the server"}]})).as_h)
+      CrystalLLM.instrument("tool_call.crystal_llm", tool_name: "lookup", tool_call_id: "call_1") do |event|
+        event["result"] = result
+      end
+
+      sole.attributes["gen_ai.tool.call.result"].should eq("From the server")
+    end
+
     it "records tool arguments and results" do
       payload = CrystalLLM::Support::Instrumentation::Payload{"tool_name" => "lookup", "tool_call_id" => "call_1",
                                                               "tool_arguments" => {"city" => JSON::Any.new("Berlin")}}
