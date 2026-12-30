@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/agent/tool_conversion.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/agent/tool_conversion.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class Agent
     # Returns what the agent does, which a model reads when the agent is

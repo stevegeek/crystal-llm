@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/agent/context_budget.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/agent/context_budget.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class Agent
     # Keeps tool results within shares of the model's context window in

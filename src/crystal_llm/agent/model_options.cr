@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/agent/model_options.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/agent/model_options.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class Agent
     # Decides what the `model` macro's options apply to. They belong to the
