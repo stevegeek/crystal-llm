@@ -211,7 +211,7 @@ module VertexSpec
         params = URI.parse(request.resource).query_params
         prefix = "#{bucket}/#{params["prefix"]?}"
         names = objects.keys.select(&.starts_with?(prefix)).map { |key| key.lchop("#{bucket}/") }
-        {200, {items: names.map { |name| {name: name} }}.to_json}
+        {200, {items: names.map { |name| resource_of("#{bucket}/#{name}") }}.to_json}
       end
       router.on("GET", /\A\/storage\/storage\/v1\/b\/[^\/]+\/o\/[^\/]+\z/) do |request|
         parts = VertexSpec.path(request).split('/')
@@ -221,9 +221,15 @@ module VertexSpec
         elsif request.resource.includes?("alt=media")
           {200, objects[key]}
         else
-          {200, {name: key.partition('/').last, size: objects[key].bytesize.to_s, contentType: content_types[key]?,
-                 timeCreated: "1970-01-01T00:00:00Z"}.to_json}
+          {200, resource_of(key).to_json}
         end
+      end
+      router.on("DELETE", /\A\/storage\/storage\/v1\/b\/[^\/]+\/o\/[^\/]+\z/) do |request|
+        parts = VertexSpec.path(request).split('/')
+        deleted = objects.delete("#{URI.decode(parts[-3])}/#{URI.decode(parts[-1])}")
+        next {404, %({"error": {"code": 404, "message": "No such object"}})} if deleted.nil? || vanishing?
+
+        {204, ""}
       end
       router.on("POST", /\A\/storage\/upload\/storage\/v1\/b\/[^\/]+\/o\z/) do |request|
         bucket = URI.decode(VertexSpec.path(request).split('/')[-2])
@@ -235,6 +241,14 @@ module VertexSpec
         {200, resource.to_json}
       end
       router
+    end
+
+    # Whether an object is gone by the time a delete reaches it.
+    property? vanishing = false
+
+    private def resource_of(key : String)
+      {name: key.partition('/').last, size: objects[key].bytesize.to_s, contentType: content_types[key]?,
+       timeCreated: "1970-01-01T00:00:00Z"}
     end
   end
 

@@ -19,6 +19,7 @@ module CrystalLLM
     Provider.providers.clear
     Provider.model_registry_files.clear
     Protocol::StoredUploads.files.clear
+    Protocol::StoredUploads::DELETED.clear
     # Never read or write the cache file of whoever runs the suite.
     config.model_registry_file = nil
     # Quiet unless a spec captures the log.

@@ -27,16 +27,17 @@ module CrystalLLM
       end
 
       # Forgets the upload once the provider deleted it, or reports it no
-      # longer has it.
-      def self.delete_file(provider : Provider, protocol : Protocol, file_id : String) : Nil
+      # longer has it. Returns the provider's response.
+      def self.delete_file(provider : Provider, protocol : Protocol, file_id : String) : Transport::Response?
         id = protocol.parse_file_id(file_id)
-        begin
+        response = begin
           protocol.delete(file_id)
         rescue error : Error
           forget_file(provider, id) if protocol.missing_file?(error)
           raise error
         end
         forget_file(provider, id)
+        response
       end
 
       def self.forget_file(provider : Provider, id : String) : Nil

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/cohere/datasets.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/cohere/datasets.rb @ ruby_llm 2.3.0
 require "json"
 require "uri"
 require "../files"
@@ -14,6 +14,8 @@ module CrystalLLM
       #   there is no optional dependency to ask for.
       # - A record is a `JSON::Any`.
       class Datasets < Protocols::Files
+        LIST_PAGE_SIZE = 100
+
         def rejected_options(operation : String) : Array(String)
           operation == "upload" ? %w[expires_in uri] : super
         end
@@ -72,8 +74,22 @@ module CrystalLLM
           "v1/datasets"
         end
 
-        private def parse_file_response(data : JSON::Any, *, mime_type _mime_type : String? = nil) : UploadedFile
-          data = dataset_fetch(data, "dataset")
+        private def render_list_params(cursor : String?) : Hash(String, String)
+          list_params(limit: LIST_PAGE_SIZE, offset: cursor || 0)
+        end
+
+        private def parse_file_list(data : JSON::Any, cursor : String?) : {Array(UploadedFile), String?}
+          datasets = Support::JSONValue.dig?(data, "datasets").try(&.as_a?) || [] of JSON::Any
+          files = datasets.map { |dataset| parse_dataset(dataset) }
+          {files, files.size == LIST_PAGE_SIZE ? ((cursor || "0").to_i + files.size).to_s : nil}
+        end
+
+        # *mime_type* is not read: the dataset's file name says it.
+        private def parse_file_response(data : JSON::Any, *, mime_type : String? = nil) : UploadedFile
+          parse_dataset(dataset_fetch(data, "dataset"))
+        end
+
+        private def parse_dataset(data : JSON::Any) : UploadedFile
           parts = dataset_parts(data.as_h? || Payload.new)
           original = parts.first?.try { |part| dataset_string(part, "original_url") }
           filename = original ? File.basename(URI.parse(original).path) : "#{dataset_fetch(data, "name").as_s}.jsonl"

@@ -789,8 +789,10 @@ module CrystalLLM
       protocol.list(uri: uri)
     end
 
+    # Returns the provider's response to the deletion.
+    #
     # :nodoc:
-    def delete_file(file_id : String) : Nil
+    def delete_file(file_id : String) : Transport::Response?
       Protocol::StoredUploads.delete_file(self, files_protocol("file deletion"), file_id)
     end
 

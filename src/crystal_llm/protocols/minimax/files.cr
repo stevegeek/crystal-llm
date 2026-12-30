@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/minimax/files.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/minimax/files.rb @ ruby_llm 2.3.0
 require "json"
 require "uri"
 require "../files"
@@ -12,6 +12,19 @@ module CrystalLLM
 
         def rejected_options(operation : String) : Array(String)
           operation == "upload" ? %w[uri expires_in] : super
+        end
+
+        def delete(file_id : String) : Transport::Response?
+          purpose = find(file_id).purpose
+          id = file_id.to_i64? || raise ArgumentError.new(%(invalid MiniMax file id: #{file_id.inspect}))
+          @connection.post(media_url("v1/files/delete"), json(file_id: id, purpose: purpose))
+        end
+
+        # MiniMax returns every file at once.
+        private def list_page(cursor : String?) : {Array(UploadedFile), String?}
+          data = @connection.get(media_url("v1/files/list")).body
+          files = Support::JSONValue.dig?(data, "files").try(&.as_a?) || [] of JSON::Any
+          {files.map { |file| parse_file(file, file.as_h) }, nil}
         end
 
         private def files_url : String
@@ -45,6 +58,10 @@ module CrystalLLM
           file = Support::JSONValue.dig?(data, "file").try(&.as_h?)
           raise Error.new("MiniMax did not return a file") unless file
 
+          parse_file(data, file, mime_type: mime_type)
+        end
+
+        private def parse_file(data : JSON::Any, file : Payload, *, mime_type : String? = nil) : UploadedFile
           purpose = Support::JSONValue.string?(file["purpose"]?)
           uploaded_file(
             data,

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/mistral/files.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/mistral/files.rb @ ruby_llm 2.3.0
 require "json"
 require "../files"
 
@@ -7,8 +7,19 @@ module CrystalLLM
     module Mistral
       # Mistral Files API.
       class Files < Protocols::Files
+        LIST_PAGE_SIZE = 100
+
         def rejected_options(operation : String) : Array(String)
           operation == "upload" ? %w[uri] : super
+        end
+
+        private def render_list_params(cursor : String?) : Hash(String, String)
+          list_params(page: cursor || 0, page_size: LIST_PAGE_SIZE)
+        end
+
+        private def parse_file_list(data : JSON::Any, cursor : String?) : {Array(UploadedFile), String?}
+          files = parse_files(data, "data")
+          {files, files.size == LIST_PAGE_SIZE ? ((cursor || "0").to_i + 1).to_s : nil}
         end
 
         private def render_upload_fields(attachment : Attachment, *, purpose : String? = nil,

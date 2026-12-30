@@ -1,9 +1,10 @@
-# ported from spec/ruby_llm/protocols/vertexai/files_spec.rb @ ruby_llm 2.2.3. Cloud
+# ported from spec/ruby_llm/protocols/vertexai/files_spec.rb @ ruby_llm 2.3.0. Cloud
 # Storage is served by a local server speaking its JSON API, where ruby_llm
 # stubs the google-cloud-storage client. files_storage_clients_spec.rb, about
 # that gem's client cache, has no counterpart.
 
 require "../../spec_helper"
+require "../../support/stub_server"
 require "../../support/vertexai_provider"
 
 # Runs the block with the Files protocol of a provider whose Cloud Storage
@@ -151,6 +152,90 @@ describe CrystalLLM::Protocols::VertexAI::Files do
 
         files.list_uris("gs://crystal-llm-test/batches/")
           .should eq(%w[gs://crystal-llm-test/batches/a.jsonl gs://crystal-llm-test/batches/b.jsonl])
+      end
+    end
+  end
+
+  describe "#list" do
+    it "accepts a prefix to list, unlike other providers" do
+      with_files do |files|
+        files.rejected_options("list").should be_empty
+        files.rejected_options("upload").should eq(%w[purpose expires_in])
+        files.rejected_options("download").should be_empty
+      end
+    end
+
+    it "lists the configured batch prefix as uploaded files by default" do
+      with_files do |files, storage|
+        storage.objects["crystal-llm-test/batches/in.jsonl"] = "x" * 42
+        storage.content_types["crystal-llm-test/batches/in.jsonl"] = "application/jsonl"
+        storage.objects["crystal-llm-test/other.jsonl"] = "x"
+
+        listed = files.list.to_a
+
+        listed.size.should eq(1)
+        file = listed.first
+        file.id.should eq("gs://crystal-llm-test/batches/in.jsonl")
+        file.uri.should eq("gs://crystal-llm-test/batches/in.jsonl")
+        file.provider.should eq("vertexai")
+        file.filename.should eq("in.jsonl")
+        file.byte_size.should eq(42)
+        file.created_at.should eq(Time.unix(0))
+        file.mime_type.should eq("application/jsonl")
+      end
+    end
+  end
+
+  describe "#delete" do
+    uri = "gs://crystal-llm-test/batches/in.jsonl"
+
+    it "deletes the object" do
+      with_files do |files, storage|
+        storage.objects["crystal-llm-test/batches/in.jsonl"] = "x"
+
+        files.delete(uri)
+
+        storage.objects.should be_empty
+      end
+    end
+
+    it "raises when the object is missing" do
+      with_files do |files|
+        expect_raises(CrystalLLM::Error, "GCS object not found: #{uri}") { files.delete(uri) }
+      end
+    end
+
+    it "forgets an upload whose object is already gone" do
+      with_files do |files|
+        StubRecords.use do |records|
+          expect_raises(CrystalLLM::Error, "GCS object not found: #{uri}") { files.provider.delete_file(uri) }
+
+          records.forgotten.should eq([{uri, "vertexai", files.provider.account_identity}])
+        end
+      end
+    end
+
+    it "forgets an upload whose object disappears before the delete" do
+      with_files do |files, storage|
+        storage.objects["crystal-llm-test/batches/in.jsonl"] = "x"
+        storage.vanishing = true
+        StubRecords.use do |records|
+          expect_raises(CrystalLLM::Error, "GCS object not found: #{uri}") { files.provider.delete_file(uri) }
+
+          records.forgotten.should eq([{uri, "vertexai", files.provider.account_identity}])
+        end
+      end
+    end
+
+    it "keeps the records when the bucket is missing" do
+      with_files do |files|
+        StubRecords.use do |records|
+          expect_raises(CrystalLLM::Error, /GCS bucket not found/) do
+            files.provider.delete_file("gs://missing/batches/in.jsonl")
+          end
+
+          records.forgotten.should be_empty
+        end
       end
     end
   end

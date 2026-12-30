@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/xai/files.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/xai/files.rb @ ruby_llm 2.3.0
 require "json"
 require "../files"
 
@@ -7,8 +7,21 @@ module CrystalLLM
     module XAI
       # xAI Files API.
       class Files < Protocols::Files
+        LIST_PAGE_SIZE = 100
+
         def rejected_options(operation : String) : Array(String)
           operation == "upload" ? %w[uri] : super
+        end
+
+        private def render_list_params(cursor : String?) : Hash(String, String)
+          list_params(limit: LIST_PAGE_SIZE, pagination_token: cursor)
+        end
+
+        # xAI may return a token with the last page, which ends short.
+        private def parse_file_list(data : JSON::Any, cursor : String?) : {Array(UploadedFile), String?}
+          files = parse_files(data, "data")
+          token = page_cursor(Support::JSONValue.dig?(data, "pagination_token"))
+          {files, files.size == LIST_PAGE_SIZE ? token : nil}
         end
 
         private def render_upload_fields(attachment : Attachment, *, purpose : String? = nil,

@@ -3,7 +3,7 @@
 # ruby_llm stores Bedrock batch input and output in S3 through the
 # aws-sdk-s3 gem (`Aws::S3::Client`). Crystal has no AWS SDK, so this is the
 # part of it `Protocols::Bedrock::Files` uses: PutObject, HeadObject,
-# GetObject, and ListObjectsV2 over S3's REST API, signed with SigV4 for
+# GetObject, DeleteObject, and ListObjectsV2 over S3's REST API, signed with SigV4 for
 # the s3 service.
 require "digest/sha256"
 require "html"
@@ -47,8 +47,11 @@ module CrystalLLM
         # What HeadObject reports.
         record ObjectInfo, content_length : Int64?, last_modified : Time?, content_type : String?
 
+        # An object as ListObjectsV2 describes it.
+        record StoredObject, key : String, size : Int64?, last_modified : Time?
+
         # One page of ListObjectsV2.
-        record ListPage, keys : Array(String), next_continuation_token : String?
+        record ListPage, objects : Array(StoredObject), next_continuation_token : String?
 
         alias CredentialSource = Providers::Bedrock::Credentials | Providers::Bedrock::CredentialProvider
 
@@ -97,14 +100,26 @@ module CrystalLLM
           send_request("GET", bucket, key, operation: "GetObject").body.as_s? || ""
         end
 
+        def delete_object(*, bucket : String, key : String) : Transport::Response
+          send_request("DELETE", bucket, key, operation: "DeleteObject")
+        end
+
         def list_objects_v2(*, bucket : String, prefix : String, continuation_token : String? = nil) : ListPage
           query = {"list-type" => "2", "prefix" => prefix}
           query["continuation-token"] = continuation_token if continuation_token
           xml = send_request("GET", bucket, "", query: query, operation: "ListObjectsV2").body.as_s? || ""
-          keys = xml.scan(/<Contents>.*?<Key>(.*?)<\/Key>.*?<\/Contents>/m).map { |match| HTML.unescape(match[1]) }
+          objects = xml.scan(/<Contents>(.*?)<\/Contents>/m).compact_map { |match| stored_object(match[1]) }
           truncated = xml.match(/<IsTruncated>\s*true\s*<\/IsTruncated>/)
           token = xml.match(/<NextContinuationToken>(.*?)<\/NextContinuationToken>/m).try { |match| HTML.unescape(match[1]) }
-          ListPage.new(keys: keys, next_continuation_token: truncated ? token : nil)
+          ListPage.new(objects: objects, next_continuation_token: truncated ? token : nil)
+        end
+
+        private def stored_object(xml : String) : StoredObject?
+          key = xml.match(/<Key>(.*?)<\/Key>/m).try { |match| HTML.unescape(match[1]) }
+          return unless key
+
+          StoredObject.new(key: key, size: xml.match(/<Size>\s*(\d+)\s*<\/Size>/).try(&.[1].to_i64),
+            last_modified: xml.match(/<LastModified>\s*(.*?)\s*<\/LastModified>/).try { |match| Time.parse_iso8601(match[1]) })
         end
 
         private def send_request(method : String, bucket : String, key : String, *, body : Bytes = Bytes.empty,

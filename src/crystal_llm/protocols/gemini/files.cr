@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/gemini/files.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/gemini/files.rb @ ruby_llm 2.3.0
 require "json"
 require "uri"
 require "../files"
@@ -40,11 +40,15 @@ module CrystalLLM
             raise Error.new("gemini file has no download URI")
           end
 
-          headers = @provider.headers
+          headers = @provider.request_headers
           response = gemini_connection(request_json: false, response_json: false).get(download_uri.to_s) do |request|
             request.headers.merge!(headers)
           end
           response.body.as_s? || ""
+        end
+
+        def parse_file_id(file_id : String) : String
+          gemini_file_name(file_id)
         end
 
         # Gemini rejects a file reference until processing finishes, which
@@ -74,13 +78,21 @@ module CrystalLLM
           PROCESSING_TIMEOUT.seconds
         end
 
+        private def render_list_params(cursor : String?) : Hash(String, String)
+          list_params(pageSize: 100, pageToken: cursor)
+        end
+
+        private def parse_file_list(data : JSON::Any, cursor : String?) : {Array(UploadedFile), String?}
+          {parse_files(data, "files"), page_cursor(Support::JSONValue.dig?(data, "nextPageToken"))}
+        end
+
         private def file_info_url(file_id : String) : String
           gemini_file_name(file_id)
         end
 
         private def start_resumable_upload(attachment : Attachment, *, resource : Payload) : String
           url = gemini_upload_url
-          headers = @provider.headers
+          headers = @provider.request_headers
           size = (attachment.content || "").bytesize
           type = file_content_type(attachment)
           response = gemini_connection(request_json: true, response_json: true).post(url) do |request|
@@ -97,7 +109,7 @@ module CrystalLLM
         end
 
         private def upload_file_bytes(upload_url : String, attachment : Attachment) : Transport::Response
-          headers = @provider.headers
+          headers = @provider.request_headers
           content = attachment.content || ""
           gemini_connection(request_json: false, response_json: true).post(upload_url) do |request|
             request.headers.merge!(headers)

@@ -103,6 +103,18 @@ private def file_json(state : String) : String
 end
 
 describe CrystalLLM::Protocols::Gemini::Files do
+  it "sends the request headers with an upload and lets the API key win" do
+    with_gemini(upload_handler) do |provider, files, requests|
+      key = provider.headers["x-goog-api-key"]
+      provider.config.request_headers = {"X-Gateway-Key" => "gw-secret", "X-Goog-Api-Key" => "gateway"}
+
+      files.upload(FIXTURE_PATH)
+
+      requests.map(&.headers.get("X-Gateway-Key")).should eq([["gw-secret"], ["gw-secret"]])
+      requests.map(&.headers.get("X-Goog-Api-Key")).should eq([[key], [key]])
+    end
+  end
+
   # Addition: the files protocol the provider registers.
   it "is the provider's files protocol" do
     CrystalLLM::Providers::Gemini.protocols["files"].should eq(CrystalLLM::Protocols::Gemini::Files)
