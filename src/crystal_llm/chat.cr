@@ -2835,7 +2835,8 @@ module CrystalLLM
         "to continue, or raise the limit with with_tool_options(rounds:).")
     end
 
-    private def raise_if_cost_spent! : Nil
+    # *cause* is the failed attempt that would have gone to a fallback.
+    private def raise_if_cost_spent!(cause : Exception? = nil) : Nil
       return unless cost_spent?
 
       limit = @tool_cost
@@ -2843,12 +2844,12 @@ module CrystalLLM
       if spent.nil?
         raise CostLimitError.new(
           "Can't keep the turn within the cost limit ($#{limit}): a request's cost is unknown. Give its model " \
-          "a price with config.price, or remove the limit with with_tool_options(cost: nil).")
+          "a price with config.price, or remove the limit with with_tool_options(cost: nil).", cause: cause)
       end
 
       raise CostLimitError.new(
         "Reached the cost limit ($#{limit}) after spending $#{spent.to_f64.round(6)}. Every tool call has " \
-        "its result, so call complete to continue, or raise the limit with with_tool_options(cost:).")
+        "its result, so call complete to continue, or raise the limit with with_tool_options(cost:).", cause: cause)
     end
 
     # Only a run is limited: `step`, `generate`, and `compact` ask the model
@@ -3323,7 +3324,7 @@ module CrystalLLM
       fallback = switch_to_usable_fallback(fallback_queue)
       raise error unless fallback
 
-      raise_if_cost_spent!
+      raise_if_cost_spent!(error)
       @stand_ins.try do |stand_ins|
         stand_ins.clear
         stand_ins << fallback
@@ -3824,7 +3825,7 @@ module CrystalLLM
       found = Fallback.next_usable(queue) { |fallback| summary_writer(fallback) }
       return unless found
 
-      raise_if_cost_spent!
+      raise_if_cost_spent!(error)
       fallback, writer = found
       fallback = fallback.with_attempt(chat: self, error: error, from: from, to: writer[0], attempt: attempt,
         streaming: false, chunks_yielded: false)

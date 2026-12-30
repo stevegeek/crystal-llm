@@ -33,14 +33,18 @@ module CrystalLLM
 
       # :ditto:
       def self.validator(validate : T.class) : Validator? forall T
-        Validator.new do |output|
-          if attributes = output.as_h?
-            record = validate.new(attributes)
-            record.valid? ? [] of String : error_messages(record.errors)
-          else
-            ["The answer is not a JSON object."]
+        {% if T.class.has_method?(:call) %}
+          Validator.new { |output| error_messages(validate.call(output)) }
+        {% else %}
+          Validator.new do |output|
+            if attributes = output.as_h?
+              record = validate.new(attributes)
+              record.valid? ? [] of String : error_messages(record.errors)
+            else
+              ["The answer is not a JSON object."]
+            end
           end
-        end
+        {% end %}
       end
 
       # :ditto:
