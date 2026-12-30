@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/meta.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/meta.rb @ ruby_llm 2.3.0
 require "../protocols/responses"
 require "../protocols/openai/files"
 require "../protocols/meta/transcription"

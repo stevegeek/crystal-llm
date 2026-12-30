@@ -1,4 +1,7 @@
 # ported from lib/ruby_llm/providers/perplexity.rb @ ruby_llm 2.3.0
+#
+# The integration header names this shard, `crystal-llm`, where ruby_llm sends
+# `ruby-llm`.
 require "uri"
 require "../protocols/chat_completions"
 require "../protocols/responses"
