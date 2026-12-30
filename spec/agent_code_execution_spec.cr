@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/agent_code_execution_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/agent_code_execution_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm builds an agent class per example with `class_exec`; here each
 # example has an agent class of its own, on the scripted provider, with a
 # FakeSandbox as `config.sandbox`. The mounts Proc reads a folder kept for

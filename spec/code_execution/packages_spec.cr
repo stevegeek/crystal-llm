@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/code_execution/packages_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/code_execution/packages_spec.rb @ ruby_llm 2.3.0
 # Installs run on FakeSandbox. The Ruby is the `ruby` on the PATH, as
 # RubyInstallation finds it, and ruby_llm's `stub_const('RUBY_VERSION')`
 # becomes an installation whose Info reports another version. The Node.js
@@ -143,16 +143,22 @@ describe CrystalLLM::CodeExecution::Packages do
       end
     end
 
-    it "lets the installer read the resolver configuration" do
-      resolver = PackagesSpec::Packages::RESOLVER_CONFIG
-      pending!("#{resolver} does not exist here") unless File.exists?(resolver)
-
+    it "lets the installer read the resolver configuration a symlink leads to, not the link" do
       PackagesSpec.with_cache_dir do |cache_dir|
+        etc = File.join(File.realpath(cache_dir), "etc")
+        Dir.mkdir(etc)
+        target = File.join(etc, "stub-resolv.conf")
+        link = File.join(etc, "resolv.conf")
+        File.write(target, "nameserver 127.0.0.53\n")
+        File.symlink(target, link)
+        PackagesSpec::Packages.resolver_config_path = link
         sandbox = PackagesSpec.sandbox
         PackagesSpec::Packages.new(sandbox: sandbox, cache_dir: cache_dir, gems: %w[prawn]).gem_home
 
-        sandbox.runs.last.readable.should contain(resolver)
-        sandbox.runs.last.readable.should contain(File.realpath(resolver))
+        sandbox.runs.last.readable.should contain(target)
+        sandbox.runs.last.readable.should_not contain(link)
+      ensure
+        PackagesSpec::Packages.resolver_config_path = PackagesSpec::Packages::RESOLVER_CONFIG
       end
     end
 

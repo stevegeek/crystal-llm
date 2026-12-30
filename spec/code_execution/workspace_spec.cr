@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/code_execution/workspace_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/code_execution/workspace_spec.rb @ ruby_llm 2.3.0
 # ruby_llm's stubs become real seams: a provider file is an Attachment of
 # an UploadedFile, the store runs ruby_llm reads through `STORE_RUNS` are
 # `Workspace.store_roots`, the `FileStore.digest` spies are a Workspace

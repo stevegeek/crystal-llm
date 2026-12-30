@@ -24,7 +24,11 @@ module CrystalLLM
   #     chat = CrystalLLM.chat.with_code_execution(escalate_to: [WorkspaceSandbox])
   #     chat.tools["run_code"].as(CrystalLLM::CodeExecution).escalations # => ["workspace"]
   #
+  # With `tools:`, Ruby, Python, and JavaScript code can call the chat's
+  # tools as methods of `tools`, and only what it prints reaches the model.
+  #
   # Divergences from ruby_llm:
+  # - `execute` takes `code` first, since `language` may be left out.
   # - Languages are Strings (`"ruby"`), and so are the keys of the options
   #   and of the instrumentation payload.
   # - The options `Chat#with_code_execution` takes are an `Options` (ruby_llm:

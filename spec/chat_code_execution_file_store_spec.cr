@@ -1,9 +1,11 @@
-# ported from spec/ruby_llm/chat_code_execution_file_store_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_code_execution_file_store_spec.rb @ ruby_llm 2.3.0
 # Chats run on the scripted provider's models (`ChatSpec.script`). Where
 # ruby_llm stubs a store's methods, the store is a FileStore::Memory
 # subclass that does what the stub does: refuses to keep attachments,
 # records what `write` is given, or fills up. ruby_llm's `run_code(**)`
 # becomes `run_code(files:)`.
+# A run that a tool timeout stops waits in `Support::Cancellation.pause`,
+# since nothing stops a fiber that sleeps.
 # Not ported: "keeps the report when it cannot read back a file the run
 # changed", which stubs FileStore::Directory#read to raise; a spec cannot
 # subclass FileStore::Directory (the subclass makes the type virtual for
@@ -122,6 +124,26 @@ module ChatCodeExecutionFileStoreSpec
   def self.run_code(chat : CrystalLLM::Chat, files : Array(String)? = nil) : CrystalLLM::ToolResult
     tool = CodeExecutionSpec.tool(chat)
     files ? tool.call(language: "ruby", code: "puts 1", files: files) : tool.call(language: "ruby", code: "puts 1")
+  end
+
+  # Runs code that writes two files and is stopped by the tool timeout.
+  # Tool timeouts come with the rest of the 2.3.0 Chat.
+  def self.run_slow_code(chat : CrystalLLM::Chat) : Nil
+    {% if CrystalLLM::Tool.class.has_method?(:timeout) %}
+      chat.with_code_execution(sandbox: FakeSandbox.new(handler: CodeExecutionSpec.handler do |run|
+        File.write(File.join(run.directory.not_nil!, "a.txt"), "x")
+        File.write(File.join(run.directory.not_nil!, "b.txt"), "x")
+        CrystalLLM::Support::Cancellation.pause(5.0)
+        FakeSandbox.result
+      end)).with_tool_options(timeout: 0.2)
+      call = CrystalLLM::ToolCall.new(id: "call_1", name: "run_code",
+        arguments: {"language" => JSON::Any.new("ruby"), "code" => JSON::Any.new("1")})
+      ChatSpec.script(CrystalLLM::Message.new(role: :assistant, content: "", tool_calls: [call]),
+        ChatSpec.answer("done"))
+      chat.ask("Run it")
+    {% else %}
+      pending!("with_tool_options takes no timeout: yet")
+    {% end %}
   end
 end
 
@@ -384,6 +406,60 @@ describe CrystalLLM::Chat do
         written.should eq(%w[notes.md out/chart.svg])
         store.read("notes.md").should eq("changed")
         store.exist?("keep.txt").should be_false
+      end
+    end
+
+    it "reports what a run wrote before the tool timeout stopped it" do
+      S.with_folder_chat(S::Seen.new) do |chat, _store, _root|
+        written = [] of String
+        chat.after_file_write { |file| written << file.path }
+
+        S.run_slow_code(chat)
+
+        chat.messages.find!(&.tool_result?).content.to_s.should contain("0.2-second timeout")
+        written.sort.should eq(%w[a.txt b.txt])
+      end
+    end
+
+    it "keeps the timeout and tells every subscriber when one fails on a stopped run" do
+      S.with_folder_chat(S::Seen.new) do |chat, _store, _root|
+        written = [] of String
+        chat.after_file_write do |file|
+          written << file.path
+          raise "subscriber failed"
+        end
+
+        S.run_slow_code(chat)
+
+        chat.messages.find!(&.tool_result?).content.to_s.should contain("0.2-second timeout")
+        written.sort.should eq(%w[a.txt b.txt])
+      end
+    end
+
+    it "tells every subscriber, then raises the first failure, when a run finishes" do
+      S.with_folder_chat(S::Seen.new) do |chat, _store, _root|
+        written = [] of String
+        chat.after_file_write do |file|
+          written << file.path
+          raise "#{file.path} failed"
+        end
+
+        expect_raises(Exception, "notes.md failed") { S.run_code(chat) }
+        written.should eq(%w[notes.md out/chart.svg])
+      end
+    end
+
+    it "raises a subscriber failure when a run finishes while the caller handles another error" do
+      S.with_folder_chat(S::Seen.new) do |chat, _store, _root|
+        chat.after_file_write { |file| raise "#{file.path} failed" }
+
+        expect_raises(Exception, "notes.md failed") do
+          begin
+            raise "earlier failure"
+          rescue
+            S.run_code(chat)
+          end
+        end
       end
     end
 

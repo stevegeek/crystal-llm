@@ -110,7 +110,7 @@ module CrystalLLM
 
       private def native_code_tools? : Bool
         options = @code_execution
-        options.is_a?(CodeExecution::Options) && options.native == true
+        options.is_a?(CodeExecution::Options) && options.native?
       end
 
       private def request_tool_prefs : Hash(String, JSON::Any)

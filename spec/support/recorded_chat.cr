@@ -86,6 +86,10 @@ module RecordedChat
       CrystalLLM::Provider.register(:gemini, CrystalLLM::Providers::Gemini)
       config.gemini_api_key = "test-key"
       config.gemini_api_base = "#{base}/v1beta"
+    when "mistral"
+      CrystalLLM::Provider.register(:mistral, CrystalLLM::Providers::Mistral)
+      config.mistral_api_key = "test-key"
+      config.mistral_api_base = "#{base}/v1"
     when "openai"
       CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
       config.openai_api_key = "test-key"

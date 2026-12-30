@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/sandbox/mxc_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/sandbox/mxc_spec.rb @ ruby_llm 2.3.0
 #
 # These examples start real sandboxes on CRYSTAL_LLM_SANDBOX_BACKEND
 # (Bubblewrap unless it names another), and are pending where it cannot
@@ -201,9 +201,12 @@ describe CrystalLLM::Sandbox::MXC do
 
     it "runs LibreOffice, Poppler, and fontconfig with a writable home and cache" do
       SandboxBackend.require!
-      installed = %w[soffice pdftoppm fc-list].all? { |program| Process.find_executable(program) }
-      pending!("LibreOffice and Poppler are not installed") unless installed
       pending!("LibreOffice writes to /tmp, which Landlock leaves out") if SandboxBackend.landlock?
+      probe = MXCSpecCode.report(MXCSpecCode.run_code(
+        %(for tool in soffice pdftoppm fc-list; do command -v "$tool" || echo missing; done), "shell"))
+      probe["exit_code"].should eq(0)
+      missing = probe["stdout"].as_s.includes?("missing")
+      pending!("LibreOffice and Poppler are not available in the sandbox") if missing
 
       result = MXCSpecCode.run_code(<<-SH, "shell")
         printf 'Quarterly report' > report.txt

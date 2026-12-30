@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_file_store_sandbox_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_file_store_sandbox_spec.rb @ ruby_llm 2.3.0
 #
 # Every upstream example is ported. They start real sandboxes on
 # CRYSTAL_LLM_SANDBOX_BACKEND (Bubblewrap unless it names another), and are

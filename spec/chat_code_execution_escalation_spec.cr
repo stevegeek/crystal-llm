@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_code_execution_escalation_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_code_execution_escalation_spec.rb @ ruby_llm 2.3.0
 # ruby_llm names its sandboxes with `stub_const` and stubs
 # `provider.complete`; here they are FakeSandbox subclasses, and chats run
 # on the scripted provider (`ChatSpec.script`). Instrumentation payloads are
@@ -18,6 +18,9 @@ module ChatCodeExecutionEscalationSpec
   end
 
   class BrokenSandbox < FakeSandbox
+  end
+
+  class OpenSandbox < FakeSandbox
   end
 
   module Unnamed
@@ -123,6 +126,12 @@ describe CrystalLLM::Chat do
                                                        "in the default sandbox again.")
         setup.tool.description.not_nil!.should contain("workspace: Code starts in #{workspace}, not in the run directory")
       end
+    end
+
+    it "describes a sandbox given as a class" do
+      chat = CE.chat(FakeSandbox.new).with_code_execution(escalate_to: [S::OpenSandbox])
+
+      CE.tool(chat).summary("open").to_s.should contain("Stops after")
     end
 
     it "takes names from a Hash and refuses unnamed, duplicate, and malformed names" do

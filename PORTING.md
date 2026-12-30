@@ -1434,7 +1434,8 @@ Bubblewrap remediation), and `Sandbox::Landlock.policy` are 1:1.
 
 ### Code execution
 
-Upstream: `code_execution` + `code_execution/{input_names,language,node_installation,packages,ruby_installation,workspace}`,
+Upstream: `code_execution` + `code_execution/{bridge,client,description,input_names,language,node_installation,packages,program,program_call,ruby_installation,tool_calling,workspace}`,
+`chat/code_tools`,
 `Chat#with_code_execution` / `#code_execution` and their wiring (the
 `run_code` tool among `tools`, `CodeExecution.for_model` in the request view,
 `CodeExecution.describer` for attachments a provider refuses, escalation
@@ -1448,6 +1449,8 @@ class as model, `code_execution_seconds` in `server_tool_use`, priced at 0).
 chat.with_code_execution(gems: %w[prawn], escalate_to: [WorkspaceSandbox], mounts: {"templates" => "app/templates"})
 chat.code_execution.as(CrystalLLM::CodeExecution::Options).languages # => ["ruby", "shell"]
 chat.tools["run_code"].as(CrystalLLM::CodeExecution).summary("workspace")
+chat.with_code_execution(tools: true)               # code calls the chat's tools: tools.stock(sku: "a")
+chat.with_code_execution(tools: true, native: true) # the same, on the provider's servers
 ```
 
 - **Options are a `CodeExecution::Options`** (ruby_llm: a frozen Hash):
@@ -1459,7 +1462,7 @@ chat.tools["run_code"].as(CrystalLLM::CodeExecution).summary("workspace")
   an Agent need. Languages and every option name are Strings. A sandbox may
   be any `Sandbox::Value` or a Proc returning one; mounts a Hash (String or
   Path directories) or a Proc returning one.
-- **`execute(language, code, sandbox, reason, files, tool_call)`** is typed;
+- **`execute(code, language, sandbox, reason, files, tool_call)`** is typed;
   the schema the model sees is upstream's, from `parameters_schema`. A
   result is the report String, or an `Array(Attachment | JSON::Any)` with
   the report first; refusals are `{"error" => ...}`.
@@ -1488,18 +1491,32 @@ chat.tools["run_code"].as(CrystalLLM::CodeExecution).summary("workspace")
   Tempfile's do. The walk of the run directory is Find.find's.
 - **Progress** lines go to the listener of the fiber that started the run,
   whichever fiber the sandbox reads output in.
+- **Code that calls the chat's tools** (`tools:`): a `Program` runs the
+  sandbox in a fiber of its own and the calls in the fiber of the `run_code`
+  call, or in fibers beside it (`ToolConcurrency.open`). Nothing kills a
+  fiber, so where upstream kills the sandbox's thread, its cancellation
+  checkpoint (`Support::Cancellation.check`) starts to raise. The in-tree
+  sandboxes check it while a command runs and kill the command, so they also
+  stop when a chat is cancelled; a `Sandbox::Runner` that never checks it
+  is waited for until its run ends. The program's environment variables are
+  `CRYSTAL_LLM_TOOLS_{REQUESTS,REPLIES,SEED}`.
+- **`tools:`** takes a Bool or an Array (or Tuple) of Tools, Tool or Agent
+  classes, and names. `Tool#approval_free?` finds at compile time whether a
+  tool overrides `requires_approval?`, where upstream asks for the method's
+  owner.
 - `Sandbox.resolve` does not call itself for a class name, and its
   catch-all takes an `MXC::Sandbox` subclass held in a union: in the
   recursive form the compiler drops the MXC runner from the type, and it does
   not match the virtual metaclass to the `Value` restriction.
 - `CodeExecution.mount_name` refuses `skills/...` by comparing with
   `Skill::Loader::MOUNT`, as upstream.
-- Spec seams: `CodeExecution.max_output`, `.max_files`, `.max_model_text`
+- Spec seams: `CodeExecution.max_output`, `.max_files`, `.max_model_text`,
+  `Program.max_calls`, `.diverged`, `Packages.resolver_config_path`
   (class properties; the constants keep upstream's values),
   `Workspace.store_roots`, `CodeExecution#sandbox_class`.
   `spec/support/code_execution_helpers.cr` (`CodeExecutionSpec`) builds
   chats on the scripted provider with a given sandbox, records events, and
-  reads reports. A `rescue_from` on CodeExecution or Tool would apply to the
+  reads reports; `UnsandboxedRunner` runs commands for real with no sandbox. A `rescue_from` on CodeExecution or Tool would apply to the
   whole suite, so those two examples are not ported.
 
 ### MCP and tasks

@@ -31,6 +31,13 @@ module CrystalLLM
 
       # Whether the code that calls `tools` runs on the provider's servers.
       getter native : Bool? = nil
+
+      # Returns whether the code that calls `tools` runs on the provider's
+      # servers.
+      def native? : Bool
+        native == true
+      end
+
       getter keys : Array(String)
 
       @given_languages : Array(String)? = nil

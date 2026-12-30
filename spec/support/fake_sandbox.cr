@@ -1,4 +1,4 @@
-# ported from spec/support/fake_sandbox.rb and spec/support/sandbox_backend.rb @ ruby_llm 2.2.3
+# ported from spec/support/fake_sandbox.rb and spec/support/sandbox_backend.rb @ ruby_llm 2.3.0
 #
 # FakeSandbox records each run and answers with a handler, so specs can
 # check what code execution asks a sandbox to do without starting one.

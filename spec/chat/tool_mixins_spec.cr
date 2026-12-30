@@ -110,6 +110,11 @@ module ToolMixinSpec
       decisions.fetch(call.id, true)
     end
 
+    # No tool is only for a program to call.
+    private def without_program_tools(offered : Hash(String, CrystalLLM::Tool)) : Hash(String, CrystalLLM::Tool)
+      offered
+    end
+
     # The private methods of the mixins, for the examples to call.
     {% for method in %w[tool_for ordered? skipped_result skipped_tool_call_error sequence_blocked? exclusive_call?
                        sequence_failed? earlier_sequence_calls tool_result_for partition_tool_sequences
