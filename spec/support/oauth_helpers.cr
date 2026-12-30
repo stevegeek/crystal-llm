@@ -117,7 +117,7 @@ module OAuthSpec
     private def accept : Nil
       until @closed
         socket = @server.accept? || break
-        spawn { serve(socket) }
+        spawn serve(socket)
       end
     rescue IO::Error
       nil

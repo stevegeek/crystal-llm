@@ -732,7 +732,7 @@ module CrystalLLM
         # *default* in its place, the wait for each byte.
         def attach(request : CrystalLLM::Transport::Request, timeout : Float64?, *, default : Float64) : Nil
           @timeout = timeout
-          extend_deadline(Time.instant)
+          extend_deadline(now)
           request.options.timeout = timeout || default
           request.options.on_data = ->(chunk : Bytes, _size : Int64, env : CrystalLLM::Transport::Env) { feed(chunk, env) }
         end
@@ -772,7 +772,7 @@ module CrystalLLM
             return
           end
 
-          arrived = Time.instant
+          arrived = now
           if @events.nil?
             @body.write(chunk)
             classify
@@ -791,7 +791,7 @@ module CrystalLLM
           if @events == false && @body.size > 0
             text = @body.to_s
             @body = IO::Memory.new
-            receive(text, Time.instant)
+            receive(text, now)
           end
           @replies
         end
@@ -810,6 +810,11 @@ module CrystalLLM
 
         def retry_after : Float64?
           @parser.reconnection_time.try { |time| time / 1000.0 } || @retry_after
+        end
+
+        # What the wait for a message is measured with.
+        private def now : Time::Instant
+          Time.instant
         end
 
         private def events? : Bool
@@ -837,14 +842,14 @@ module CrystalLLM
           @body.write(rest)
         end
 
-        private def check_unclassified_deadline(now : Time::Instant) : Nil
+        private def check_unclassified_deadline(at : Time::Instant) : Nil
           type = @headers["content-type"]?.to_s.downcase
-          check_deadline(now) if type.starts_with?("text/event-stream")
+          check_deadline(at) if type.starts_with?("text/event-stream")
         end
 
-        private def check_deadline(now : Time::Instant) : Nil
+        private def check_deadline(at : Time::Instant) : Nil
           deadline = @deadline
-          return unless deadline && now > deadline
+          return unless deadline && at > deadline
 
           raise IO::TimeoutError.new("The server did not answer in time")
         end

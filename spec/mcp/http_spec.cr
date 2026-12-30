@@ -1,4 +1,12 @@
-# ported from spec/ruby_llm/mcp/http_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/mcp/http_spec.rb @ ruby_llm 2.3.0
+#
+# Not ported, since they specify Faraday and its adapters: a session header
+# an adapter passes late or without a response object, a pooled adapter, the
+# frozen or binary Strings an event parser keeps, and the options
+# async-http-faraday reads its timeouts from. What those options are for, a
+# subscription that outlasts the timeout, is specified over a real
+# connection. Fibers replace the reactor and thread counts of the examples
+# with many listeners.
 require "../spec_helper"
 require "../support/mcp_helpers"
 require "base64"
@@ -115,6 +123,15 @@ module HTTPSpec
       count { |sent| sent.rpc_method == "tools/call" }
     end
 
+    def named(method : String) : Array(Sent)
+      requests.select { |sent| sent.rpc_method == method }
+    end
+
+    # The session each request named *method* was sent in.
+    def sessions(method : String) : Array(String?)
+      named(method).map(&.headers["Mcp-Session-Id"]?)
+    end
+
     def reset_requests : Nil
       @requests.clear
     end
@@ -200,7 +217,7 @@ module HTTPSpec
 
   # A server for the real connection examples: answers connections in
   # order, one responder each, on raw sockets.
-  def self.serve(responders : Array(Proc(TCPSocket, Message, Nil)), & : CrystalLLM::MCP::Client ->) : Nil
+  def self.serve(responders : Array(Proc(TCPSocket, Message, Nil)), timeout : Float64 = 3.0, & : CrystalLLM::MCP::Client ->) : Nil
     server = TCPServer.new("127.0.0.1", 0)
     sockets = [] of TCPSocket
     spawn do
@@ -220,7 +237,7 @@ module HTTPSpec
       nil
     end
     address = "http://127.0.0.1:#{server.local_address.port}/mcp"
-    transport = MCPHTTP.new(address, timeout: 3.0, idempotent: ->(_name : String?) { true })
+    transport = MCPHTTP.new(address, timeout: timeout, idempotent: ->(_name : String?) { true })
     yield CrystalLLM::MCP::Client.new(transport)
   ensure
     sockets.try &.each { |socket| socket.close rescue nil }
@@ -245,6 +262,92 @@ module HTTPSpec
   def self.raw_answer(request : Message) : String
     "data: #{{jsonrpc: "2.0", id: request["id"], result: {content: [] of String}}.to_json}\n\n"
   end
+end
+
+# Spec-only: the clock the deadline of a stream is measured with, which a
+# spec moves ahead with `HTTPSpec.ahead`.
+class CrystalLLM::MCP::HTTP::Stream
+  private def now : Time::Instant
+    if started = HTTPSpec.started
+      started + HTTPSpec.ahead.seconds
+    else
+      previous_def
+    end
+  end
+end
+
+module HTTPSpec
+  class_property started : Time::Instant? = nil
+  class_property ahead = 0.0
+
+  # Holds the clock of streams, at zero, for the block.
+  def self.with_clock(&) : Nil
+    self.started = Time.instant
+    self.ahead = 0.0
+    yield
+  ensure
+    self.started = nil
+  end
+
+  EVENTS_ENV = served_as("text/event-stream")
+  JSON_ENV   = served_as("application/json")
+
+  def self.served_as(type : String) : CrystalLLM::Transport::Env
+    CrystalLLM::Transport::Env.new("post", URI.parse("http://127.0.0.1/mcp"),
+      response_headers: ::HTTP::Headers{"content-type" => type})
+  end
+
+  # A stream of a request with *timeout*.
+  def self.timed(timeout : Float64?, &on_message : Message ->) : MCPHTTP::Stream
+    stream = MCPHTTP::Stream.new(JSON::Any.new("1"), on_message)
+    request = CrystalLLM::Transport::Request.new("post")
+    stream.attach(request, timeout, default: 10.0)
+    stream
+  end
+
+  def self.timed(timeout : Float64?) : MCPHTTP::Stream
+    timed(timeout) { nil }
+  end
+
+  def self.feed_at(stream : MCPHTTP::Stream, second : Number, chunk : String | Bytes,
+                   env : CrystalLLM::Transport::Env? = nil) : Nil
+    self.ahead = second.to_f64
+    stream.feed(chunk.to_slice, env)
+  end
+
+  def self.data(payload) : String
+    "data: #{payload.to_json}\n\n"
+  end
+
+  # Sends *events* on an open stream, six seconds before each.
+  def self.write_slowly(socket : TCPSocket, events : Array(String), & : ->) : Nil
+    socket << "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
+    events.each do |event|
+      self.ahead += 6
+      socket << "#{event.bytesize.to_s(16)}\r\n#{event}\r\n"
+      socket.flush
+      yield
+    end
+  rescue IO::Error
+    nil
+  end
+
+  # Closes itself once it knows the server.
+  class ClosingClient < CrystalLLM::MCP::Client
+    def server(options : CrystalLLM::MCP::HTTP::Options? = request_options) : CrystalLLM::MCP::Transport::Message
+      result = super
+      close
+      result
+    end
+  end
+
+  LATE = "\xEF\xBB\xBF".to_slice
+end
+
+class QuietMCP < CrystalLLM::MCP
+  url { ListenSpec.url }
+  timeout 0.3
+  after_change { |change| ListenSpec.changes.send(change) }
 end
 
 # On a busy machine a loopback connection now and then waits out its whole
@@ -563,6 +666,32 @@ describe CrystalLLM::MCP::HTTP do
     end
   end
 
+  it "leaves OAuth state alone when the server reports an unrelated failure" do
+    HTTPSpec.with_stub do |stub|
+      challenges = [] of CrystalLLM::MCP::OAuth::Challenge
+      on_challenge = ->(challenge : CrystalLLM::MCP::OAuth::Challenge) { challenges << challenge; nil }
+      http = CrystalLLM::MCP::HTTP.new(stub.url, on_challenge: on_challenge)
+      stub.on("POST") { HTTPSpec::Answer.new(400, {"WWW-Authenticate" => %(Bearer realm="other")}) }
+
+      expect_raises(CrystalLLM::MCP::Error) do
+        http.request(HTTPSpec.hash({id: 1, method: "tools/list"}), version: "2026-07-28") { nil }
+      end
+      challenges.should be_empty
+    end
+  end
+
+  it "replaces invalid bytes in a JSON body" do
+    HTTPSpec.with_stub do |stub|
+      stub.stub_method("server/discover", result: HTTPSpec.discover_result)
+      stub.stub_method("tools/call", body: ->(sent : HTTPSpec::Sent) do
+        %({"jsonrpc":"2.0","id":#{sent.id.to_json},"result":{"text":"caf\xE9 €"}})
+      end)
+
+      HTTPSpec.client(stub).request("tools/call", HTTPSpec.params({name: "search"}))
+        .should eq(HTTPSpec.hash({text: "caf\uFFFD €"}))
+    end
+  end
+
   it "goes on with a call when the server refuses the answer to its own request" do
     HTTPSpec.with_stub do |stub|
       stub.stub_method("server/discover", result: HTTPSpec.discover_result)
@@ -657,6 +786,10 @@ describe CrystalLLM::MCP::HTTP do
         block.call(stub)
       end
     end
+    # Raises once the server has the call, as a chat cancelled meanwhile does.
+    once_called = ->(stub : HTTPSpec::Stub) do
+      -> : Nil { raise CrystalLLM::CancelledError.new if stub.calls > 0 }
+    end
     cancelled_body = ->(sent : HTTPSpec::Sent) { sent.body.includes?("notifications/cancelled") }
 
     it "closes the stream of a 2026-07-28 request" do
@@ -665,7 +798,7 @@ describe CrystalLLM::MCP::HTTP do
         client = HTTPSpec.client(stub)
 
         expect_raises(CrystalLLM::CancelledError) do
-          CrystalLLM::Support::Cancellation.watch(HTTPSpec.cancelled_after) do
+          CrystalLLM::Support::Cancellation.watch(once_called.call(stub)) do
             client.request("tools/call", HTTPSpec.params({name: "slow"}))
           end
         end
@@ -683,7 +816,7 @@ describe CrystalLLM::MCP::HTTP do
 
         client.server
         expect_raises(CrystalLLM::CancelledError) do
-          CrystalLLM::Support::Cancellation.watch(HTTPSpec.cancelled_after) do
+          CrystalLLM::Support::Cancellation.watch(once_called.call(stub)) do
             client.request("tools/call", HTTPSpec.params({name: "slow"}))
           end
         end
@@ -699,7 +832,7 @@ describe CrystalLLM::MCP::HTTP do
         client.server
 
         expect_raises(CrystalLLM::CancelledError) do
-          CrystalLLM::Support::Cancellation.watch(HTTPSpec.cancelled_after) do
+          CrystalLLM::Support::Cancellation.watch(once_called.call(stub)) do
             client.request("tools/call", HTTPSpec.params({name: "slow"}))
           end
         end
@@ -742,6 +875,271 @@ describe CrystalLLM::MCP::HTTP do
 
     initializations = ->(stub : HTTPSpec::Stub) do
       stub.count { |sent| sent.rpc_method == "initialize" && !sent.headers.has_key?("Mcp-Session-Id") }
+    end
+
+    # An answer that runs *block* first.
+    answering = ->(block : Proc(HTTPSpec::Sent, Nil)) do
+      HTTPSpec::Responder.new do |sent|
+        block.call(sent)
+        HTTPSpec::Answer.new(body: HTTPSpec.json_rpc(result: {} of String => String).call(sent))
+      end
+    end
+    named = ->(method : String) { ->(sent : HTTPSpec::Sent) { sent.rpc_method == method } }
+    empty_stream = HTTPSpec::Answer.new(200, HTTPSpec::EVENTS)
+    filter = ->(uris : Array(String)) { HTTPSpec.hash({resourceSubscriptions: uris}) }
+
+    it "binds notifications to a session only after a complete handshake" do
+      with_sessions.call(->(stub : HTTPSpec::Stub, _ended : Array(String)) do
+        http = CrystalLLM::MCP::HTTP.new(stub.url)
+        notification = HTTPSpec.hash({method: "notifications/initialized"})
+        http.notify(notification, version: "2025-06-18")
+        attempts = 0
+        stub.on("POST", ->(sent : HTTPSpec::Sent) { sent.rpc_method == "initialize" && (attempts += 1) == 1 }) do
+          HTTPSpec::Answer.new(202)
+        end
+        expect_raises(CrystalLLM::MCP::Error, /did not answer/) do
+          http.request(HTTPSpec.hash({id: 1, method: "initialize"}), version: nil) { nil }
+        end
+        http.session.should be_nil
+        http.session_key.should be_nil
+        http.session_server.should be_nil
+        http.request(HTTPSpec.hash({id: 2, method: "initialize"}), version: nil) { nil }
+        http.notify(notification, version: "2025-06-18")
+
+        stub.count(headers: {"Mcp-Session-Id" => "session-1"}).should eq(1)
+        nil
+      end)
+    end
+
+    it "ends a session on close while an RPC still has a reference to it" do
+      with_sessions.call(->(stub : HTTPSpec::Stub, _ended : Array(String)) do
+        client = HTTPSpec.client(stub)
+        stub.on("DELETE") { HTTPSpec::Answer.new(204) }
+        deleted = [] of Int32
+        stub.on("POST", named.call("tools/call"), [answering.call(->(_sent : HTTPSpec::Sent) do
+          client.close
+          deleted << stub.count("DELETE", headers: {"Mcp-Session-Id" => "session-1"})
+          nil
+        end)])
+        client.request("tools/call")
+
+        deleted.should eq([1])
+        stub.count("DELETE").should eq(1)
+        nil
+      end)
+    end
+
+    it "releases an allocation after a handshake returns an unsupported revision" do
+      with_sessions.call(->(stub : HTTPSpec::Stub, _ended : Array(String)) do
+        stub.stub_method("initialize", result: {protocolVersion: "2021-01-01"},
+          headers: {"Content-Type" => "application/json", "Mcp-Session-Id" => "allocated"})
+        stub.on("DELETE") { HTTPSpec::Answer.new(204) }
+
+        expect_raises(CrystalLLM::MCP::Error, /does not speak/) { HTTPSpec.client(stub).server }
+        stub.count("DELETE", headers: {"Mcp-Session-Id" => "allocated"}).should eq(1)
+        stub.count(headers: {"Mcp-Session-Id" => "allocated"}).should eq(0)
+        nil
+      end)
+    end
+
+    it "releases the new session if the server refuses the initialized notification" do
+      with_sessions.call(->(stub : HTTPSpec::Stub, _ended : Array(String)) do
+        client = HTTPSpec.client(stub)
+        refusals = 0
+        stub.on("POST", ->(sent : HTTPSpec::Sent) do
+          sent.rpc_method == "notifications/initialized" && (refusals += 1) == 1
+        end) { HTTPSpec::Answer.new(503) }
+        stub.on("DELETE") { HTTPSpec::Answer.new(204) }
+        ended_first = {"Mcp-Session-Id" => "session-1", "MCP-Protocol-Version" => "2025-06-18"}
+
+        expect_raises(CrystalLLM::MCP::Error, /503/) { client.server }
+        stub.count("DELETE", headers: ended_first).should eq(1)
+        client.version.should be_nil
+
+        client.request("tools/list").should eq(HTTPSpec.hash({tools: [] of String}))
+        initializations.call(stub).should eq(2)
+        stub.count("DELETE").should eq(1)
+        nil
+      end)
+    end
+
+    it "closes a legacy client between discovery and the first subscription request" do
+      with_sessions.call(->(stub : HTTPSpec::Stub, _ended : Array(String)) do
+        listening = HTTPSpec::ClosingClient.new(CrystalLLM::MCP::HTTP.new(stub.url))
+        stub.on("DELETE") { HTTPSpec::Answer.new(204) }
+
+        expect_raises(CrystalLLM::MCP::SessionExpired) { listening.listen({} of String => JSON::Any) { nil } }
+        stub.named("ping").should be_empty
+        stub.count("GET").should eq(0)
+        initializations.call(stub).should eq(1)
+        nil
+      end)
+    end
+
+    describe "without a server-issued session ID" do
+      without_ids = ->(block : Proc(HTTPSpec::Stub, Nil)) do
+        with_sessions.call(->(stub : HTTPSpec::Stub, _ended : Array(String)) do
+          stub.stub_method("initialize", result: {protocolVersion: "2025-11-25"})
+          block.call(stub)
+        end)
+      end
+
+      it "leaves no handshake behind when initialized fails without a session ID" do
+        without_ids.call(->(stub : HTTPSpec::Stub) do
+          http = CrystalLLM::MCP::HTTP.new(stub.url)
+          stub.stub_method("notifications/initialized", status: 503, body: "")
+
+          expect_raises(CrystalLLM::MCP::Error, /503/) { CrystalLLM::MCP::Client.new(http).server }
+          http.session_key.should be_nil
+          stub.count("DELETE").should eq(0)
+          nil
+        end)
+      end
+
+      it "rejects an unsupported revision without attempting to delete a session" do
+        without_ids.call(->(stub : HTTPSpec::Stub) do
+          stub.stub_method("initialize", result: {protocolVersion: "2021-01-01"})
+          expect_raises(CrystalLLM::MCP::Error, /does not speak/) { HTTPSpec.client(stub).server }
+          stub.count("DELETE").should eq(0)
+          nil
+        end)
+      end
+
+      it "uses the current handshake when opening a legacy stream directly" do
+        without_ids.call(->(stub : HTTPSpec::Stub) do
+          http = CrystalLLM::MCP::HTTP.new(stub.url)
+          http.request(HTTPSpec.hash({id: 1, method: "initialize"}), version: nil) { nil }
+          stub.on("GET") { empty_stream }
+
+          http.listen(nil, version: "2025-11-25") { nil }.should be_nil
+          stub.count("GET") { |sent| !sent.headers.has_key?("Mcp-Session-Id") }.should eq(1)
+          nil
+        end)
+      end
+
+      it "does not open a stream after the caller closed the client during acknowledgment" do
+        without_ids.call(->(stub : HTTPSpec::Stub) do
+          client = HTTPSpec.client(stub)
+          stub.on("GET") { empty_stream }
+
+          expect_raises(CrystalLLM::MCP::SessionExpired) do
+            client.listen(filter.call(["file:///a"])) { client.close }
+          end
+          stub.count("GET").should eq(0)
+          stub.count("DELETE").should eq(0)
+          initializations.call(stub).should eq(1)
+          nil
+        end)
+      end
+
+      it "retries setup on the replacement session even though both IDs are nil" do
+        without_ids.call(->(stub : HTTPSpec::Stub) do
+          client = HTTPSpec.client(stub)
+          attempts = 0
+          stub.on("POST", named.call("resources/subscribe"), [answering.call(->(_sent : HTTPSpec::Sent) do
+            attempts += 1
+            if attempts == 1
+              client.close
+              client.server
+            end
+            nil
+          end)])
+          stub.on("GET") { empty_stream }
+          heard = [] of String
+          client.listen(filter.call(["file:///a"])) { |event| heard << event["method"].as_s; nil }
+
+          heard.should eq([CrystalLLM::MCP::Client::ACKNOWLEDGED])
+          attempts.should eq(2)
+          initializations.call(stub).should eq(2)
+          nil
+        end)
+      end
+
+      it "discards late events even if the client already reconnected without an ID" do
+        without_ids.call(->(stub : HTTPSpec::Stub) do
+          client = HTTPSpec.client(stub)
+          stub.on("GET") do
+            client.close
+            client.server
+            event = {jsonrpc: "2.0", method: "notifications/resources/updated", params: {uri: "file:///a"}}
+            HTTPSpec::Answer.new(200, HTTPSpec::EVENTS, HTTPSpec.data(event))
+          end
+          heard = [] of String
+          client.listen(filter.call(["file:///a"])) { |event| heard << event["method"].as_s; nil }
+
+          heard.should eq([CrystalLLM::MCP::Client::ACKNOWLEDGED])
+          stub.count("GET") { |sent| !sent.headers.has_key?("Mcp-Session-Id") }.should eq(1)
+          stub.count("DELETE").should eq(0)
+          initializations.call(stub).should eq(2)
+          nil
+        end)
+      end
+    end
+
+    it "subscribes again if a parallel handshake completes during setup" do
+      with_sessions.call(->(stub : HTTPSpec::Stub, ended : Array(String)) do
+        client = HTTPSpec.client(stub)
+        stub.on("POST", named.call("resources/subscribe"), [answering.call(->(_sent : HTTPSpec::Sent) do
+          if stub.named("resources/subscribe").size == 1
+            ended << "session-1"
+            client.request("tools/list")
+          end
+          nil
+        end)])
+        stub.on("GET", ->(sent : HTTPSpec::Sent) { sent.has?({"Mcp-Session-Id" => "session-2"}) }) { empty_stream }
+        2.times { client.listen(filter.call(["file:///a"])) { nil } }
+
+        stub.sessions("resources/subscribe").should eq(%w[session-1 session-2 session-2])
+        initializations.call(stub).should eq(2)
+        nil
+      end)
+    end
+
+    it "repeats every resource subscription when the session expires partway through setup" do
+      with_sessions.call(->(stub : HTTPSpec::Stub, _ended : Array(String)) do
+        client = HTTPSpec.client(stub)
+        stub.on("POST", named.call("resources/subscribe")) do |sent|
+          next HTTPSpec::Answer.new(404) if stub.named("resources/subscribe").size == 2
+
+          HTTPSpec::Answer.new(body: HTTPSpec.json_rpc(result: {} of String => String).call(sent))
+        end
+        stub.on("GET", ->(sent : HTTPSpec::Sent) { sent.has?({"Mcp-Session-Id" => "session-2"}) }) { empty_stream }
+        acknowledgments = [] of String
+        client.listen(filter.call(%w[file:///a file:///b])) { |event| acknowledgments << event["method"].as_s; nil }
+
+        acknowledgments.should eq([CrystalLLM::MCP::Client::ACKNOWLEDGED])
+        sent = stub.named("resources/subscribe").map do |request|
+          {request.headers["Mcp-Session-Id"]?, request.json.not_nil!["params"]["uri"].as_s}
+        end
+        sent.should eq([{"session-1", "file:///a"}, {"session-1", "file:///b"},
+                        {"session-2", "file:///a"}, {"session-2", "file:///b"}])
+        nil
+      end)
+    end
+
+    it "retries a broken subscription setup only once" do
+      with_sessions.call(->(stub : HTTPSpec::Stub, ended : Array(String)) do
+        ended.push("session-1", "session-2")
+        stub.on("GET") { empty_stream }
+
+        expect_raises(CrystalLLM::MCP::SessionExpired) do
+          HTTPSpec.client(stub).listen({} of String => JSON::Any) { nil }
+        end
+        stub.count("GET").should eq(0)
+        nil
+      end)
+    end
+
+    it "keeps a successful handshake whose session header arrives on an HTTP error" do
+      with_sessions.call(->(stub : HTTPSpec::Stub, _ended : Array(String)) do
+        stub.stub_method("initialize", status: 400, result: {protocolVersion: "2025-11-25"},
+          headers: {"Content-Type" => "application/json", "Mcp-Session-Id" => "late"})
+
+        HTTPSpec.client(stub).request("tools/list")
+
+        stub.count(headers: {"Mcp-Session-Id" => "late"}).should eq(2)
+        nil
+      end)
     end
 
     it "starts a new session when the server ends the old one" do
@@ -828,12 +1226,16 @@ describe CrystalLLM::MCP::HTTP do
       end)
     end
 
-    it "ends the session when it closes" do
+    it "ends the session once even if the server refuses deletion and the client closes again" do
       with_sessions.call(->(stub : HTTPSpec::Stub, _ended : Array(String)) do
-        client = HTTPSpec.client(stub)
+        http = CrystalLLM::MCP::HTTP.new(stub.url, headers: {"Authorization" => "Bearer secret"})
+        client = CrystalLLM::MCP::Client.new(http)
         stub.on("DELETE") { HTTPSpec::Answer.new(405) }
         client.request("tools/list")
 
+        http.session.should eq("session-1")
+        client.close
+        http.session.should be_nil
         client.close
 
         stub.count("DELETE", headers: {"Mcp-Session-Id" => "session-1", "MCP-Protocol-Version" => "2025-06-18",
@@ -1171,6 +1573,43 @@ describe CrystalLLM::MCP::HTTP do
     # Upstream runs this through a pooled Faraday adapter; Crystal's adapter
     # opens a connection per request, so this checks the client goes on
     # after abandoning a stream the server keeps open.
+    describe "the deadline of a request" do
+      {"keeps the stream alive" => ": ping\n\n", "sends blank lines" => "\n\n"}.each do |name, event|
+        it "times out while the server only #{name}" do
+          HTTPSpec.with_clock do
+            discovered = ->HTTPSpec.discovered(TCPSocket, HTTPSpec::Message)
+            stuck = ->(socket : TCPSocket, _request : HTTPSpec::Message) do
+              HTTPSpec.write_slowly(socket, [event] * 3) { sleep 0.05.seconds }
+            end
+
+            HTTPSpec.serve([discovered, stuck], timeout: 10.0) do |client|
+              expect_raises(CrystalLLM::ConnectionError, /in time/) do
+                client.request("tools/call", HTTPSpec.params({name: "stuck"}))
+              end
+            end
+          end
+        end
+      end
+
+      it "waits longer than the timeout while the server reports progress" do
+        HTTPSpec.with_clock do
+          received = Channel(Nil).new(20)
+          discovered = ->HTTPSpec.discovered(TCPSocket, HTTPSpec::Message)
+          report = ->(socket : TCPSocket, request : HTTPSpec::Message) do
+            events = Array.new(10) { "data: #{HTTPSpec.progress}\n\n" } << HTTPSpec.raw_answer(request)
+            HTTPSpec.write_slowly(socket, events) { received.receive }
+          end
+
+          HTTPSpec.serve([discovered, report], timeout: 10.0) do |client|
+            result = client.request("tools/call", HTTPSpec.params({name: "slow"})) { received.send(nil) }
+
+            result.should eq(HTTPSpec.hash({content: [] of String}))
+          end
+          received.send(nil)
+        end
+      end
+    end
+
     it "goes on after abandoning an open event stream" do
       keep_open = ->(socket : TCPSocket, request : HTTPSpec::Message) do
         HTTPSpec.open_stream(socket, HTTPSpec.raw_answer(request), close: true)
@@ -1262,6 +1701,83 @@ describe CrystalLLM::MCP::HTTP do
           ListenSpec.next_change.as(CrystalLLM::MCP::Resource).uri.should eq("file:///notes.md")
           nil
         end)
+      end
+
+      it "runs after_change when the resource list changes, and not for notifications it does not know" do
+        server = acknowledging_server.call
+        ListenSpec.reset(server.url)
+        mcp = ListeningMCP.new
+        listening.call(server, mcp, -> do
+          mcp.listen
+
+          changed.call(server, "notifications/message", {"level" => "info"})
+          changed.call(server, "notifications/resources/list_changed", {} of String => String)
+          changed.call(server, "notifications/tools/list_changed", {} of String => String)
+
+          [ListenSpec.next_change, ListenSpec.next_change].should eq(%w[resources tools])
+          nil
+        end)
+      end
+
+      it "keeps a subscription the server leaves quiet for longer than the timeout" do
+        server = acknowledging_server.call
+        ListenSpec.reset(server.url)
+        mcp = QuietMCP.new
+        listening.call(server, mcp, -> do
+          mcp.listen
+
+          sleep 1.second
+          changed.call(server, "notifications/tools/list_changed", {} of String => String)
+
+          ListenSpec.next_change.should eq("tools")
+          server.requests_for("subscriptions/listen").size.should eq(1)
+          nil
+        end)
+      end
+
+      it "holds 120 listeners until they close" do
+        server = acknowledging_server.call
+        ListenSpec.reset(server.url)
+        heard = [] of CrystalLLM::MCP::Change
+        listeners = Array.new(120) do
+          CrystalLLM.mcp(url: server.url).tap(&.listen(concurrency: :fibers) { |change| heard << change; nil })
+        end
+        begin
+          changed.call(server, "notifications/tools/list_changed", {} of String => String)
+          eventually.call(-> { heard.size == 120 })
+          listeners.each(&.close)
+
+          heard.uniq.should eq(["tools"])
+          eventually.call(-> { server.open_streams.zero? })
+        ensure
+          listeners.each(&.close)
+          server.close
+        end
+      end
+
+      it "listens in the calling fiber with concurrency: false" do
+        server = acknowledging_server.call
+        ListenSpec.reset(server.url)
+        heard = [] of CrystalLLM::MCP::Change
+        finished = Channel(Nil).new(20)
+        listeners = Array.new(20) { CrystalLLM.mcp(url: server.url) }
+        begin
+          listeners.each do |mcp|
+            spawn do
+              mcp.listen(concurrency: false) { |change| heard << change; mcp.close }
+            ensure
+              finished.send(nil)
+            end
+          end
+          eventually.call(-> { server.open_streams == 20 })
+          changed.call(server, "notifications/tools/list_changed", {} of String => String)
+          20.times { finished.receive }
+
+          heard.should eq(["tools"] * 20)
+        ensure
+          listeners.each(&.close)
+          server.close
+        end
       end
 
       it "runs callbacks that call the server while the stream stays open" do
@@ -1524,6 +2040,155 @@ describe CrystalLLM::MCP::HTTP do
         response_headers: ::HTTP::Headers{"mcp-session-id" => "abc"})
 
       expect_raises(CrystalLLM::MCP::HTTP::Stream::Abandoned) { stream.feed(answer.to_slice, env) }
+    end
+  end
+
+  describe "the deadline of a stream" do
+    progress = {jsonrpc: "2.0", method: "notifications/progress", params: {} of String => String}
+    reply = {jsonrpc: "2.0", id: "1", result: {} of String => String}.to_json
+    ping = ": ping\n\n"
+
+    around_each { |example| HTTPSpec.with_clock { example.run } }
+
+    it "passes while only blank chunks of an event stream arrive" do
+      stream = HTTPSpec.timed(10.0)
+      HTTPSpec.feed_at(stream, 10, "\n", HTTPSpec::EVENTS_ENV)
+      expect_raises(IO::TimeoutError, /in time/) { HTTPSpec.feed_at(stream, 11, " \r\n", HTTPSpec::EVENTS_ENV) }
+    end
+
+    it "passes while only a byte order mark and white space of an event stream arrive" do
+      stream = HTTPSpec.timed(10.0)
+      HTTPSpec.feed_at(stream, 10, HTTPSpec::LATE, HTTPSpec::EVENTS_ENV)
+      expect_raises(IO::TimeoutError, /in time/) { HTTPSpec.feed_at(stream, 11, "\r\n", HTTPSpec::EVENTS_ENV) }
+    end
+
+    it "waits for blank chunks to show what they are when the headers are unknown" do
+      stream = HTTPSpec.timed(10.0)
+      HTTPSpec.feed_at(stream, 6, "\n")
+      HTTPSpec.feed_at(stream, 12, "\n")
+      HTTPSpec.feed_at(stream, 15, reply)
+
+      stream.answer.not_nil!["result"].should eq({} of String => String)
+    end
+
+    it "never passes on a stream without a timeout" do
+      stream = HTTPSpec.timed(nil)
+      HTTPSpec.feed_at(stream, 1_000_000, "\n")
+      HTTPSpec.feed_at(stream, 2_000_000, ping)
+      HTTPSpec.feed_at(stream, 3_000_000, HTTPSpec.data(progress))
+    end
+
+    it "does not apply to a JSON body that is arriving" do
+      stream = HTTPSpec.timed(10.0)
+      HTTPSpec.feed_at(stream, 5, "\n")
+      HTTPSpec.feed_at(stream, 15, reply[0, 10])
+      HTTPSpec.feed_at(stream, 30, "\n")
+      HTTPSpec.feed_at(stream, 45, reply[10..])
+
+      stream.answer.not_nil!["result"].should eq({} of String => String)
+    end
+
+    it "does not apply to a JSON body that starts with white space" do
+      stream = HTTPSpec.timed(10.0)
+      HTTPSpec.feed_at(stream, 6, "\n", HTTPSpec::JSON_ENV)
+      HTTPSpec.feed_at(stream, 12, "\n", HTTPSpec::JSON_ENV)
+      HTTPSpec.feed_at(stream, 15, reply)
+
+      stream.answer.not_nil!["result"].should eq({} of String => String)
+    end
+
+    it "counts from when a message arrives, not from when it is handled" do
+      stream = HTTPSpec.timed(10.0) { HTTPSpec.ahead += 6; nil }
+      HTTPSpec.feed_at(stream, 6, HTTPSpec.data(progress))
+
+      expect_raises(IO::TimeoutError, /in time/) { HTTPSpec.feed_at(stream, 17, ping) }
+    end
+
+    it "counts messages that arrive together from when they arrive" do
+      stream = HTTPSpec.timed(10.0) { HTTPSpec.ahead += 6; nil }
+      HTTPSpec.feed_at(stream, 6, HTTPSpec.data(progress) * 2)
+
+      expect_raises(IO::TimeoutError, /in time/) { HTTPSpec.feed_at(stream, 17, ping) }
+    end
+
+    {
+      "a string" => %("keep-alive"), "a number" => "1", "null" => "null", "an empty batch" => "[]",
+      "a batch without a message" => %(["keep-alive", 1, null, [{}]]),
+    }.each do |name, payload|
+      it "does not move for #{name}" do
+        stream = HTTPSpec.timed(10.0)
+        HTTPSpec.feed_at(stream, 6, "data: #{payload}\n\n")
+
+        expect_raises(IO::TimeoutError, /in time/) { HTTPSpec.feed_at(stream, 11, ping) }
+      end
+    end
+
+    {"a message" => progress.to_json, "a batch that holds a message among other data" => %(["keep-alive", #{progress.to_json}])}.each do |name, payload|
+      it "moves for #{name}" do
+        stream = HTTPSpec.timed(10.0)
+        HTTPSpec.feed_at(stream, 6, "data: #{payload}\n\n")
+
+        HTTPSpec.feed_at(stream, 16, ping)
+        expect_raises(IO::TimeoutError, /in time/) { HTTPSpec.feed_at(stream, 17, ping) }
+      end
+    end
+
+    it "passes before a message that arrives after it" do
+      stream = HTTPSpec.timed(10.0)
+      HTTPSpec.feed_at(stream, 6, ping)
+
+      expect_raises(IO::TimeoutError, /in time/) { HTTPSpec.feed_at(stream, 12, HTTPSpec.data(progress)) }
+    end
+  end
+
+  describe "when a body starts with a byte order mark" do
+    bom = "\uFEFF"
+    reply = {jsonrpc: "2.0", id: "1", result: {ok: true}}.to_json
+    fed = ->(chunks : Array(Bytes)) do
+      stream = CrystalLLM::MCP::HTTP::Stream.new(JSON::Any.new("1"), ->(_message : HTTPSpec::Message) { nil })
+      chunks.each { |chunk| stream.feed(chunk) }
+      stream
+    end
+
+    it "reads a JSON answer after it" do
+      fed.call(["#{bom}#{reply}".to_slice]).answer.should eq(JSON.parse(reply).as_h)
+    end
+
+    it "waits until it can tell a mark split across chunks from the body" do
+      stream = fed.call([HTTPSpec::LATE[0, 2], HTTPSpec::LATE[2, 1], reply.to_slice])
+      stream.answer.not_nil!["result"].should eq({"ok" => true})
+    end
+
+    it "waits for the body after a mark and white space" do
+      stream = fed.call([HTTPSpec::LATE, "\r\n".to_slice, reply.to_slice])
+      stream.answer.not_nil!["result"].should eq({"ok" => true})
+    end
+
+    it "reads the answer of a request" do
+      HTTPSpec.with_stub do |stub|
+        stub.on("POST") { HTTPSpec::Answer.new(body: "#{bom}#{reply}") }
+        message = HTTPSpec.hash({jsonrpc: "2.0", id: "1", method: "tools/list"})
+
+        answer = CrystalLLM::MCP::HTTP.new(stub.url).request(message, version: CrystalLLM::MCP::Client::VERSION) { nil }
+
+        answer["result"].should eq({"ok" => true})
+      end
+    end
+
+    it "drops only one mark from an event stream" do
+      fed.call(["#{bom}#{bom}data: #{reply}\n\n".to_slice]).answer.should be_nil
+    end
+
+    it "counts a body that ends before it can be told apart as interrupted" do
+      fed.call([HTTPSpec::LATE]).interrupted?.should be_true
+    end
+
+    it "does not count a blank body as interrupted" do
+      fed.call([" \n".to_slice]).interrupted?.should be_false
+    end
+
+    it "reads an event stream after it" do
+      fed.call(["#{bom}data: #{reply}\n\n".to_slice]).answer.not_nil!["result"].should eq({"ok" => true})
     end
   end
 

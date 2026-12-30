@@ -167,7 +167,7 @@ module MCPStreams
       until @closed
         socket = @server.accept? || break
         @lock.synchronize { @sockets << socket }
-        spawn { serve(socket) }
+        spawn serve(socket)
       end
     rescue IO::Error
       nil
