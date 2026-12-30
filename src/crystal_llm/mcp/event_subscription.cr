@@ -30,6 +30,7 @@ module CrystalLLM
       getter last_error : String?
 
       @refresh_before : String?
+      @truncated : Bool
 
       # :nodoc:
       def initialize(data : Hash(String, JSON::Any))

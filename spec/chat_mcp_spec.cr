@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_mcp_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_mcp_spec.rb @ ruby_llm 2.3.0
 # Every upstream example is live; here each runs against a local server
 # that answers with the responses upstream recorded for it (see
 # `RecordedChat`). Every upstream example is ported: upstream's MCP model

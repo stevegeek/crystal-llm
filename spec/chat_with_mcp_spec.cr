@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_with_mcp_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_with_mcp_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm stubs `provider.complete`; these examples script the provider
 # instead. Its fixture server runs as `MCPSpec.command`. Class-level
 # declarations are made where a class is defined, so an example that adds
@@ -9,6 +9,9 @@
 # tools are rendered on OpenAI's Responses API, which searches tools itself
 # as Anthropic's API does. The `:threads` concurrency is `:fibers`.
 #
+# The stub that slows checking on a task down is `spec_check_delay`, which
+# `MCP::Tool#resume_call` sleeps for.
+#
 # Not ported: "names a tool choice class that is not a tool by its class
 # name" (a tool choice is a String, Symbol, Tool, or Tool class, so another
 # class is a compile error). The agents declare OpenAI's Responses API where
@@ -18,6 +21,16 @@
 require "./spec_helper"
 require "./support/chat_helpers"
 require "./support/mcp_helpers"
+
+class CrystalLLM::MCP::Tool
+  class_property spec_check_delay = 0.0
+
+  def resume_call(state : Hash(String, JSON::Any), arguments : Hash(String, JSON::Any), *,
+                  tool_call : ToolCall?) : ToolResult
+    sleep Tool.spec_check_delay.seconds if Tool.spec_check_delay > 0
+    previous_def(state, arguments, tool_call: tool_call)
+  end
+end
 
 module ChatWithMCPSpec
   class_property closes = [] of CrystalLLM::MCP
@@ -159,6 +172,30 @@ module ChatWithMCPSpec
   class TaskFiles < Files
     extension :tasks
   end
+
+  class HandlingTaskFiles < TaskFiles
+    rescue_from(CrystalLLM::MCP::Error) { |error| raise error }
+  end
+
+  # Waits for the task of a server's tool itself.
+  class Waiting < CrystalLLM::Tool
+    def self.tool_name : String
+      "waiting"
+    end
+
+    def initialize(@server : CrystalLLM::MCP)
+    end
+
+    def execute
+      @server.call("broken_report")
+    end
+  end
+
+  {% if CrystalLLM::Chat.has_method?("within_timeout") %}
+    class PatientFiles < Files
+      rescue_from(CrystalLLM::ToolTimeoutError) { |error| "Too slow: #{error.message.to_s[0, 12]}" }
+    end
+  {% end %}
 
   class DeferringFiles < Files
     defer :echo
@@ -568,6 +605,44 @@ describe CrystalLLM::Chat do
     end
   end
 
+  # These need the tool timeouts of the chat's own port.
+  {% if CrystalLLM::Chat.has_method?("within_timeout") %}
+    it "stops a server tool past its timeout and tells the server" do
+      ChatWithMCPSpec.using(ChatWithMCPSpec::Files.new, ChatWithMCPSpec.tool_call("wait"),
+        ChatWithMCPSpec.answer) do |chat, files|
+        chat.with_mcp(files).with_tool_options(timeout: 0.3).ask("Wait for it")
+
+        ChatWithMCPSpec.result(chat).not_nil!.should start_with(%({"error":"The wait call ran past its 0.3-second))
+        files.@client.not_nil!.request("spec/cancelled")["cancelled"].as_a.size.should eq(1)
+      end
+    end
+
+    it "answers a server tool past its timeout with the server class's handler" do
+      ChatWithMCPSpec.using(ChatWithMCPSpec::PatientFiles.new, ChatWithMCPSpec.tool_call("wait"),
+        ChatWithMCPSpec.answer) do |chat, files|
+        chat.with_mcp(files).with_tool_options(timeout: 0.3).ask("Wait for it")
+
+        ChatWithMCPSpec.result(chat).should eq("Too slow: The wait cal")
+      end
+    end
+
+    it "keeps a task paused when checking on it runs past the timeout" do
+      ChatWithMCPSpec.using(ChatWithMCPSpec::TaskFiles.new, ChatWithMCPSpec.tool_call("report"),
+        ChatWithMCPSpec.answer) do |chat, files|
+        chat.with_mcp(files).ask("Run it")
+        CrystalLLM::MCP::Tool.spec_check_delay = 0.5
+
+        chat.with_tool_options(timeout: 0.1).complete
+
+        task = chat.pending_tasks.first.as(CrystalLLM::MCP::Task)
+        task.id.should eq("task-1")
+        task.tool_call.not_nil!.name.should eq("report")
+      ensure
+        CrystalLLM::MCP::Tool.spec_check_delay = 0.0
+      end
+    end
+  {% end %}
+
   it "stops every server tool running concurrently when the chat is cancelled" do
     servers = [ChatWithMCPSpec::AlphaFiles.new, ChatWithMCPSpec::BetaFiles.new]
     calls = %w[alpha_wait beta_wait].map { |name| CrystalLLM::ToolCall.new(id: name, name: name) }
@@ -876,6 +951,66 @@ describe CrystalLLM::Chat do
         chat.with_mcp(files).ask("Run it")
 
         expect_raises(CrystalLLM::MCP::Error, "Renderer crashed") { chat.complete }
+      end
+    end
+
+    it "gives the model the failure of a task on the next run" do
+      ChatWithMCPSpec.using(ChatWithMCPSpec::TaskFiles.new, ChatWithMCPSpec.tool_call("broken_report"),
+        ChatWithMCPSpec.answer) do |chat, files|
+        chat.with_mcp(files).ask("Run it")
+        expect_raises(CrystalLLM::MCP::Error) { chat.complete }
+        chat.pending_tasks.first.failed?.should be_true
+
+        chat.complete
+
+        chat.complete?.should be_true
+        ChatWithMCPSpec.result(chat).not_nil!.should contain("MCP server failed: Renderer crashed")
+      end
+    end
+
+    # Needs the notes the chat's own port keeps with a paused call.
+    {% if CrystalLLM::Chat.has_method?("decline_notes") %}
+      it "gives the model the note on a declined question of a task that then failed" do
+        ChatWithMCPSpec.using(ChatWithMCPSpec::TaskFiles.new, ChatWithMCPSpec.tool_call("approve_report"),
+          ChatWithMCPSpec.answer) do |chat, files|
+          chat.with_mcp(files).ask("Run it")
+          chat.complete
+          chat.pending_questions.first.decline("Not before the review")
+          expect_raises(CrystalLLM::MCP::Error, "Publishing declined") { chat.complete }
+
+          chat.complete
+
+          ChatWithMCPSpec.result(chat).not_nil!.should contain("The user declined: Not before the review")
+        end
+      end
+    {% end %}
+
+    it "lets the server's handler take the failure of a task on the next run" do
+      ChatWithMCPSpec.using(ChatWithMCPSpec::HandlingTaskFiles.new, ChatWithMCPSpec.tool_call("broken_report"),
+        ChatWithMCPSpec.answer) do |chat, files|
+        chat.with_mcp(files).ask("Run it")
+        expect_raises(CrystalLLM::MCP::Error) { chat.complete }
+
+        expect_raises(CrystalLLM::MCP::Error, "Renderer crashed") { chat.complete }
+        chat.pending_tasks.first.failed?.should be_true
+      end
+    end
+
+    it "names the status of a task that failed without a message" do
+      task = CrystalLLM::MCP::Task.new(ChatWithMCPSpec::Files.new,
+        {"taskId" => JSON::Any.new("task-9"), "status" => JSON::Any.new("failed")})
+
+      task.error.message.should eq("Task task-9 was failed")
+      task.error.provider_message.should be_nil
+    end
+
+    it "pauses nothing for a tool that waits for a task itself" do
+      ChatWithMCPSpec.using(ChatWithMCPSpec::TaskFiles.new, ChatWithMCPSpec.tool_call("waiting"),
+        ChatWithMCPSpec.answer) do |chat, files|
+        expect_raises(CrystalLLM::MCP::Error, "Renderer crashed") do
+          chat.with_tools(ChatWithMCPSpec::Waiting.new(files)).ask("Run it")
+        end
+        chat.pending_tasks.should be_empty
       end
     end
 

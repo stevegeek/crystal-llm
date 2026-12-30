@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_skills_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_skills_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm chats on OpenAI and stubs `provider.complete`; here chats run on
 # the scripted provider (`ChatSpec.script`), in a context whose sandbox is
 # a FakeSandbox, and the messages a request sent are the scripted
@@ -173,7 +173,8 @@ describe CrystalLLM::Chat do
       chat = ChatSkillsSpec.chat
       chat.with_skills(:ticket_codes)
 
-      ChatSkillsSpec.load_skill(chat, "ticket-codes", "references/FORMAT.md").as(String).should contain("TKT-21-ZX")
+      ChatSkillsSpec.load_skill(chat, "ticket-codes", "references/FORMAT.md")
+        .should eq(File.read(File.join(ChatSkillsSpec::FIXTURES, "ticket-codes/references/FORMAT.md")))
       ChatSkillsSpec.load_skill(chat, "ticket-codes", "skills/ticket-codes/references/FORMAT.md").as(String)
         .should contain("TKT-21-ZX")
     end
@@ -196,14 +197,14 @@ describe CrystalLLM::Chat do
       folder = File.join(Dir.tempdir, "crystal_llm-skills-#{Random::Secure.hex(8)}")
       begin
         skill = File.join(folder, "assets-demo")
-        Dir.mkdir_p(File.join(skill, "assets"))
+        Dir.mkdir_p(File.join(skill, "assets/icons"))
         File.write(File.join(skill, "SKILL.md"), "---\nname: assets-demo\ndescription: Has assets.\n---\nBody\n")
         FileUtils.cp(File.expand_path("fixtures/ruby.png", __DIR__), File.join(skill, "assets/logo.png"))
         File.write(File.join(skill, "assets/big.txt"), "a" * (CrystalLLM::Skill::Loader::MAX_FILE_SIZE + 1))
         chat.with_skills(skill)
 
         ChatSkillsSpec.load_skill(chat, "assets-demo", "assets")
-          .should eq(ChatSkillsSpec.error("assets is a folder holding: big.txt, logo.png"))
+          .should eq(ChatSkillsSpec.error("assets is a folder holding: big.txt, icons/, logo.png"))
         ChatSkillsSpec.error_of(ChatSkillsSpec.load_skill(chat, "assets-demo", "assets/logo.png"))
           .should eq("assets/logo.png is not a text file. This conversation cannot run code to use it.")
         ChatSkillsSpec.error_of(ChatSkillsSpec.load_skill(chat.with_code_execution, "assets-demo", "assets/big.txt"))

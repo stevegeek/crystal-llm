@@ -748,7 +748,7 @@ describe "CrystalLLM::MCP::OAuth without a refresh token" do
     called = [] of String?
     OAuthSpec.mcp.on("POST", "/mcp") do |hit|
       case hit.json["method"]?
-      when "initialize" then result(hit, {protocolVersion: "2025-06-18"}, headers: {"Mcp-Session-Id" => "session"})
+      when "initialize"                then result(hit, {protocolVersion: "2025-06-18"}, headers: {"Mcp-Session-Id" => "session"})
       when "notifications/initialized" then Answer.new(202)
       when "tools/call"
         called << hit.header("Authorization")

@@ -333,15 +333,22 @@ module HTTPSpec
   end
 
   # Closes itself once it knows the server.
-  class ClosingClient < CrystalLLM::MCP::Client
-    def server(options : CrystalLLM::MCP::HTTP::Options? = request_options) : CrystalLLM::MCP::Transport::Message
-      result = super
-      close
-      result
+  LATE = "\xEF\xBB\xBF".to_slice
+end
+
+# A client that closes as soon as it has the server. It is defined among the
+# clients, since `Client#listen`, which `support/mcp_internals.cr` reopens,
+# looks its constants up from the class it runs on.
+module CrystalLLM
+  class MCP
+    class ClosingClient < CrystalLLM::MCP::Client
+      def server(options : CrystalLLM::MCP::HTTP::Options? = request_options) : CrystalLLM::MCP::Transport::Message
+        result = super
+        close
+        result
+      end
     end
   end
-
-  LATE = "\xEF\xBB\xBF".to_slice
 end
 
 class QuietMCP < CrystalLLM::MCP
@@ -965,7 +972,7 @@ describe CrystalLLM::MCP::HTTP do
 
     it "closes a legacy client between discovery and the first subscription request" do
       with_sessions.call(->(stub : HTTPSpec::Stub, _ended : Array(String)) do
-        listening = HTTPSpec::ClosingClient.new(CrystalLLM::MCP::HTTP.new(stub.url))
+        listening = CrystalLLM::MCP::ClosingClient.new(CrystalLLM::MCP::HTTP.new(stub.url))
         stub.on("DELETE") { HTTPSpec::Answer.new(204) }
 
         expect_raises(CrystalLLM::MCP::SessionExpired) { listening.listen({} of String => JSON::Any) { nil } }

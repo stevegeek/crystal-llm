@@ -77,8 +77,9 @@ details.
   and `skip`. One spec integration (`crystal_llm/evaluation/spec`) stands for
   both the RSpec and the Minitest one. The `ruby_llm:eval` rake task is not
   ported. See [Evaluations](#evaluations).
-- **MCP over stdio** cannot start the server in a process group, so stopping
-  signals the server alone. See [MCP](#mcp-and-tasks).
+- **MCP listeners** run in a fiber or, with `concurrency: false`, in the
+  caller. A block given to `MCP#listen` cannot `break`; it closes the MCP to
+  stop. See [MCP](#mcp-and-tasks).
 - **Not ported**: the Rails layer (ActiveRecord `acts_as_*`, the Railtie, the
   generators, the rake tasks, Active Storage attachments, the file store's
   `DEFAULT_STORE` and `store_lambda:`); the Marten integration lives in the
@@ -1507,14 +1508,16 @@ chat.tools["run_code"].as(CrystalLLM::CodeExecution).summary("workspace")
 Upstream: `mcp` and all of `mcp/` (client, collection, content, error, http,
 stdio, listener, outages, param_headers, prompt, resource, resource_template,
 result, session_expired, apps, input_request, input_required_error,
-insufficient_scope_error, task, tool, oauth + `oauth/{key,memory_store,proofs}`),
+insufficient_scope_error, task, task_error, tool, skill, event, event_type,
+event_page, event_subscription, event_delivery,
+oauth + `oauth/{authorization,grant,key,memory_store,proofs,registration}`),
 `task`, the Task support in Tool (`Tool#resume`, `Tool#task`, the "task"
 branch of `resume_call`, Task and `MCP::Result` in `ToolResult`), the Chat
 integration (`with_mcp`, `mcp`, MCP tools in `tools` and `deferred_tools`, MCP
 prompts in `ask`, outage notes, `check_requested_tool_choice`, `pending_tasks`,
 cancelling and resuming tasks, `Message#mcp_result`), `Context#mcp`, and
-`CrystalLLM.mcp`. `mcp/transport.cr` is Crystal-only (the contract ruby_llm
-duck-types).
+`CrystalLLM.mcp`. `mcp/transport.cr` (the contract ruby_llm duck-types) and
+`mcp/process_group.cr` are Crystal-only.
 
 **Declaring a server** reads as in ruby_llm, with types where Crystal needs them:
 
@@ -1587,11 +1590,29 @@ chat.with_mcp(linear, Files, defer: true)
   transport keeps open for it (`Client#interrupt`), where ruby_llm raises
   CancelledError into the thread. Callbacks run to their end. There is no
   Rails executor and no fork to follow.
+- **`listen`'s block** is a captured `Change ->` that runs after the
+  `after_change` callbacks. `concurrency:` is "fibers" (the default, for
+  ruby_llm's threads and fibers alike) or `false`, which listens in the caller
+  until the block calls `close` or the caller is cancelled. While it does,
+  `close` and `listen` from another fiber raise MCP::Error.
+- **Events**: `EventType#delivery` and `EventDelivery#kind` are Strings
+  ("poll", "webhook"; "event", "verification", "gap", "terminated"). `ttl:
+  Float64::INFINITY` asks for a subscription that never expires.
+  `EventDelivery.new` takes `HTTP::Headers`, a Hash in any letter case, or an
+  object answering `[]?`.
+- **`HTTP::Options`** is what one operation's requests share: its grant, its
+  session, and its subscription (ruby_llm passes a Hash).
+- **Outages**: a 429 sits the server out for the credentials it limited, any
+  other outage for everyone. A directory, PATH, or environment value read at
+  run time keeps the outage to its object.
+- **`MCP::TaskError`** is how a task that failed or was cancelled raises. The
+  chat keeps the ended task with its call, so the next run gives the model
+  the failure.
 - **stdio** reads the child's stdout in a fiber of its own and routes each
   message (to a subscription, to the server-request answerer, or to the
-  request that waits). Crystal's `Process` cannot start a child in a process
-  group, so stopping signals the server alone, as ruby_llm does where the
-  platform has no process groups; children it leaves behind are not stopped.
+  request that waits). On Unix the server leads a process group of its own
+  (`mcp/process_group.cr`, since Crystal's `Process` has no option for one),
+  so stopping reaches the children it started.
 - **OAuth** signs with the jwt shard on openssl_ext keys (RSA, and EC on
   P-256/P-384/P-521). The credential store is an
   `MCP::OAuth::CredentialStore` (`read`, `write(key, data, owner:)`,
@@ -1795,6 +1816,11 @@ and the skill attributes of OpenTelemetry.
   digits, as Ruby's `[[:alnum:]]`.
 - `Skill::Loader.resource_name(skill, file)` takes the file as a String or
   the call's `JSON::Any` argument.
+- `MCP::Skill` is a Skill an MCP server serves: its `path` is nil, so it is
+  never mounted for code execution, and `provenance` names its server.
+  `Loader#served_header` finds the header its results start with, which the
+  chat keeps whole when it cuts or spills a result, and
+  `Loader#served_loaded?(messages)` reads that header back to gate `run_code`.
 
 ### Judge
 

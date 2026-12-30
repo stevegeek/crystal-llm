@@ -588,9 +588,9 @@ describe CrystalLLM::MCP::Listener do
         restart = -> do
           again.not_nil!.start(ListenerSpec.tools)
           nil
-        rescue error : CrystalLLM::MCP::Error
-          errors << error.message
-          nil
+      rescue error : CrystalLLM::MCP::Error
+        errors << error.message
+        nil
         end
         callback = ->(notification : ListenerSpec::Message) do
           if ListenerSpec.changed?(notification, "tools")

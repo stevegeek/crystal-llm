@@ -1,4 +1,4 @@
-# ported from spec/fixtures/mcp/server.rb @ ruby_llm 2.2.3
+# ported from spec/fixtures/mcp/server.rb @ ruby_llm 2.3.0
 #
 # A small MCP server for specs, built and run by spec/support/mcp_helpers.cr.
 # It speaks 2026-07-28 by default and only the legacy initialize handshake

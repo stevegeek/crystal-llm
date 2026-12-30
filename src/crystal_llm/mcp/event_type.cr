@@ -140,7 +140,7 @@ module CrystalLLM
       end
 
       private def inspect_attributes
-        {name: name, delivery: delivery, arguments: arguments}
+        {name: name, delivery: delivery, arguments: arguments.empty? ? nil : JSON::Any.new(arguments)}
       end
     end
   end

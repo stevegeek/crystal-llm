@@ -19,6 +19,8 @@ module CrystalLLM
       getter cursor : String?
 
       @events : Array(Event)
+      @more : Bool
+      @truncated : Bool
       @next_poll : Float64?
 
       # :nodoc:

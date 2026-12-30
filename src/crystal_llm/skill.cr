@@ -133,7 +133,7 @@ module CrystalLLM
       values = [] of Entry | Bool | Nil
       flatten_selection(selection, values)
       raise ArgumentError.new("skills cannot be nil; pass false to remove them") if values.includes?(nil)
-      return true if values.empty? || values == [true]
+      return true if selection.empty? || values == [true]
       return false if values == [false]
       raise ArgumentError.new("skills true and false take no skill names") if values.any?(Bool)
 

@@ -56,9 +56,9 @@ module CrystalLLM
       #
       # Raises MCP::Error when none matches, when the delivery is more than
       # five minutes old, or when the body is not JSON.
-      def initialize(headers, body : String | Bytes, *, secret : String | Enumerable(String))
+      def initialize(headers, body : String | Bytes, *, secret : String | Enumerable(String?) | Enumerable(String) | Nil)
         body = String.new(body) if body.is_a?(Bytes)
-        secrets = secret.is_a?(String) ? [secret] : secret.to_a
+        secrets = secret.is_a?(Enumerable) ? secret.compact_map(&.as(String?)) : [secret].compact
         @id = header(headers, "webhook-id")
         @subscription_id = header(headers, "X-MCP-Subscription-Id")
         @secret = ""
@@ -122,13 +122,17 @@ module CrystalLLM
       private def signer(headers, body : String, secrets : Array(String)) : String
         timestamp = header(headers, "webhook-timestamp")
         sent_at = timestamp.to_i64?(strict: false) || 0_i64
-        raise Error.new("The MCP event delivery is too old") if (Time.utc.to_unix - sent_at).abs > TOLERANCE
+        raise Error.new("The MCP event delivery is too old") if (now.to_unix - sent_at).abs > TOLERANCE
 
         signatures = header(headers, "webhook-signature").split.compact_map do |entry|
           entry.lchop("v1,") if entry.starts_with?("v1,")
         end
         secrets.find { |secret| signed?(signatures, secret, "#{id}.#{timestamp}.#{body}") } ||
           raise Error.new("The signature of the MCP event delivery does not match")
+      end
+
+      private def now : Time
+        Time.utc
       end
 
       private def signed?(signatures : Array(String), secret : String, content : String) : Bool

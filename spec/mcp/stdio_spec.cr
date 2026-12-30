@@ -147,7 +147,7 @@ end
 private def next_heard(heard : Channel(String)) : String
   select
   when change = heard.receive then change
-  when timeout(5.seconds)     then raise "no change arrived"
+  when timeout(5.seconds) then raise "no change arrived"
   end
 end
 
@@ -620,9 +620,9 @@ describe CrystalLLM::MCP::Stdio do
     end
 
     {
-      "stops a child while the server waits for it"      => %(sleep 30 </dev/null & echo $! > "$1"; wait),
-      "stops a child the server leaves behind on exit"   => %(sleep 30 </dev/null & echo $! > "$1"; cat > /dev/null),
-      "stops a child that ignores the request to stop"   => %((trap "" TERM; exec sleep 30 </dev/null) & echo $! > "$1"; wait),
+      "stops a child while the server waits for it"       => %(sleep 30 </dev/null & echo $! > "$1"; wait),
+      "stops a child the server leaves behind on exit"    => %(sleep 30 </dev/null & echo $! > "$1"; cat > /dev/null),
+      "stops a child that ignores the request to stop"    => %((trap "" TERM; exec sleep 30 </dev/null) & echo $! > "$1"; wait),
       "stops the server where it is the only one running" => %(echo $$ > "$1"; exec sleep 30 </dev/null),
     }.each do |name, text|
       it name do
