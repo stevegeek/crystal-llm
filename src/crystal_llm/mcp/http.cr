@@ -122,8 +122,9 @@ module CrystalLLM
         uri.scheme == "https" || (uri.scheme == "http" && loopback?(uri))
       end
 
+      # Divergence: host names have no case, so LOCALHOST is loopback here.
       def self.loopback?(url : String | URI) : Bool
-        LOOPBACK_HOSTS.includes?(parse(url).hostname)
+        LOOPBACK_HOSTS.includes?(parse(url).hostname.try(&.downcase))
       end
 
       # Returns whether *url* is a web page's address, an http or https one. A

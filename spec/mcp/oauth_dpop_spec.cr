@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/mcp/oauth_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/mcp/oauth_spec.rb @ ruby_llm 2.3.0
 #
 # Servers that require DPoP (RFC 9449). Proofs are verified with the public
 # key their header carries.
@@ -134,6 +134,29 @@ describe "CrystalLLM::MCP::OAuth with servers that require DPoP" do
 
     token_proofs.map { |_, claims| claims["nonce"]? }.should eq([nil, "as-nonce"])
     linear.authorized?.should be_true
+  end
+
+  it "never retries a nonce challenge under a different account after a nonrenewable token expires" do
+    OAuthSpec.hold_clock
+    OAuthSpec.issues("access-1", expires_in: 30, token_type: "DPoP")
+    authorize!
+    mcp = linear
+    signer = linear.spec_oauth
+    params = OAuthSpec.callback(signer.authorization_url(redirect_uri: OAuthSpec::REDIRECT_URI,
+      challenge: {"dpop" => {} of String => String}))
+    OAuthSpec.issues("access-2", token_type: "DPoP")
+    OAuthSpec.mcp.on("POST", "/mcp") do |hit|
+      if hit.header("Authorization") == "DPoP access-1"
+        signer.authorize(params)
+        OAuthSpec.advance(31)
+      end
+      OAuthSpec::Answer.new(401, {"WWW-Authenticate" => %(DPoP error="use_dpop_nonce"), "DPoP-Nonce" => "nonce"})
+    end
+
+    error = expect_raises(CrystalLLM::UnauthorizedError) { mcp.tools }
+    error.response.not_nil!.status.should eq(401)
+    OAuthSpec.mcp.hits("POST", "/mcp").count { |hit| hit.header("Authorization") == "DPoP access-2" }.should eq(0)
+    mcp.spec_oauth.access_token.should eq("access-2")
   end
 
   it "retries a request with the server's nonce" do

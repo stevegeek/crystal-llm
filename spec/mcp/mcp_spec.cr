@@ -7,13 +7,7 @@
 require "../spec_helper"
 require "file_utils"
 require "../support/mcp_helpers"
-
-class CrystalLLM::MCP
-  # Spec-only: the client, as upstream reaches it with `send(:client)`.
-  def spec_client : CrystalLLM::MCP::Client
-    client
-  end
-end
+require "../support/mcp_internals"
 
 module MCPCoreSpec
   alias Change = String | CrystalLLM::MCP::Task

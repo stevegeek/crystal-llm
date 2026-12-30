@@ -35,7 +35,7 @@ module CrystalLLM
           # anonymous request or use a configured Authorization header.
           current = @oauth.for_request(sent, cleanup: cleanup) || raise UnauthorizedError.new("MCP authorization expired")
           @grant = current
-          token = Support::JSONValue.string?(current["access_token"]?).to_s
+          token = current["access_token"]?.try(&.raw).to_s
           unless Support::JSONValue.string?(current["token_type"]?) == "DPoP"
             return {"Authorization" => "Bearer #{token}"}
           end

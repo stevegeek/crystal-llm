@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/mcp/oauth_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/mcp/oauth_spec.rb @ ruby_llm 2.3.0
 #
 # What the Crystal port adds around the upstream examples: the credential
 # store interface, the callback checks and token expiry upstream covers in

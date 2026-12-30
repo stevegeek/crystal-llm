@@ -30,18 +30,23 @@ module CrystalLLM
           Digest::SHA256.hexdigest(fields.to_json)
         end
 
+        # Seconds since the epoch, the clock credentials expire by.
+        def now : Int64
+          Time.utc.to_unix
+        end
+
         def unexpired?(data : Data) : Bool
           expires_at = Support::JSONValue.integer?(data["expires_at"]?)
-          expires_at.nil? || expires_at > Time.utc.to_unix
+          expires_at.nil? || expires_at > now
         end
 
         def expiring?(data : Data) : Bool
           expires_at = Support::JSONValue.integer?(data["expires_at"]?)
-          !expires_at.nil? && expires_at - REFRESH_EARLY < Time.utc.to_unix
+          !expires_at.nil? && expires_at - REFRESH_EARLY < now
         end
 
         def token_id(data : Data) : {String, String}
-          {id(data), Digest::SHA256.hexdigest(Support::JSONValue.string?(data["access_token"]?).to_s)}
+          {id(data), Digest::SHA256.hexdigest(data["access_token"]?.try(&.raw).to_s)}
         end
 
         # A late 401 must invalidate its own token without reviving any other

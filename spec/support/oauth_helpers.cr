@@ -7,6 +7,7 @@ require "http"
 require "json"
 require "socket"
 require "uri"
+require "./mcp_internals"
 
 # Spec-only: the refresh locks `MCP::OAuth.refreshing` keeps, by key, with
 # how many fibers hold or wait for each.
@@ -16,7 +17,34 @@ class CrystalLLM::MCP::OAuth
   end
 end
 
+# Spec-only: the clock credentials expire by, which a spec may hold.
+module CrystalLLM::MCP::OAuth::Grant
+  def now : Int64
+    OAuthSpec.clock || previous_def
+  end
+end
+
 module OAuthSpec
+  # Seconds since the epoch while a spec holds the clock, or nil.
+  class_property clock : Int64? = nil
+
+  def self.hold_clock : Int64
+    self.clock = Time.utc.to_unix
+  end
+
+  def self.advance(seconds : Int) : Nil
+    self.clock = clock.not_nil! + seconds
+  end
+
+  class_property? stopped = false
+
+  # Runs the block as a chat does, cancelled once a host's answer sets
+  # `stopped`, where upstream raises CancelledError from the stub.
+  def self.stoppable(&)
+    checkpoint = Proc(Nil).new { raise CrystalLLM::CancelledError.new("stopped") if stopped? }
+    CrystalLLM::Support::Cancellation.watch(checkpoint) { yield }
+  end
+
   # A request a host received.
   record Hit, verb : String, path : String, headers : ::HTTP::Headers, body : String do
     def form : Hash(String, String)
@@ -282,6 +310,8 @@ module OAuthSpec
   # authorization server that registers clients and issues tokens.
   def self.setup : Nil
     reset_hosts
+    self.clock = nil
+    self.stopped = false
     CrystalLLM.config.mcp_credential_store = CrystalLLM::MCP::OAuth::MemoryStore.new
     mcp.on("POST", "/mcp") do |hit|
       if {"Bearer access-1", "Bearer access-2"}.includes?(hit.header("Authorization"))
@@ -319,6 +349,58 @@ module OAuthSpec
       "token_endpoint"         => JSON::Any.new("#{elsewhere}/token"),
     })))
     elsewhere
+  end
+
+  # A store that notes the keys it reads and writes for *store*.
+  class CountingStore < CrystalLLM::MCP::OAuth::CredentialStore
+    getter reads = [] of String
+    getter writes = [] of {String, Hash(String, JSON::Any), String?}
+
+    def initialize(@store : CrystalLLM::MCP::OAuth::CredentialStore)
+    end
+
+    def read(key : String) : Hash(String, JSON::Any)?
+      @reads << key
+      @store.read(key)
+    end
+
+    def write(key : String, data : Hash(String, JSON::Any), *, owner : String? = nil) : Nil
+      @writes << {key, data, owner}
+      @store.write(key, data, owner: owner)
+    end
+
+    def delete(key : String) : Nil
+      @store.delete(key)
+    end
+  end
+
+  # What a client does to listen when it acknowledges everything and then
+  # waits, running the block first.
+  def self.acknowledging(&block : -> _) : Proc(Hash(String, JSON::Any), Proc(Hash(String, JSON::Any), Nil), Nil)
+    ->(changes : Hash(String, JSON::Any), notify : Proc(Hash(String, JSON::Any), Nil)) do
+      block.call
+      notify.call({"method" => JSON::Any.new(CrystalLLM::MCP::Client::ACKNOWLEDGED),
+                   "params" => JSON::Any.new({"notifications" => JSON::Any.new(changes)})})
+      loop { CrystalLLM::Support::Cancellation.pause(1) }
+    end
+  end
+
+  # Has the token endpoint issue *access*, with nothing the arguments leave
+  # out.
+  def self.issues(access : String, *, expires_in : Int32? = nil, refresh_token : String? = nil,
+                  token_type : String? = nil) : Nil
+    answer = {access_token: access, expires_in: expires_in, refresh_token: refresh_token, token_type: token_type}
+    auth.on("POST", "/token", Answer.json(JSON.parse(answer.to_json).as_h.reject { |_, value| value.raw.nil? }))
+  end
+
+  # An event stream answer that carries *events*.
+  def self.stream(*events, id : String? = nil, retry : Int32? = nil) : Answer
+    fields = String.build do |io|
+      io << "id: " << id << '\n' if id
+      io << "retry: " << retry << '\n' if retry
+    end
+    body = events.to_a.map { |event| "#{fields}data: #{event.to_json}\n\n" }.join
+    Answer.new(200, {"Content-Type" => "text/event-stream"}, body)
   end
 
   def self.token_hits : Array(Hit)

@@ -296,7 +296,7 @@ module CrystalLLM
           "scope"        => JSON::Any.new(scopes_for(server)),
           "resource"     => JSON::Any.new(resource),
           "dpop_key"     => JSON::Any.new(binding_key),
-          "expires_at"   => JSON::Any.new(Time.utc.to_unix + PENDING_FOR),
+          "expires_at"   => JSON::Any.new(Grant.now + PENDING_FOR),
           "server"       => JSON::Any.new(server.select(SERVER_FIELDS)),
         })
         synchronize { write((store.read(key) || {} of String => JSON::Any).merge({"pending" => JSON::Any.new(pending)})) }
@@ -452,7 +452,7 @@ module CrystalLLM
         data = data.merge({
           "access_token" => tokens["access_token"]? || JSON::Any.new(nil),
           "scope"        => Support::JSONValue.presence(tokens["scope"]?) || data["scope"]? || JSON::Any.new(nil),
-          "expires_at"   => JSON::Any.new(expires_in.try { |seconds| Time.utc.to_unix + seconds }),
+          "expires_at"   => JSON::Any.new(expires_in.try { |seconds| Grant.now + seconds }),
           "token_type"   => JSON::Any.new(token_type.try(&.compare("DPoP", case_insensitive: true)) == 0 ? "DPoP" : nil),
         })
         refresh_token = Support::JSONValue.presence(tokens["refresh_token"]?)
@@ -585,7 +585,7 @@ module CrystalLLM
 
       private def check_callback(pending : Data, params : Hash(String, String)) : Nil
         expires_at = Support::JSONValue.integer?(pending["expires_at"]?) || 0_i64
-        raise Error.new("The authorization expired; start again") if expires_at < Time.utc.to_unix
+        raise Error.new("The authorization expired; start again") if expires_at < Grant.now
 
         check_issuer(pending, value(params, "iss"))
         check_state(pending, value(params, "state").to_s)
@@ -697,7 +697,7 @@ module CrystalLLM
       # authorization server can replay the assertion, and the explicit type
       # tells servers the client follows that rule.
       private def client_assertion(key : Key, client_id : String?, server : Data) : String
-        now = Time.utc.to_unix
+        now = Grant.now
         claims = {
           "iss" => JSON::Any.new(client_id), "sub" => JSON::Any.new(client_id), "aud" => server["issuer"]? || JSON::Any.new(nil),
           "iat" => JSON::Any.new(now), "exp" => JSON::Any.new(now + ASSERTION_FOR), "jti" => JSON::Any.new(UUID.random.to_s),
