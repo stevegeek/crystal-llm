@@ -1759,19 +1759,20 @@ module CrystalLLM
     def listen(*, resources = [] of String, tasks = [] of String, concurrency : Bool | String | Symbol = "fibers",
                &block : Change ->) : self
       listen_for(resources, tasks, concurrency, block)
+      self
     end
 
     # :ditto:
     def listen(*, resources = [] of String, tasks = [] of String, concurrency : Bool | String | Symbol = "fibers") : self
       listen_for(resources, tasks, concurrency, nil)
+      self
     end
 
-    private def listen_for(resources, tasks, concurrency : Bool | String | Symbol, heard : Proc(Change, Nil)?) : self
+    private def listen_for(resources, tasks, concurrency : Bool | String | Symbol, heard : Proc(Change, Nil)?) : Nil
       mode = Listener.concurrency(concurrency)
       options = client.request_options
       changes = Listener.filter(client.server(options)["capabilities"]?, resources, tasks)
       mode ? listener.start(changes, options, heard: heard) : listener.listen(changes, options, heard: heard)
-      self
     end
 
     # Closes the connection, stopping a stdio server's process and ending the
