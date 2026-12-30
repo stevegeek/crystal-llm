@@ -167,7 +167,7 @@ module CrystalLLM
           if body = response.try(&.as_h?).try(&.["body"]?)
             response = body if Support::JSONValue.truthy?(body)
           end
-          Support::JSONValue.presence(response)
+          response unless response.nil? || response.raw.nil? || response.as_h?.try(&.empty?)
         end
 
         # Prediction rows carry status as a plain string, empty on success

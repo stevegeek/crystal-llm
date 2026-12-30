@@ -1,0 +1,16 @@
+[
+  {
+    "method": "post",
+    "uri": "https://inference.hetzner.com/v1/chat/completions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"Aleph-Alpha/Bienenelfe-1\",\"usage\":{\"prompt_tokens\":6969,\"completion_tokens\":2,\"total_tokens\":6971,\"completion_tokens_details\":{\"reasoning_tokens\":0},\"prompt_tokens_details\":{\"cached_tokens\":0,\"created_cache_tokens\":6960,\"multimodal_tokens\":null}},\"choices\":[{\"message\":{\"content\":\"ok\",\"role\":\"assistant\",\"refusal\":null,\"annotations\":null,\"audio\":null,\"function_call\":null,\"reasoning\":null},\"index\":0,\"logprobs\":null,\"finish_reason\":\"stop\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"id\":\"chatcmpl-4562207a-f4af-44aa-a6d7-44e8163621a9\",\"object\":\"chat.completion\",\"created\":1798031250,\"system_fingerprint\":null,\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null,\"metrics\":null}"
+  },
+  {
+    "method": "post",
+    "uri": "https://inference.hetzner.com/v1/chat/completions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"Aleph-Alpha/Bienenelfe-1\",\"usage\":{\"prompt_tokens\":6969,\"completion_tokens\":2,\"total_tokens\":6971,\"completion_tokens_details\":{\"reasoning_tokens\":0},\"prompt_tokens_details\":{\"cached_tokens\":6960,\"created_cache_tokens\":0,\"multimodal_tokens\":null}},\"choices\":[{\"message\":{\"content\":\"ok\",\"role\":\"assistant\",\"refusal\":null,\"annotations\":null,\"audio\":null,\"function_call\":null,\"reasoning\":null},\"index\":0,\"logprobs\":null,\"finish_reason\":\"stop\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"id\":\"chatcmpl-7bf05790-46ba-49b2-bb3a-b1d8bfd200a9\",\"object\":\"chat.completion\",\"created\":1798031251,\"system_fingerprint\":null,\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null,\"metrics\":null}"
+  }
+]

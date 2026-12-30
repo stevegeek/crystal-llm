@@ -106,6 +106,10 @@ module RecordedChat
       CrystalLLM::Provider.register(:elevenlabs, CrystalLLM::Providers::ElevenLabs)
       config.elevenlabs_api_key = "test-key"
       config.elevenlabs_api_base = base
+    when "hetzner"
+      CrystalLLM::Provider.register(:hetzner, CrystalLLM::Providers::Hetzner)
+      config.hetzner_api_key = "test-key"
+      config.hetzner_api_base = "#{base}/v1"
     when "azure"
       CrystalLLM::Provider.register(:azure, CrystalLLM::Providers::Azure)
       config.azure_api_key = "test-key"

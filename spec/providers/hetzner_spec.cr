@@ -1,11 +1,13 @@
-# ported from spec/ruby_llm/providers/hetzner_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/providers/hetzner_spec.rb @ ruby_llm 2.3.0
 #
-# ruby_llm drives these through Chat; here they go through the provider and
-# its protocol, against a local server.
+# ruby_llm drives these through Chat; here most go through the provider and
+# its protocol, against a local server. The live examples run against the
+# responses upstream recorded for them (see `RecordedChat`).
 require "../spec_helper"
 require "../support/compatible_providers"
+require "../support/recorded_chat"
 
-private MODEL_ID = "Qwen3.8-27B"
+private MODEL_ID = "Aleph-Alpha/Kolibri-1"
 
 private def config(base : String? = nil) : CrystalLLM::Configuration
   CompatSpec.config do |config|
@@ -37,6 +39,42 @@ end
 
 private def caching(text : String) : CrystalLLM::Protocol::Payload
   JSON.parse(text).as_h
+end
+
+private class HetznerWeather < CrystalLLM::Tool
+  description "Weather for a city"
+  parameter :city
+
+  def self.tool_name : String
+    "weather"
+  end
+
+  def execute(city : String)
+    "Sunny in #{city}"
+  end
+end
+
+# Points the global configuration at the server.
+private def configure(base : String) : Nil
+  CrystalLLM::Provider.register(:hetzner, CrystalLLM::Providers::Hetzner)
+  CompatSpec.configure do |config|
+    config.hetzner_api_key = "test-key"
+    config.hetzner_api_base = "#{base}/v1"
+  end
+end
+
+private def chat(base : String) : CrystalLLM::Chat
+  configure(base)
+  CrystalLLM.chat(model: MODEL_ID, provider: :hetzner)
+end
+
+private def plain_text(status : Int32, body : String, headers = {} of String => String) : FakeLLM::Reply
+  FakeLLM::Reply.new(status: status, body: body, content_type: "text/plain", headers: headers)
+end
+
+# Answers with what upstream recorded for one of its live examples.
+private def recorded(example : String, & : Array(TransportSpec::Request) ->) : Nil
+  RecordedChat.with_provider("hetzner", "providers_hetzner_#{example}") { |requests| yield requests }
 end
 
 describe CrystalLLM::Providers::Hetzner do
@@ -113,19 +151,53 @@ describe CrystalLLM::Providers::Hetzner do
     end
   end
 
-  describe "thinking controls" do
-    it "reports a reasoning effort the model rejects as an unsupported thinking parameter" do
-      rejected = FakeLLM.json({error: {
-        message: "Unexpected reasoning effort high. Supported types are xhigh (default), medium, and low.",
-        type: "BadRequestError", param: nil, code: 400,
-      }}, status: 400)
-      CompatSpec.with_server(rejected) do |base, requests|
-        error = expect_raises(CrystalLLM::UnsupportedParameterError, /Supported types are xhigh/) do
-          complete(base, thinking: CrystalLLM::Thinking::Config.new(effort: "high"))
-        end
+  it "runs tool calls that arrive with a stop finish reason" do
+    call = {id: "chatcmpl-tool-1", type: "function", function: {name: "weather", arguments: %({"city":"Berlin"})}}
+    asked = FakeLLM.json({model: MODEL_ID, choices: [{index: 0, finish_reason: "stop",
+                                                      message: {role: "assistant", content: "", tool_calls: [call]}}]})
+    CompatSpec.with_server(asked, CompatSpec.completion("It is sunny in Berlin.", model: MODEL_ID)) do |base, requests|
+      response = chat(base).with_tools(HetznerWeather).ask("Weather in Berlin?")
 
-        error.parameter.should eq("thinking")
-        CompatSpec.body(requests.first)["reasoning_effort"].should eq("high")
+      response.content.should eq("It is sunny in Berlin.")
+      CompatSpec.body(requests.last)["messages"].as_a.count { |message|
+        message["role"] == "tool" && message["content"] == "Sunny in Berlin"
+      }.should eq(1)
+    end
+  end
+
+  describe "thinking controls" do
+    it "sends the effort as given and leaves the levels to the API" do
+      rendered = render([CompatSpec.user("Hello")], thinking: CrystalLLM::Thinking::Config.new(effort: "minimal"))
+
+      rendered["reasoning_effort"].should eq("minimal")
+    end
+
+    {"Aleph-Alpha/Kolibri-1" => %w[minimal low medium high xhigh max],
+     "zai-org/GLM-5.3"       => %w[low high max],
+     "zai-org/GLM-5.3-Flash" => %w[low high max]}.each do |id, efforts|
+      it "takes every effort #{id} documents" do
+        recorded("thinking_controls_with_the_live_api_takes_every_effort_#{id.downcase.gsub(/[\/.]/, "_")}_documents") do |requests|
+          efforts.each do |effort|
+            response = CrystalLLM.chat(model: id, provider: :hetzner).with_thinking(effort: effort)
+              .with_max_output_tokens(24).ask("Say ok")
+
+            (response.content.presence || response.thinking.try(&.text)).to_s.should_not be_empty
+            next if %w[minimal low].includes?(effort)
+
+            response.tokens.thinking.not_nil!.should be > 0
+          end
+          requests.map { |request| CompatSpec.body(request)["reasoning_effort"].as_s }.should eq(efforts)
+        end
+      end
+    end
+
+    it "answers without thinking when Kolibri 1 takes :none" do
+      recorded("thinking_controls_with_the_live_api_answers_without_thinking_when_kolibri_1_takes_none") do |_requests|
+        response = CrystalLLM.chat(model: "Aleph-Alpha/Kolibri-1", provider: :hetzner).with_thinking(effort: :none)
+          .with_max_output_tokens(8).ask("Say ok")
+
+        response.thinking.should be_nil
+        response.tokens.thinking.should eq(0)
       end
     end
 
@@ -168,6 +240,115 @@ describe CrystalLLM::Providers::Hetzner do
     it "refuses an explicit cache id, which names content the prompt relies on" do
       expect_raises(ArgumentError, /:id/) do
         render([CompatSpec.user("Hello")], caching: caching(%({"id": "cached-content-1"})))
+      end
+    end
+  end
+
+  describe "cache accounting" do
+    it "reports cached prompt tokens as cache reads and created ones as input, as Hetzner bills them" do
+      reply = FakeLLM.json({model: MODEL_ID, choices: [{message: {role: "assistant", content: "ok"}, finish_reason: "stop"}],
+                            usage: {prompt_tokens: 6969, completion_tokens: 2, total_tokens: 6971,
+                                    prompt_tokens_details: {cached_tokens: 1600, created_cache_tokens: 5360}}})
+      CompatSpec.with_server(reply) do |base, _requests|
+        tokens = complete(base).tokens
+
+        {tokens.input, tokens.cache_read, tokens.cache_write}.should eq({5369, 1600, 0})
+      end
+    end
+
+    it "reports no cache writes when the response carries no usage" do
+      reply = FakeLLM.json({model: MODEL_ID, choices: [{message: {role: "assistant", content: "ok"}, finish_reason: "stop"}]})
+      CompatSpec.with_server(reply) { |base, _requests| complete(base).tokens.cache_write.should be_nil }
+    end
+
+    it "reads a long prompt from the cache the second time" do
+      recorded("prompt_caching_with_the_live_api_reads_a_long_prompt_from_the_cache_the_second_time") do |_requests|
+        rules = Array.new(400) { |index| "Rule #{index}: always be kind to the number #{index * 7}." }.join(' ')
+        tokens = Array.new(2) do
+          CrystalLLM.chat(model: MODEL_ID, provider: :hetzner).with_instructions(rules).with_thinking(effort: :none)
+            .with_max_output_tokens(8).ask("Say ok").tokens
+        end
+
+        tokens.map(&.cache_write).should eq([0, 0])
+        tokens.last.cache_read.not_nil!.should be > 0
+        tokens.map { |used| used.input.not_nil! + used.cache_read.not_nil! }.uniq.size.should eq(1)
+      end
+    end
+  end
+
+  describe "errors" do
+    it "raises UnauthorizedError for the plain-text 401 a bad token or unknown model gets" do
+      CompatSpec.with_server(plain_text(401, "inference error: Unauthorized - unauthorized")) do |base, _requests|
+        expect_raises(CrystalLLM::UnauthorizedError, /unauthorized/) { complete(base) }
+      end
+    end
+
+    it "retries the rate limit, which lifts after Retry-After" do
+      reply = plain_text(429, "ResourceExhausted - rate limit exceeded", {"Retry-After" => "0"})
+      CompatSpec.with_server(reply) do |base, requests|
+        expect_raises(CrystalLLM::RateLimitError, /rate limit exceeded/) { complete(base) }
+        requests.size.should eq(2)
+      end
+    end
+
+    it "raises PaymentRequiredError without retrying when the monthly cap is spent" do
+      CompatSpec.with_server(plain_text(429, "ResourceExhausted - token limit exceeded")) do |base, requests|
+        expect_raises(CrystalLLM::PaymentRequiredError, /token limit exceeded/) { complete(base) }
+        requests.size.should eq(1)
+      end
+    end
+  end
+
+  it "embeds through the OpenAI-compatible endpoint" do
+    reply = FakeLLM.json({object: "list", model: "BAAI/bge-m3", usage: {prompt_tokens: 3, total_tokens: 3},
+                          data: [{object: "embedding", index: 0, embedding: [0.1, 0.2]}]})
+    CompatSpec.with_server(reply) do |base, requests|
+      configure(base)
+      embedding = CrystalLLM.embed("Hello", model: "BAAI/bge-m3", provider: :hetzner)
+
+      embedding.vectors.should eq([0.1, 0.2])
+      embedding.tokens.input.should eq(3)
+      requests.first.resource.should eq("/v1/embeddings")
+      CompatSpec.body(requests.first).should eq(JSON.parse(%({"model": "BAAI/bge-m3", "input": "Hello"})))
+    end
+  end
+
+  describe "token counting" do
+    it "counts through the Messages route with the bearer token" do
+      CompatSpec.with_server(FakeLLM.json({input_tokens: 19})) do |base, requests|
+        chat(base).with_instructions("Be terse.").count_tokens("Hello").should eq(19)
+
+        requests.size.should eq(1)
+        requests.first.resource.should eq("/v1/messages/count_tokens")
+        requests.first.headers["Authorization"].should eq("Bearer test-key")
+        requests.first.headers.has_key?("X-Api-Key").should be_false
+        body = CompatSpec.body(requests.first)
+        body["model"].should eq(MODEL_ID)
+        body["system"].should eq(JSON.parse(%([{"type": "text", "text": "Be terse."}])))
+        body["messages"].should eq(JSON.parse(%([{"role": "user", "content": [{"type": "text", "text": "Hello"}]}])))
+      end
+    end
+
+    it "counts a chat with cache settings, which Hetzner takes no option for" do
+      CompatSpec.with_server(FakeLLM.json({input_tokens: 19})) do |base, requests|
+        count = chat(base).with_instructions("Policy", cache_until_here: true).with_caching(key: "tenant-1")
+          .count_tokens("Hello")
+
+        count.should eq(19)
+        requests.size.should eq(1)
+        requests.first.body.should_not contain("cache_control")
+      end
+    end
+
+    it "sends remote images inline, because Hetzner cannot fetch URLs" do
+      png = File.read(Path[CompatSpec::FIXTURES, "ruby.png"])
+      CompatSpec.with_server(FakeLLM::Reply.new(body: png, content_type: "image/png"),
+        FakeLLM.json({input_tokens: 19})) do |base, requests|
+        chat(base).ask_later("What is this?", with: "#{base}/ruby.png").count_tokens
+
+        image = CompatSpec.body(requests.last)["messages"][0]["content"].as_a.find! { |block| block["type"] == "image" }
+        image["source"].should eq(JSON.parse(
+          {type: "base64", media_type: "image/png", data: Base64.strict_encode(png)}.to_json))
       end
     end
   end
@@ -223,15 +404,15 @@ describe CrystalLLM::Providers::Hetzner do
   describe "model listing" do
     it "reads the OpenAI-compatible model list" do
       listing = FakeLLM.json({object: "list", data: [
-        {id: "Qwen/Qwen3.6-35B-A3B-FP8", object: "model", created: 1_776_384_000, owned_by: "hetzner"},
-        {id: "Qwen3.8-27B", object: "model", created: 1_786_665_600, owned_by: "hetzner"},
+        {id: "Aleph-Alpha/Kolibri-1", object: "model", created: 1_793_376_154, owned_by: "hetzner", max_model_len: 262_144},
+        {id: "BAAI/bge-m3", object: "model", created: 1_793_626_955, owned_by: "hetzner", max_model_len: 8192},
       ]})
       CompatSpec.with_server(listing) do |base, requests|
         CrystalLLM::Provider.register(:hetzner, CrystalLLM::Providers::Hetzner)
         models = provider("#{base}/v1").list_models
 
         requests.first.resource.should eq("/v1/models")
-        models.map(&.id).should eq(%w[Qwen/Qwen3.6-35B-A3B-FP8 Qwen3.8-27B])
+        models.map(&.id).should eq(%w[Aleph-Alpha/Kolibri-1 BAAI/bge-m3])
         models.map(&.provider).uniq.should eq(["hetzner"])
       end
     end

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/anthropic/models_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/anthropic/models_spec.rb @ ruby_llm 2.3.0
 #
 # Where ruby_llm stubs the connection, the pages here come from a server on
 # 127.0.0.1.

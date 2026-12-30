@@ -1,0 +1,16 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.anthropic.com/v1/messages",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"claude-sonnet-5\",\"id\":\"msg_011CiJjHpbtEtWnwDKQDx6Lo\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"I'll list the files in the current directory for you.\"},{\"type\":\"tool_use\",\"id\":\"toolu_01S6CoaSW9n7GvAw6yZThav6\",\"name\":\"bash\",\"input\":{\"command\":\"ls -la\"},\"caller\":{\"type\":\"direct\"}}],\"container\":null,\"stop_reason\":\"tool_use\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":796,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":64,\"output_tokens_details\":{\"thinking_tokens\":0},\"service_tier\":\"standard\",\"inference_geo\":\"<GOOGLE_CLOUD_LOCATION>\",\"speed\":\"standard\"},\"diagnostics\":null}"
+  },
+  {
+    "method": "post",
+    "uri": "https://api.anthropic.com/v1/messages",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"claude-sonnet-5\",\"id\":\"msg_011CiJjHwAmih3kq3MiN29bw\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"The current directory contains two files:\\n\\n1. **notes.txt**\\n2. **report.pdf**\"}],\"container\":null,\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":917,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":31,\"output_tokens_details\":{\"thinking_tokens\":0},\"service_tier\":\"standard\",\"inference_geo\":\"<GOOGLE_CLOUD_LOCATION>\",\"speed\":\"standard\"},\"diagnostics\":null}"
+  }
+]

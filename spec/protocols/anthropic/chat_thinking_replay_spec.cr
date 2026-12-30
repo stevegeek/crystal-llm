@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/anthropic/chat_thinking_replay_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/anthropic/chat_thinking_replay_spec.rb @ ruby_llm 2.3.0
 require "../anthropic_helper"
 
 private BLOCKS = [
@@ -27,6 +27,26 @@ private def rendered_content(protocol, message : CrystalLLM::Message) : JSON::An
   JSON.parse(protocol.render_message(message).to_json)["content"]
 end
 
+# The message a stream of *blocks* accumulates to.
+private def stream_message(protocol, blocks : Array(String)) : CrystalLLM::Message
+  events = [%({"type": "message_start", "message": {"model": "claude-haiku-4-5"}})]
+  blocks.each_with_index do |text, index|
+    block = j(text)
+    thinking = block["type"] == "thinking"
+    start = thinking ? %({"type": "thinking", "thinking": ""}) : text
+    events << %({"type": "content_block_start", "index": #{index}, "content_block": #{start}})
+    if thinking
+      events << %({"type": "content_block_delta", "index": #{index},
+                   "delta": {"type": "thinking_delta", "thinking": #{block["thinking"].to_json}}})
+      events << %({"type": "content_block_delta", "index": #{index},
+                   "delta": {"type": "signature_delta", "signature": #{block["signature"].to_json}}})
+    end
+    events << %({"type": "content_block_stop", "index": #{index}})
+  end
+  events << %({"type": "message_stop"})
+  AnthropicSpec.accumulate(events, protocol)
+end
+
 describe CrystalLLM::Protocols::Anthropic::Chat do
   it "replays every signed and redacted block in order" do
     protocol = AnthropicSpec.protocol
@@ -47,23 +67,75 @@ describe CrystalLLM::Protocols::Anthropic::Chat do
 
   it "replays thinking assembled from multiple streamed blocks" do
     protocol = AnthropicSpec.protocol
-    events = [%({"type": "message_start", "message": {"model": "claude-haiku-4-5"}})]
-    BLOCKS.each_with_index do |text, index|
-      block = j(text)
-      thinking = block["type"] == "thinking"
-      start = thinking ? %({"type": "thinking", "thinking": ""}) : text
-      events << %({"type": "content_block_start", "index": #{index}, "content_block": #{start}})
-      if thinking
-        events << %({"type": "content_block_delta", "index": #{index},
-                     "delta": {"type": "thinking_delta", "thinking": #{block["thinking"].to_json}}})
-        events << %({"type": "content_block_delta", "index": #{index},
-                     "delta": {"type": "signature_delta", "signature": #{block["signature"].to_json}}})
-      end
-      events << %({"type": "content_block_stop", "index": #{index}})
-    end
-    events << %({"type": "message_stop"})
 
-    rendered_content(protocol, AnthropicSpec.accumulate(events, protocol)).should eq(list(BLOCKS))
+    rendered_content(protocol, stream_message(protocol, BLOCKS)).should eq(list(BLOCKS))
+  end
+
+  describe "thinking between other blocks" do
+    update = %({"type": "thinking", "thinking": "Paris is clear. Berlin next.", "signature": "sig-three"})
+    paris = %({"type": "tool_use", "id": "call-1", "name": "lookup", "input": {"city": "Paris"}})
+    berlin = %({"type": "tool_use", "id": "call-2", "name": "lookup", "input": {"city": "Berlin"}})
+    checking = %({"type": "text", "text": "Checking."})
+
+    it "replays a progress update between two tool calls where Claude wrote it" do
+      protocol = AnthropicSpec.protocol
+      content = [BLOCKS.first, paris, update, berlin]
+      message = parse_message(protocol, content)
+
+      rendered_content(protocol, message).should eq(list(content))
+      message.tool_calls.keys.should eq(%w[call-1 call-2])
+    end
+
+    it "replays a progress update after text where Claude wrote it" do
+      protocol = AnthropicSpec.protocol
+      content = [BLOCKS.first, checking, update, paris]
+
+      rendered_content(protocol, parse_message(protocol, content)).should eq(list(content))
+    end
+
+    it "replays a streamed progress update where Claude wrote it" do
+      protocol = AnthropicSpec.protocol
+      content = [BLOCKS.first, %({"type": "tool_use", "id": "call-1", "name": "lookup", "input": {}}), update,
+                 %({"type": "tool_use", "id": "call-2", "name": "lookup", "input": {}})]
+
+      rendered_content(protocol, stream_message(protocol, content)).should eq(list(content))
+    end
+
+    it "keeps no native blocks for a turn that thinks first" do
+      protocol = AnthropicSpec.protocol
+      content = BLOCKS + [checking, paris]
+
+      parse_message(protocol, content).raw_content.should be_nil
+      stream_message(protocol, content).raw_content.should be_nil
+    end
+  end
+
+  describe "a cache boundary" do
+    it "leaves a reply that holds only thinking unmarked" do
+      protocol = AnthropicSpec.protocol
+      message = parse_message(protocol, BLOCKS).cache_until_here
+
+      rendered_content(protocol, message).should eq(list(BLOCKS))
+    end
+
+    it "marks the last block that is not thinking" do
+      protocol = AnthropicSpec.protocol
+      message = parse_message(protocol, [%({"type": "text", "text": "Checking."}), BLOCKS.first]).cache_until_here
+
+      rendered_content(protocol, message).should eq(list([
+        %({"type": "text", "text": "Checking.", "cache_control": {"type": "ephemeral"}}), BLOCKS.first,
+      ]))
+    end
+
+    it "marks the tool call of a turn that thinks first" do
+      protocol = AnthropicSpec.protocol
+      call = %({"type": "tool_use", "id": "call-1", "name": "lookup", "input": {}})
+      message = parse_message(protocol, BLOCKS + [call]).cache_until_here
+
+      rendered_content(protocol, message).should eq(list(BLOCKS + [
+        %({"type": "tool_use", "id": "call-1", "name": "lookup", "input": {}, "cache_control": {"type": "ephemeral"}}),
+      ]))
+    end
   end
 
   it "does not replay another protocol's native thinking blocks" do

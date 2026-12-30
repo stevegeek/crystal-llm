@@ -1,6 +1,6 @@
 # ported from spec/ruby_llm/protocols/bedrock/{files,guardrails,rerank,async_videos}_spec.rb,
 # spec/ruby_llm/protocols/converse/batches_spec.rb, spec/ruby_llm/protocols/invoke_model/embedding_batches_spec.rb,
-# and the batch examples of spec/ruby_llm/providers/bedrock/anthropic_spec.rb @ ruby_llm 2.2.3
+# and the batch examples of spec/ruby_llm/providers/bedrock/anthropic_spec.rb @ ruby_llm 2.3.0
 #
 # S3 is an in-memory store on a local server (`BedrockSpec::S3`), where
 # ruby_llm stubs the aws-sdk-s3 client; the control plane is the same server.
@@ -201,6 +201,23 @@ describe "Bedrock batches" do
       end
     end
 
+    it "warns with the error message AWS gives" do
+      s3 = BedrockSpec::S3.new
+      s3.objects["crystal-llm-test/batches/out/input.jsonl.out"] = {
+        {recordId: "3", error: {errorCode: 400, errorMessage: "bad input"}}.to_json, "application/jsonl",
+      }
+      handler = ->(context : HTTP::Server::Context, _index : Int32) do
+        TransportSpec.json(context, 200, job("arn", "Completed", "Converse", "amazon.nova-2-lite-v1:0",
+          "s3://crystal-llm-test/batches/out"))
+        nil
+      end
+      BedrockSpec.with_s3(s3, handler) do |base, _requests|
+        log = capture_log { bedrock(base).batch_results("arn").map(&.failure_status).should eq(["failed"]) }
+
+        log.should contain("Batch request 3 failed: bad input")
+      end
+    end
+
     it "raises while a job has no output, and returns nothing for a failed or stopped one" do
       arn = "arn:aws:bedrock:us-east-1:123456789012:model-invocation-job/abc"
       status = "InProgress"
@@ -323,6 +340,26 @@ describe "Bedrock batches" do
         results[2].failure_status.should eq("failed")
         results[3].failure_status.should eq("failed")
         results[4].failure_status.should eq("failed")
+      end
+    end
+
+    it "warns with the error message AWS gives" do
+      s3 = BedrockSpec::S3.new
+      s3.objects["crystal-llm-test/batches/out/a.jsonl.out"] = {
+        {recordId: "cllm-0-0-1-s", error: {errorCode: 400, errorMessage: "bad input"}}.to_json, "application/jsonl",
+      }
+      handler = ->(context : HTTP::Server::Context, _index : Int32) do
+        TransportSpec.json(context, 200, job("arn", "Completed", "InvokeModel", "amazon.titan-embed-text-v2:0",
+          "s3://crystal-llm-test/batches/out"))
+        nil
+      end
+      BedrockSpec.with_s3(s3, handler) do |base, _requests|
+        log = capture_log do
+          results = bedrock(base).batch_results("arn", batch_protocol: "titan_text_embeddings")
+          results.map { |result| {result.index, result.failure_status} }.should eq([{0, "failed"}])
+        end
+
+        log.should contain("Batch request 0 failed: bad input")
       end
     end
 

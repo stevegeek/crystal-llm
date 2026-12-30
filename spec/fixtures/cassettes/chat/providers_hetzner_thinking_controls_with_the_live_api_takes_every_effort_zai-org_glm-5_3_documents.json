@@ -1,0 +1,23 @@
+[
+  {
+    "method": "post",
+    "uri": "https://inference.hetzner.com/v1/chat/completions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"zai-org/GLM-5.3\",\"usage\":{\"prompt_tokens\":14,\"completion_tokens\":3,\"total_tokens\":17,\"completion_tokens_details\":{\"reasoning_tokens\":0},\"prompt_tokens_details\":{\"cached_tokens\":0,\"created_cache_tokens\":0,\"multimodal_tokens\":null}},\"choices\":[{\"message\":{\"content\":\"Ok\",\"role\":\"assistant\",\"refusal\":null,\"annotations\":null,\"audio\":null,\"function_call\":null,\"reasoning\":null},\"index\":0,\"logprobs\":null,\"finish_reason\":\"stop\",\"stop_reason\":154827,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"id\":\"chatcmpl-81534ab6-a193-4e8c-867d-55736fb1d754\",\"object\":\"chat.completion\",\"created\":1798031243,\"system_fingerprint\":null,\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null,\"metrics\":null}"
+  },
+  {
+    "method": "post",
+    "uri": "https://inference.hetzner.com/v1/chat/completions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"zai-org/GLM-5.3\",\"usage\":{\"prompt_tokens\":14,\"completion_tokens\":24,\"total_tokens\":38,\"completion_tokens_details\":{\"reasoning_tokens\":24},\"prompt_tokens_details\":{\"cached_tokens\":0,\"created_cache_tokens\":0,\"multimodal_tokens\":null}},\"choices\":[{\"message\":{\"role\":\"assistant\",\"refusal\":null,\"annotations\":null,\"audio\":null,\"function_call\":null,\"reasoning\":\"The user has requested a straightforward confirmation, so a brief and clear response is appropriate. Following the guidelines, I'll respond\"},\"index\":0,\"logprobs\":null,\"finish_reason\":\"length\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"id\":\"chatcmpl-e44f079a-238f-4769-b2fe-112a414a4d29\",\"object\":\"chat.completion\",\"created\":1798031244,\"system_fingerprint\":null,\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null,\"metrics\":null}"
+  },
+  {
+    "method": "post",
+    "uri": "https://inference.hetzner.com/v1/chat/completions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"zai-org/GLM-5.3\",\"usage\":{\"prompt_tokens\":14,\"completion_tokens\":24,\"total_tokens\":38,\"completion_tokens_details\":{\"reasoning_tokens\":24},\"prompt_tokens_details\":{\"cached_tokens\":0,\"created_cache_tokens\":0,\"multimodal_tokens\":null}},\"choices\":[{\"message\":{\"role\":\"assistant\",\"refusal\":null,\"annotations\":null,\"audio\":null,\"function_call\":null,\"reasoning\":\"The user just said \\\"Say ok\\\". This is an extremely simple request. They want me to respond with \\\"ok\\\"\"},\"index\":0,\"logprobs\":null,\"finish_reason\":\"length\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"id\":\"chatcmpl-d49c925e-5979-4ae4-a4e1-a2758344b3cd\",\"object\":\"chat.completion\",\"created\":1798031245,\"system_fingerprint\":null,\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null,\"metrics\":null}"
+  }
+]

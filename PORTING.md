@@ -739,6 +739,13 @@ format (Bedrock InvokeModel and Mantle, Vertex AI, MiniMax) subclasses
   `def self.between_tools_off?(model_id : String) : Bool`.
 - Stream state (the rebuilt content blocks) lives on the protocol and is
   reset at `message_start`, as upstream.
+- A host that does not fetch URLs includes `Anthropic::InlineSources` and
+  passes its payload through `inline_payload_sources` (Bedrock, Vertex AI,
+  Hetzner's token counting).
+- `route_native_tool_calls` turns Claude's `bash` and text editor calls into
+  calls of the chat's own tools (`Anthropic::Shell`,
+  `Anthropic::TextEditor`). It returns the same Message when there is nothing
+  to route, and always takes one, never nil.
 
 **OpenRouter and xAI** (`providers/{openrouter,xai}` + their directories,
 `protocols/{openrouter,xai}/*`) each have a Chat Completions and a Responses

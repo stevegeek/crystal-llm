@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/converse/chat_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/converse/chat_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm calls the module functions directly; here they are called on a
 # Converse protocol built for the model.
@@ -31,6 +31,12 @@ end
 
 private def message(role : String, content : String?, **options) : Message
   Message.new(**options, role: role, content: content)
+end
+
+private def block_types(*messages : Message) : Array({String, Array(String)})
+  BedrockSpec.converse.render_messages(messages.to_a).map do |entry|
+    {entry["role"].as_s, block_keys(entry["content"])}
+  end
 end
 
 private def cache_point_paths(payload : Payload) : Array(String)
@@ -600,6 +606,56 @@ describe CrystalLLM::Protocols::Converse::Chat do
                                                        message("tool", "result", tool_call_id: "call_a")])
       rendered.last["role"].should eq("user")
       rendered.last.dig("content", 0, "toolResult", "toolUseId").should eq("call_a")
+    end
+
+    it "leaves out blank text the model wrote beside a tool call" do
+      call = CrystalLLM::ToolCall.new(id: "call_a", name: "lookup")
+      rendered = BedrockSpec.converse.render_messages([message("assistant", "\n", tool_calls: {"call_a" => call}),
+                                                       message("tool", "result", tool_call_id: "call_a")])
+
+      block_keys(rendered.first["content"]).should eq(%w[toolUse])
+    end
+
+    describe "with attachments on an assistant message" do
+      image = ["drawing.png"].map { |name| CrystalLLM::Attachment.new(IO::Memory.new("\x89PNG\r\n\u001A\n"), filename: name) }
+      calls = {"call_a" => CrystalLLM::ToolCall.new(id: "call_a", name: "lookup")}
+      user = message("user", "And now?")
+      result = message("tool", "result", tool_call_id: "call_a")
+
+      it "sends them in the user message after it" do
+        answer = message("assistant", "Here it is.", attachments: image)
+
+        block_types(answer, user).should eq([{"assistant", %w[text]}, {"user", %w[text image text]}])
+      end
+
+      it "sends them behind the tool results" do
+        answer = message("assistant", "", attachments: image, tool_calls: calls)
+
+        block_types(answer, result, user).should eq([{"assistant", %w[toolUse]},
+                                                     {"user", %w[toolResult text image text]}])
+        block_types(answer, result).should eq([{"assistant", %w[toolUse]}, {"user", %w[toolResult text image]}])
+      end
+
+      it "sends those of an answer without text" do
+        block_types(message("assistant", nil, attachments: image), user).should eq([{"user", %w[text image text]}])
+      end
+
+      it "merges consecutive user turns when an attachment-only answer sits between them" do
+        block_types(message("user", "Draw a cat"), message("assistant", nil, attachments: image), user)
+          .should eq([{"user", %w[text text image text]}])
+      end
+
+      it "merges trailing assistant attachments into the preceding user turn when the answer had no text" do
+        block_types(message("user", "Draw a cat"), message("assistant", " \n ", attachments: image))
+          .should eq([{"user", %w[text text image]}])
+      end
+    end
+
+    it "merges adjacent user turns when an empty assistant message is dropped between them" do
+      rendered = BedrockSpec.converse.render_messages([message("user", "First"), message("assistant", ""),
+                                                       message("user", "Second")])
+
+      JSON.parse(rendered.to_json).should eq(j(%([{"role": "user", "content": [{"text": "First"}, {"text": "Second"}]}])))
     end
   end
 

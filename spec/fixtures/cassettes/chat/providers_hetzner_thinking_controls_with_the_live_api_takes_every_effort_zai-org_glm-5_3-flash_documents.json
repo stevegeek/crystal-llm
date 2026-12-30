@@ -1,0 +1,23 @@
+[
+  {
+    "method": "post",
+    "uri": "https://inference.hetzner.com/v1/chat/completions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"zai-org/GLM-5.3-Flash\",\"usage\":{\"prompt_tokens\":14,\"completion_tokens\":24,\"total_tokens\":38,\"completion_tokens_details\":{\"reasoning_tokens\":24},\"prompt_tokens_details\":{\"cached_tokens\":0,\"created_cache_tokens\":0,\"multimodal_tokens\":null}},\"choices\":[{\"message\":{\"role\":\"assistant\",\"refusal\":null,\"annotations\":null,\"audio\":null,\"function_call\":null,\"reasoning\":\"Analyzing the user's message: they've requested I say \\\"ok\\\" – a very simple and direct instruction. Since\"},\"index\":0,\"logprobs\":null,\"finish_reason\":\"length\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"id\":\"chatcmpl-52ab8ede-32ca-40a7-b8f4-37b8e072d8ea\",\"object\":\"chat.completion\",\"created\":1798031246,\"system_fingerprint\":null,\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null,\"metrics\":null}"
+  },
+  {
+    "method": "post",
+    "uri": "https://inference.hetzner.com/v1/chat/completions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"zai-org/GLM-5.3-Flash\",\"usage\":{\"prompt_tokens\":14,\"completion_tokens\":24,\"total_tokens\":38,\"completion_tokens_details\":{\"reasoning_tokens\":24},\"prompt_tokens_details\":{\"cached_tokens\":0,\"created_cache_tokens\":0,\"multimodal_tokens\":null}},\"choices\":[{\"message\":{\"role\":\"assistant\",\"refusal\":null,\"annotations\":null,\"audio\":null,\"function_call\":null,\"reasoning\":\"The user sent \\\"Say ok.\\\" — this is a simple request to reply with \\\"ok\\\".\\n\\nIs there anything problematic about\"},\"index\":0,\"logprobs\":null,\"finish_reason\":\"length\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"id\":\"chatcmpl-e525583f-7e69-4dd5-926c-2abd5a49bcfc\",\"object\":\"chat.completion\",\"created\":1798031247,\"system_fingerprint\":null,\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null,\"metrics\":null}"
+  },
+  {
+    "method": "post",
+    "uri": "https://inference.hetzner.com/v1/chat/completions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"zai-org/GLM-5.3-Flash\",\"usage\":{\"prompt_tokens\":14,\"completion_tokens\":24,\"total_tokens\":38,\"completion_tokens_details\":{\"reasoning_tokens\":24},\"prompt_tokens_details\":{\"cached_tokens\":0,\"created_cache_tokens\":0,\"multimodal_tokens\":null}},\"choices\":[{\"message\":{\"role\":\"assistant\",\"refusal\":null,\"annotations\":null,\"audio\":null,\"function_call\":null,\"reasoning\":\"The user has sent a message that just says \\\"Say ok\\\". This is a very simple request. They want me to\"},\"index\":0,\"logprobs\":null,\"finish_reason\":\"length\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"id\":\"chatcmpl-50261497-4783-418e-bf5f-b2e830c45321\",\"object\":\"chat.completion\",\"created\":1798031248,\"system_fingerprint\":null,\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null,\"metrics\":null}"
+  }
+]

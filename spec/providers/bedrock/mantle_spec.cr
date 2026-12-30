@@ -1,5 +1,5 @@
 # ported from spec/ruby_llm/providers/bedrock/mantle_spec.rb, providers/bedrock/mantle/voxtral_spec.rb, and
-# providers/bedrock/mantle/voxtral_streaming_spec.rb @ ruby_llm 2.2.3
+# providers/bedrock/mantle/voxtral_streaming_spec.rb @ ruby_llm 2.3.0
 #
 # The live examples (the mantle catalog, chats, and tool calls against AWS)
 # are not ported: the specs never touch the network.
@@ -23,6 +23,20 @@ end
 
 private def wav : CrystalLLM::Attachment
   CrystalLLM::Attachment.new(IO::Memory.new("RIFF\x24\x00\x00\x00WAVEfmt "), filename: "speech.wav")
+end
+
+private FILE_DOCUMENT = %({"type": "document", "source": {"type": "file", "file_id": "file_1"}})
+
+# A chat with Claude on a mantle endpoint that answers *reply*.
+private def with_mantle_chat(reply : String, & : CrystalLLM::Chat, Array(TransportSpec::Request) ->) : Nil
+  BedrockSpec.with_server(BedrockSpec.json_handler(reply)) do |base, requests|
+    BedrockSpec.register
+    CrystalLLM.config.bedrock_region = "us-east-1"
+    CrystalLLM.config.bedrock_api_key = CrystalLLM.config.bedrock_secret_key = "test"
+    CrystalLLM.config.bedrock_mantle_api_base = base
+    CrystalLLM.config.max_retries = 0
+    yield CrystalLLM.chat(model: "anthropic.claude-sonnet-5", provider: :bedrock), requests
+  end
 end
 
 private VOXTRAL = "mistral.voxtral-small-24b-2507"
@@ -152,7 +166,7 @@ describe CrystalLLM::Providers::Bedrock::Mantle do
       provider = BedrockSpec.provider
       Mantle::Anthropic.new(provider).completion_url.should eq("anthropic/v1/messages")
       Mantle::Anthropic.new(provider).count_tokens_url.should eq("anthropic/v1/messages/count_tokens")
-      Mantle::Anthropic.new(provider).thinking_block_binding?.should be_false
+      Mantle::Anthropic.new(provider).thinking_block_binding?.should be_true
     end
 
     it "derives the mantle base from the region with a config override" do
@@ -179,6 +193,84 @@ describe CrystalLLM::Providers::Bedrock::Mantle do
           request.headers["Authorization"].should contain("/us-east-1/bedrock-mantle/aws4_request")
         end
         JSON.parse(requests.first.body)["model"].should eq("anthropic.claude-sonnet-5")
+      end
+    end
+
+    it "streams Anthropic text through the signed Messages endpoint" do
+      events = [%({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "OK"}}),
+                %({"type": "message_delta", "delta": {"stop_reason": "end_turn"}}), %({"type": "message_stop"})]
+      handler = ->(context : HTTP::Server::Context, _index : Int32) do
+        context.response.content_type = "text/event-stream"
+        events.each { |event| context.response.print("event: #{JSON.parse(event)["type"]}\ndata: #{event}\n\n") }
+        nil
+      end
+      BedrockSpec.with_server(handler) do |base, requests|
+        chunks = [] of String
+        message = BedrockSpec.provider(BedrockSpec.config(mantle_api_base: base)).complete([BedrockSpec.user("Say OK.")],
+          tools: BedrockSpec.tools, temperature: nil, model: model("anthropic.claude-sonnet-5")) { |chunk| chunks << chunk.content.to_s }
+
+        chunks.join.should eq("OK")
+        message.content.should eq("OK")
+        request = requests.first
+        request.resource.should eq("/anthropic/v1/messages")
+        request.headers["anthropic-version"].should eq("2023-06-01")
+        request.headers["Accept-Encoding"].should eq("identity")
+        request.headers["Authorization"].should contain("/bedrock-mantle/aws4_request")
+        request.headers["X-Amz-Content-Sha256"].should eq(Digest::SHA256.hexdigest(request.body))
+        body = JSON.parse(request.body)
+        body["model"].should eq("anthropic.claude-sonnet-5")
+        body["stream"].should eq(true)
+      end
+    end
+
+    it "attributes advisor iterations to the model that ran them" do
+      reply = %({"model": "anthropic.claude-sonnet-5", "content": [{"type": "text", "text": "OK"}],
+        "stop_reason": "end_turn", "usage": {"iterations": [
+          {"type": "message", "input_tokens": 11, "output_tokens": 5},
+          {"type": "advisor_message", "model": "anthropic.claude-opus-4-7", "input_tokens": 7, "output_tokens": 3}]}})
+      with_mantle_chat(reply) do |chat, _requests|
+        entries = chat.ask("Say OK.").crystal_llm_usage_entries
+
+        entries.map { |entry| {entry.model, entry.tokens.input, entry.tokens.output} }.sort_by(&.[0].to_s)
+          .should eq([{"anthropic.claude-opus-4-7", 7, 3}, {"anthropic.claude-sonnet-5", 11, 5}])
+      end
+    end
+
+    it "joins the beta required by the final payload to the caller beta" do
+      with_mantle_chat(%({"content": [{"type": "text", "text": "OK"}]})) do |chat, requests|
+        chat.with_headers({"Anthropic-Beta" => "custom-beta"})
+        chat.before_request do |payload|
+          payload["messages"].as_a.last["content"].as_a << j(FILE_DOCUMENT)
+          payload
+        end
+
+        chat.ask("Read this.")
+
+        requests.first.headers["anthropic-beta"].should eq("custom-beta,files-api-2025-04-14")
+      end
+    end
+
+    it "includes the Files beta when counting a transcript with a file source" do
+      with_mantle_chat(%({"input_tokens": 5})) do |chat, requests|
+        chat.add_message(CrystalLLM::Message.new(role: "assistant", content: "Found it",
+          raw_content: j("[#{FILE_DOCUMENT}]")))
+
+        chat.count_tokens("Summarize it.").should eq(5)
+        requests.first.resource.should eq("/anthropic/v1/messages/count_tokens")
+        requests.first.headers["anthropic-version"].should eq("2023-06-01")
+        requests.first.headers["anthropic-beta"].should eq("files-api-2025-04-14")
+      end
+    end
+
+    # From spec/ruby_llm/protocols/anthropic/block_binding_spec.rb.
+    it "sends the thinking block binding with its beta header" do
+      BedrockSpec.with_server(BedrockSpec.json_handler(%({"content": [{"type": "text", "text": "Hi"}], "usage": {}}))) do |base, requests|
+        BedrockSpec.provider(BedrockSpec.config(mantle_api_base: base)).complete([BedrockSpec.user("Hi")],
+          tools: BedrockSpec.tools, temperature: nil, model: model("anthropic.claude-opus-5-5"))
+
+        requests.first.headers["anthropic-beta"].should eq(CrystalLLM::Protocols::Anthropic::BlockBinding::BETA)
+        JSON.parse(requests.first.body)["thinking"].should eq(j(%({"type": "adaptive",
+          "block_binding": {"prefix_mismatch_behavior": "drop_block"}})))
       end
     end
 
@@ -270,6 +362,23 @@ describe CrystalLLM::Providers::Bedrock::Mantle::Voxtral do
       provider = BedrockSpec.provider(BedrockSpec.config(mantle_api_base: base))
       error = expect_raises(CrystalLLM::Error, /no transcript/) { provider.transcribe(wav, model: model(VOXTRAL), language: nil) }
       error.response.not_nil!.status.should eq(200)
+    end
+  end
+
+  it "raises for a transcript cut off by the token limit and keeps the usage Bedrock billed" do
+    reply = %({"choices": [{"message": {"content": "cut off"}, "finish_reason": "length"}],
+      "usage": {"prompt_tokens": 386, "completion_tokens": 11}})
+    BedrockSpec.with_server(BedrockSpec.json_handler(reply)) do |base, _requests|
+      instrumenter = CaptureInstrumenter.new
+      config = BedrockSpec.config(mantle_api_base: base, region: "us-west-2")
+      config.instrumenter = instrumenter
+
+      expect_raises(CrystalLLM::Error, "Bedrock Voxtral did not complete the transcript") do
+        BedrockSpec.provider(config).transcribe(wav, model: model(VOXTRAL), language: nil)
+      end
+      usage = instrumenter.events.find! { |name, _| name == "usage.crystal_llm" }[1]
+      usage["status"].to_s.should eq("failed")
+      usage["tokens"].as(CrystalLLM::Tokens).output.should eq(11)
     end
   end
 

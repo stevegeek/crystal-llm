@@ -51,9 +51,9 @@ module CrystalLLM
       private def guard_block(block : Proc(T, Nil)) : Proc(T, Nil) forall T
         ->(chunk : T) do
           block.call(chunk)
-      rescue error : NotImplementedError
-        @block_error = error
-        raise error
+        rescue error : NotImplementedError
+          @block_error = error
+          raise error
         end
       end
 

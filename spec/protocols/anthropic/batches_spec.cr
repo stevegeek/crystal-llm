@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/anthropic/batches_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/anthropic/batches_spec.rb @ ruby_llm 2.3.0
 #
 # Where ruby_llm stubs HTTP, the requests here go to a server on 127.0.0.1.
 require "../anthropic_helper"
@@ -188,7 +188,13 @@ describe CrystalLLM::Protocols::Anthropic::Batches do
 
     it "sends the MCP beta when an entry connects a server" do
       submitted_betas(%([{"custom_id": "0", "payload": {"messages": [], "mcp_servers": [{"name": "docs"}]}}])).should eq(
-        "mcp-client-2025-11-20")
+        "mcp-client-2026-11-21")
+    end
+
+    it "sends the MCP and compaction betas of one entry" do
+      submitted_betas(%([{"custom_id": "0", "payload": {"messages": [], "mcp_servers": [{"name": "docs"}],
+        "context_management": {"edits": []}}}])).to_s.split(',').sort.should eq(
+        %w[compact-2026-01-12 mcp-client-2026-11-21])
     end
 
     it "sends the binding beta an entry's thinking needs" do

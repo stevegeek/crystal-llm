@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/anthropic/request_shapes_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/anthropic/request_shapes_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm builds its first conversation through a Chat; here the same
 # messages are rendered by the protocol.

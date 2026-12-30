@@ -1,5 +1,5 @@
 # ported from lib/ruby_llm/tools/wait.rb @ ruby_llm 2.3.0
-require "json"
+require "../tool"
 
 module CrystalLLM
   module Tools
@@ -28,14 +28,18 @@ module CrystalLLM
         "wait"
       end
 
-      # *running* says whether a call is still running, *waitable* whether
-      # one started before this response is, and *arrived* whether a result
-      # arrived since the given call was made.
+      # *running* answers whether any background call runs, *waitable*
+      # whether one was running before the latest response, and *arrived*
+      # whether a result came in after the given wait call.
       def initialize(*, @running : Proc(Bool), @waitable : Proc(Bool), @arrived : Proc(ToolCall?, Bool))
       end
 
       def parameters_schema : Hash(String, JSON::Any)?
-        Support::JSONValue.object(type: "object", properties: {} of String => JSON::Any, additionalProperties: false)
+        {
+          "type"                 => JSON::Any.new("object"),
+          "properties"           => JSON::Any.new({} of String => JSON::Any),
+          "additionalProperties" => JSON::Any.new(false),
+        }
       end
 
       def call(arguments : Hash(String, JSON::Any), *, tool_call : ToolCall? = nil) : ToolResult

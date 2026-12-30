@@ -1,5 +1,5 @@
 # ported from the Bedrock examples of spec/ruby_llm/protocols/anthropic/block_binding_spec.rb and
-# spec/ruby_llm/thinking/controls_spec.rb, and from spec/ruby_llm/chat_bedrock_thinking_spec.rb @ ruby_llm 2.2.3
+# spec/ruby_llm/thinking/controls_spec.rb, and from spec/ruby_llm/chat_bedrock_thinking_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm builds these requests with a chat; here the provider renders and
 # sends them as a chat would. chat_bedrock_thinking_spec is a live example

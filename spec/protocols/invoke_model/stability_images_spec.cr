@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/invoke_model/stability_images_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/invoke_model/stability_images_spec.rb @ ruby_llm 2.3.0
 #
 # Not ported:
 # - "rejects image generation on unsupported models before invoking them":

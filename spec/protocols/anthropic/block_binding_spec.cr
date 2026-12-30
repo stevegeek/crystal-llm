@@ -1,7 +1,8 @@
-# ported from spec/ruby_llm/protocols/anthropic/block_binding_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/anthropic/block_binding_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm renders through a Chat; here the protocol renders the same
-# history. The Bedrock examples belong with the Bedrock provider.
+# history. The Bedrock, Mantle, and Vertex AI examples are in the specs of
+# those providers.
 require "../anthropic_helper"
 
 private alias BlockBinding = CrystalLLM::Protocols::Anthropic::BlockBinding
@@ -37,6 +38,10 @@ describe CrystalLLM::Protocols::Anthropic::BlockBinding do
     %w[claude-opus-5-5 claude-sonnet-5-5 claude-haiku-5-5 claude-fable-5-1 us.anthropic.claude-opus-5-5].each do |id|
       BlockBinding.binds?(id).should be_true
     end
+    %w[claude-opus-5-6 claude-sonnet-5-6 claude-fable-5-2 claude-mythos-5-2 claude-mythos-5-1].each do |id|
+      BlockBinding.binds?(id).should be_true
+    end
+    BlockBinding.binds?("claude-opus-5").should be_false
     BlockBinding.binds?("claude-haiku-4-5").should be_false
     BlockBinding.binds?(nil).should be_false
   end
@@ -86,13 +91,14 @@ describe CrystalLLM::Protocols::Anthropic::BlockBinding do
       render("claude-haiku-4-5", history("claude-haiku-4-5")).as_h.has_key?("thinking").should be_false
     end
 
-    it "leaves the binding out of a token count" do
-      protocol = AnthropicSpec.protocol(model: AnthropicSpec.model("claude-opus-5-5"))
+    it "keeps the binding and its beta when it counts tokens" do
+      AnthropicSpec.with_server(FakeLLM.json(%({"input_tokens": 12}))) do |provider, requests|
+        provider.count_tokens(history("claude-opus-5-5"), model: AnthropicSpec.model("claude-opus-5-5")).should eq(12)
 
-      payload = protocol.render_count_tokens_payload([AnthropicSpec.user("First")], tools: AnthropicSpec.tools,
-        model: AnthropicSpec.model("claude-opus-5-5"))
-
-      payload["thinking"].should eq(j(%({"type": "adaptive"})))
+        requests.first.resource.should eq("/v1/messages/count_tokens")
+        requests.first.headers["anthropic-beta"].should eq(BlockBinding::BETA)
+        JSON.parse(requests.first.body)["thinking"].should eq(j(BOUND))
+      end
     end
 
     it "sends no beta without the binding" do
