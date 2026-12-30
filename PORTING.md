@@ -591,8 +591,14 @@ Nil`) and give argument text as `arguments: "<text>"`, which
 **Errors.** `Provider#parse_error` reads the usual error bodies; override it
 (or `Protocol#parse_error`, which stream errors go through) for another shape,
 `parse_error_code` for the code, and `error_status` for a failure reported in a
-2xx body. `parse_unsupported_parameter(response) : String?` turns a 400 into
-`UnsupportedParameterError`. A failed request's error carries
+2xx body; `error_class_for(status)` names a `Transport::ErrorMiddleware::ErrorClass`
+for a status a provider uses in its own way.
+`parse_unsupported_parameter(response) : String | Symbol | Nil` turns a 400
+into `UnsupportedParameterError`: a String is the request field (also
+`request_field`, mapped through `wire_parameters`), a Symbol names the setting
+directly and leaves `request_field` nil. A completion body that is not a Hash,
+or that `parse_completion_body` cannot read (`KeyError`, `TypeCastError`, the
+bare `Exception` of `JSON::Any#[]`), is an `Error` with the response. A failed request's error carries
 `request_protocol`, `request_payload`, and `request_shape`; implement
 `parse_request_shape(payload) : RequestShape?` with the `shape_*` helpers of
 `Protocol::RequestShapes` (kinds, speakers, and rules are Strings).
@@ -907,6 +913,10 @@ forward to the class-level ones (`Embedding.embed`, ...).
   ... }` or `Batch::Result.new(index:, failure_status: batch_failure(...))`.
   `Configuration#batch_store` is a `Batch::Store`; a persistence record that
   stands for a chat includes `Batch::ChatRecord`.
+- A callback that polls or collects its own batch while an answer is handed
+  over delivers nothing. When a callback raises, only its own slot is given
+  back, for the next poll to deliver; an answer the chat already holds is not
+  given back unless a store's delivery rolled it back.
 - `Batch#chats` is an `Array(Chat?)?`, as in ruby_llm: a store's `fetch`
   passes nil for a chat that no longer exists (`Batch.new` takes an
   `Array(Chat)` or an `Array(Chat?)`), and that slot's answer, or its billed
@@ -1245,6 +1255,9 @@ attachments a provider refuses, `forget` on `with_context`), and
   POSIX only. A failure ruby_llm rescues as `SystemCallError` is an
   `IO::Error` (`File::Error` included); the file tools answer with its
   `os_error` message, which names no host path.
+- **Native editors** reach the file tools through arguments the model never
+  sees: `insert_line`, `whole_lines`, and `end_of_file` of `Tools::Edit`, and
+  `Tools::Read#folder?`.
 - **Converters** are `FileStore::Converters::Base` objects (`call(attachment)
   : String?`, `local? : Bool`), Procs taking an Attachment (their value
   counts when it is a String), or `Converters::Text` / `Converters::Office`

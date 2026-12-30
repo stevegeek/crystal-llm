@@ -89,6 +89,7 @@ end
 # Gemini, answering every upload with one file.
 private class ProtocolSpecGeminiUploads < CrystalLLM::Providers::Gemini
   protocol :gemini, CrystalLLM::Protocols::Gemini
+  protocol :files, CrystalLLM::Protocols::Gemini::Files
 
   def upload_file(file : CrystalLLM::Protocol::FileSource, *, filename : String? = nil, purpose : String? = nil,
                   expires_in : Int? = nil, uri : String? = nil, content_type : String? = nil,
