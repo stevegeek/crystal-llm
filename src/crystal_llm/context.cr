@@ -166,7 +166,7 @@ module CrystalLLM
 
     # Ranks documents using this context's configuration. Accepts the same
     # arguments as `CrystalLLM.rerank`.
-    def rerank(query : String, documents : Array(String), **options) : Rerank
+    def rerank(query : String, documents : Array, **options) : Rerank
       Rerank.rerank(query, documents, **options, context: self)
     end
 

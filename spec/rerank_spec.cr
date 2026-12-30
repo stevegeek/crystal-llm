@@ -39,6 +39,29 @@ describe CrystalLLM::Rerank do
     end
   end
 
+  it "ranks JSON objects beside text and returns each as it was given" do
+    reply = FakeLLM.json({results: [{index: 1, score: 0.9}, {index: 0, score: 0.2}]})
+    FakeOps.with_server(reply) do |requests|
+      rerank = CrystalLLM.rerank("ruby", ["Paris", {"title" => "Ruby", "stars" => 5}], model: "rerank-1", provider: :fakeops)
+
+      rerank.results.map(&.document).should eq([JSON.parse(%({"title": "Ruby", "stars": 5})).as_h, "Paris"])
+      rerank.results.map(&.text).should eq([nil, "Paris"])
+      FakeOps.body(requests.last)["documents"].should eq(JSON.parse(%(["Paris", {"title": "Ruby", "stars": 5}])))
+
+      CrystalLLM.rerank("ruby", [{title: "Paris"}, {title: "Ruby"}], model: "rerank-1", provider: :fakeops)
+        .results.first.document.should eq({"title" => JSON::Any.new("Ruby")})
+    end
+  end
+
+  it "rejects a document that is neither text nor an object before any request" do
+    FakeOps.with_server(FakeLLM.json({results: [] of String})) do |requests|
+      expect_raises(ArgumentError, "Reranking documents must be text or JSON objects") do
+        CrystalLLM.rerank("ruby", ["Ruby", 1], model: "rerank-1", provider: :fakeops)
+      end
+      requests.should be_empty
+    end
+  end
+
   it "raises clearly for providers without a rerank endpoint" do
     FakeLLM.register
     CrystalLLM.config.fake_api_key = "fake-key"

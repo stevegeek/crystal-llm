@@ -1,6 +1,5 @@
 # ported from spec/ruby_llm/protocols/vertexai/ranking_spec.rb @ ruby_llm 2.3.0. The
-# Discovery Engine is a local server. Not ported: the live example, and "rejects
-# documents its records cannot carry" (the documents are an Array(String)).
+# Discovery Engine is a local server. Not ported: the live example.
 
 require "../../spec_helper"
 require "../../support/vertexai_provider"
@@ -26,7 +25,7 @@ private def with_ranking(body : String, status : Int32 = 200,
 end
 
 private def rerank(provider : CrystalLLM::Providers::VertexAI, query : String = "Ruby",
-                   documents : Array(String) = DOCUMENTS, *, top_n : Int32? = nil,
+                   documents : CrystalLLM::Rerank::Documents = DOCUMENTS, *, top_n : Int32? = nil,
                    provider_options : CrystalLLM::Protocol::Payload = CrystalLLM::Protocol::Payload.new) : CrystalLLM::Rerank
   provider.rerank(query, documents, model: CrystalLLM::Model.default(MODEL, "vertexai"), top_n: top_n,
     provider_options: provider_options)
@@ -76,6 +75,16 @@ describe CrystalLLM::Protocols::VertexAI::Ranking do
     body = {error: {code: 403, message: "Discovery Engine API is disabled", status: "PERMISSION_DENIED"}}.to_json
     with_ranking(body, 403) do |provider|
       expect_raises(CrystalLLM::ForbiddenError, /Discovery Engine API is disabled/) { rerank(provider) }
+    end
+  end
+
+  it "rejects documents its records cannot carry before HTTP" do
+    with_ranking(%({"records": []})) do |provider, requests|
+      document = CrystalLLM::Support::JSONValue.object(title: "Ruby")
+      expect_raises(ArgumentError, "Vertex AI Search reranking documents must be text") do
+        rerank(provider, documents: ["Ruby", document] of CrystalLLM::Rerank::Document)
+      end
+      requests.should be_empty
     end
   end
 

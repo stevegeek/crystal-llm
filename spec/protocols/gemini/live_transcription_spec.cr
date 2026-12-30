@@ -326,7 +326,7 @@ describe CrystalLLM::Protocols::Gemini::LiveTranscription do
       configure_live(api_base)
 
       with_wav do |path|
-        CrystalLLM.transcribe(path, model: MODEL, provider: :gemini, language: "en", prompt: "Ruby",
+        CrystalLLM.transcribe(path, model: MODEL, provider: :gemini, language: %w[en fr], prompt: "Ruby",
           provider_options: {inputAudioTranscription: {profanityFilter: true}})
       end
 
@@ -337,7 +337,7 @@ describe CrystalLLM::Protocols::Gemini::LiveTranscription do
         {"setup": {
           "model": "models/gemini-3.5-transcribe-live",
           "generationConfig": {"responseModalities": ["TEXT"]},
-          "inputAudioTranscription": {"languageCodes": ["en"], "customVocabulary": ["Ruby"], "profanityFilter": true},
+          "inputAudioTranscription": {"languageCodes": ["en", "fr"], "customVocabulary": ["Ruby"], "profanityFilter": true},
           "realtimeInputConfig": {"automaticActivityDetection": {"disabled": true}}
         }}
         JSON

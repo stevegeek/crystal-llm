@@ -13,7 +13,8 @@ module CrystalLLM
         # which ruby_llm names `render_transcription_payload`; that name is
         # the base seam that renders a multipart upload.
         class Voxtral < ChatCompletions
-          def transcribe(audio_file : FileSource, *, model : String?, language : String?, format : String? = nil,
+          def transcribe(audio_file : FileSource, *, model : String?, language : CrystalLLM::Transcription::Language?,
+                         format : String? = nil,
                          speaker_names : Array(String)? = nil, speaker_references = nil,
                          provider_options : Payload = Payload.new, prompt : String? = nil,
                          temperature : Float64? = nil,
@@ -91,7 +92,8 @@ module CrystalLLM
             raise ArgumentError.new("Bedrock Voxtral does not return speaker labels or timestamps")
           end
 
-          private def render_voxtral_payload(audio_file : FileSource, *, model : String?, language : String?,
+          private def render_voxtral_payload(audio_file : FileSource, *, model : String?,
+                                             language : CrystalLLM::Transcription::Language?,
                                              prompt : String?, temperature : Float64?,
                                              provider_options : Payload) : Payload
             attachments = Attachment.wrap(audio_file, config: @config)
@@ -109,7 +111,7 @@ module CrystalLLM
             Support::Utils.deep_merge(payload, provider_options)
           end
 
-          private def transcription_prompt(prompt : String?, language : String?) : String
+          private def transcription_prompt(prompt : String?, language : CrystalLLM::Transcription::Language?) : String
             [
               "Transcribe the audio verbatim. Return only the transcript text.",
               ("The audio language is #{language}." if language),

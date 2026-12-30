@@ -29,7 +29,7 @@ module CrystalLLM
         end
 
         def render_transcription_payload(file_part : Transport::Multipart::FilePart, *, model : String?,
-                                         language : String?, format : String? = nil,
+                                         language : CrystalLLM::Transcription::Language?, format : String? = nil,
                                          speaker_names : Array(String)? = nil,
                                          speaker_references : Array(Attachment)? = nil,
                                          provider_options : Protocol::Payload = Protocol::Payload.new,
@@ -37,7 +37,7 @@ module CrystalLLM
           form = Transport::Multipart::Form.new
           form["model"] = model if model
           form["file"] = file_part
-          form["language"] = language if language
+          form["language"] = CrystalLLM::Transcription.language_field(language) if language
           form["temperature"] = temperature if temperature
           form["context_bias"] = [prompt.as(Transport::Multipart::Value)] if prompt
           if speaker_names

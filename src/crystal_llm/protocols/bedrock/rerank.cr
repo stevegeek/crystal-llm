@@ -4,12 +4,9 @@ require "json"
 module CrystalLLM
   module Protocols
     module Bedrock
-      # Bedrock's document reranking API.
-      #
-      # Divergence: documents are Strings, as `CrystalLLM.rerank` takes them,
-      # so the JSON documents ruby_llm also sends are not reachable.
+      # Bedrock's document reranking API, for text and JSON documents.
       class Rerank < Protocol
-        def rerank(query : String, documents : Array(String), *, model : String?, top_n : Int32? = nil,
+        def rerank(query : String, documents : CrystalLLM::Rerank::Documents, *, model : String?, top_n : Int32? = nil,
                    provider_options : Payload = Payload.new) : CrystalLLM::Rerank
           track_usage("rerank") do
             payload = render_rerank_payload(query, documents, model: model, top_n: top_n,
@@ -19,7 +16,7 @@ module CrystalLLM
           end
         end
 
-        def render_rerank_payload(query : String, documents : Array(String), *, model : String?,
+        def render_rerank_payload(query : String, documents : CrystalLLM::Rerank::Documents, *, model : String?,
                                   top_n : Int32? = nil, provider_options : Payload = Payload.new) : Payload
           payload = json(
             queries: [{type: "TEXT", textQuery: {text: query}}],
@@ -35,8 +32,12 @@ module CrystalLLM
           Support::Utils.deep_merge(payload, provider_options)
         end
 
-        private def render_rerank_source(document : String) : JSON::Any
-          json_value({type: "INLINE", inlineDocumentSource: {type: "TEXT", textDocument: {text: document}}})
+        private def render_rerank_source(document : CrystalLLM::Rerank::Document) : JSON::Any
+          content = case document
+                    in String then json_value({type: "TEXT", textDocument: {text: document}})
+                    in Hash   then json_value({type: "JSON", jsonDocument: document})
+                    end
+          json_value({type: "INLINE", inlineDocumentSource: content})
         end
 
         private def rerank_pages(payload : Payload) : Array(JSON::Any)
@@ -63,7 +64,7 @@ module CrystalLLM
         end
 
         private def parse_rerank_pages(pages : Array(JSON::Any), *, model : String?,
-                                       documents : Array(String)) : CrystalLLM::Rerank
+                                       documents : CrystalLLM::Rerank::Documents) : CrystalLLM::Rerank
           results = pages.flat_map do |page|
             Converse.json_list(Support::JSONValue.dig?(page, "results")).map do |item|
               index = Support::JSONValue.dig?(item, "index").try(&.raw)

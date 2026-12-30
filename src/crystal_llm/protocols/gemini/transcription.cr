@@ -24,7 +24,8 @@ module CrystalLLM
           operation == "transcribe" ? %w[speaker_names speaker_references] : super
         end
 
-        def transcribe(audio_file : FileSource, *, model : String?, language : String?, format : String? = nil,
+        def transcribe(audio_file : FileSource, *, model : String?, language : CrystalLLM::Transcription::Language?,
+                       format : String? = nil,
                        speaker_names : Array(String)? = nil, speaker_references = nil,
                        provider_options : Payload = Payload.new, prompt : String? = nil,
                        temperature : Float64? = nil,
@@ -58,7 +59,8 @@ module CrystalLLM
           "models/#{model}:generateContent"
         end
 
-        private def render_transcription_payload(attachment : Attachment, *, language : String?,
+        private def render_transcription_payload(attachment : Attachment, *,
+                                                 language : CrystalLLM::Transcription::Language?,
                                                  format : String? = nil, provider_options : Payload = Payload.new,
                                                  prompt : String? = nil, temperature : Float64? = nil) : Payload
           prompt = build_prompt(prompt, language)
@@ -79,7 +81,7 @@ module CrystalLLM
           config
         end
 
-        private def build_prompt(custom_prompt : String?, language : String?) : String
+        private def build_prompt(custom_prompt : String?, language : CrystalLLM::Transcription::Language?) : String
           prompt = DEFAULT_PROMPT
           prompt += " Respond in the #{language} language." if language
           prompt += " #{custom_prompt}" if custom_prompt

@@ -6,11 +6,9 @@ module CrystalLLM
     module VertexAI
       # Vertex AI Search's Discovery Engine ranking API.
       #
-      # Divergences from ruby_llm:
-      # - The documents are an `Array(String)`, so the check that each one is
-      #   text happens while compiling.
-      # - A record without a score reads as 0.0, the value proto3 JSON leaves
-      #   out (ruby_llm: nil), since `Rerank::Result#score` is a number.
+      # Divergence from ruby_llm: a record without a score reads as 0.0, the
+      # value proto3 JSON leaves out (ruby_llm: nil), since
+      # `Rerank::Result#score` is a number.
       class Ranking < Protocol
         def initialize(provider : Provider, model : Model? = nil)
           super
@@ -21,14 +19,18 @@ module CrystalLLM
           "#{(@provider.as?(Providers::VertexAI) || raise ArgumentError.new("#{self.class} needs a Vertex AI provider")).ranking_config}:rank"
         end
 
-        def render_rerank_payload(query : String, documents : Array(String), *, model : String?,
+        def render_rerank_payload(query : String, documents : CrystalLLM::Rerank::Documents, *, model : String?,
                                   top_n : Int32? = nil, provider_options : Payload = Payload.new) : Payload
+          unless documents.all?(String)
+            raise ArgumentError.new("Vertex AI Search reranking documents must be text")
+          end
+
           records = documents.each_with_index.map { |document, index| {id: index.to_s, content: document} }.to_a
           compact(json(model: model, query: query, records: records, topN: top_n)).merge(provider_options)
         end
 
         def parse_rerank_response(response : Transport::Response, *, model : String?,
-                                  documents : Array(String) = [] of String) : Rerank
+                                  documents : CrystalLLM::Rerank::Documents = [] of String) : Rerank
           seen = Set(Int32).new
           records = Support::JSONValue.dig?(response.body, "records")
           results = (records.try { |list| list.as_a? || [list] } || [] of JSON::Any).map do |record|
@@ -43,7 +45,7 @@ module CrystalLLM
           Rerank.new(results: results, model: model, raw: response.body)
         end
 
-        private def ranking_index(record : JSON::Any, documents : Array(String)) : Int32
+        private def ranking_index(record : JSON::Any, documents : CrystalLLM::Rerank::Documents) : Int32
           id = Support::JSONValue.dig?(record, "id").try(&.as_s?)
           position = id.to_i? if id && id.matches?(/\A(?:0|[1-9]\d*)\z/)
           unless position && position < documents.size

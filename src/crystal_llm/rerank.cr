@@ -13,14 +13,27 @@ module CrystalLLM
     include Accounting::Usage::Result
     include Accounting::Usage::ModelInfo
 
+    # A document to rank: its text, or a JSON object.
+    alias Document = String | Hash(String, JSON::Any)
+
+    # What a provider and a protocol take: an array of texts stays one.
+    #
+    # :nodoc:
+    alias Documents = Array(String) | Array(Document)
+
     # One reranked document: its *index* in the input array, the *document*
-    # text, and the provider's relevance *score*.
+    # as it was given, and the provider's relevance *score*.
     struct Result
       getter index : Int32
-      getter document : String?
+      getter document : Document?
       getter score : Float64
 
-      def initialize(*, index : Int, @document : String?, score : Number)
+      # The document when it is text, or nil for a JSON object.
+      def text : String?
+        document.as?(String)
+      end
+
+      def initialize(*, index : Int, @document : Document?, score : Number)
         @index = index.to_i32
         @score = score.to_f64
       end
@@ -69,8 +82,9 @@ module CrystalLLM
       {model: model, results: results.size}
     end
 
-    # Ranks *documents* (an array of strings) by relevance to *query* and
-    # returns a Rerank. *model* is required; rerank catalogs are
+    # Ranks *documents* by relevance to *query* and returns a Rerank. A
+    # document is a String, or a Hash (or NamedTuple) where the provider
+    # ranks JSON objects, as Bedrock does. *model* is required; rerank catalogs are
     # provider-specific and have no cross-provider default. *top_n* limits
     # how many results come back. *provider_options* merges options into
     # the request in the provider's vocabulary. *owner* attributes the
@@ -78,7 +92,7 @@ module CrystalLLM
     # `CrystalLLM.with_owner`.
     #
     #     CrystalLLM.rerank "what is crystal", docs, model: "voyageai/rerank-2.5-lite", provider: :openrouter
-    def self.rerank(query : String, documents : Array(String),
+    def self.rerank(query : String, documents : Array,
                     *,
                     model : String?,
                     provider : String | Symbol | Nil = nil,
@@ -88,6 +102,7 @@ module CrystalLLM
                     provider_options = nil,
                     metadata = nil,
                     owner : Accounting::Usage::Owner? = nil) : Rerank
+      documents = documents(documents)
       provider_options = Accounting::Fields.hash(provider_options)
       Accounting::Operation(Rerank).new(
         "rerank", model, category: :embeddings, provider: provider, assume_model_exists: assume_model_exists,
@@ -97,6 +112,26 @@ module CrystalLLM
         provider_instance.rerank(query, documents, model: rerank_model, top_n: top_n,
           provider_options: provider_options)
       end
+    end
+
+    # *documents* as `Documents`. Raises ArgumentError for one that is
+    # neither text nor an object.
+    #
+    # :nodoc:
+    def self.documents(documents : Array(String)) : Documents
+      documents
+    end
+
+    # :ditto:
+    def self.documents(documents : Array) : Documents
+      documents.map { |document| self.document(document) }
+    end
+
+    private def self.document(document) : Document
+      return document if document.is_a?(String)
+
+      value = Support::JSONValue.any(document)
+      value.as_s? || value.as_h? || raise ArgumentError.new("Reranking documents must be text or JSON objects")
     end
   end
 end

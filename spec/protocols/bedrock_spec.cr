@@ -717,6 +717,22 @@ describe CrystalLLM::Protocols::Bedrock::Rerank do
     end
   end
 
+  it "sends JSON documents as such, beside text, and returns them" do
+    reply = %({"results": [{"index": 0, "relevanceScore": 0.9}, {"index": 1, "relevanceScore": 0.1}]})
+    BedrockSpec.with_server(BedrockSpec.json_handler(reply)) do |base, requests|
+      document = h(%({"title": "Ruby", "body": "A programming language"}))
+      mixed = [document, "Python"] of CrystalLLM::Rerank::Document
+      result = bedrock(base).rerank("Ruby", mixed, model: BedrockSpec.model("amazon.rerank-v1:0"))
+
+      JSON.parse(requests.first.body)["sources"].should eq(j(%([
+        {"type": "INLINE", "inlineDocumentSource": {"type": "JSON",
+          "jsonDocument": {"title": "Ruby", "body": "A programming language"}}},
+        {"type": "INLINE", "inlineDocumentSource": {"type": "TEXT", "textDocument": {"text": "Python"}}}])))
+      result.results.map(&.document).should eq([document, "Python"])
+      result.results.map(&.text).should eq([nil, "Python"])
+    end
+  end
+
   it "merges model-specific parameters beside the model ARN" do
     fields = h(%({"rerankingConfiguration": {"bedrockRerankingConfiguration": {"modelConfiguration":
       {"additionalModelRequestFields": {"max_tokens_per_doc": 128}}}}}))

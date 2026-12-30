@@ -34,12 +34,13 @@ module CrystalLLM
           media_url("v1/speech_to_text")
         end
 
-        def transcribe(audio_file : FileSource, *, model : String?, language : String?, format : String? = nil,
+        def transcribe(audio_file : FileSource, *, model : String?, language : CrystalLLM::Transcription::Language?,
+                       format : String? = nil,
                        speaker_names : Array(String)? = nil, speaker_references = nil,
                        provider_options : Payload = Payload.new, prompt : String? = nil,
                        temperature : Float64? = nil,
                        on_chunk : Proc(TranscriptionChunk, Nil)? = nil) : CrystalLLM::Transcription
-          headers = language ? {"language" => language} : {} of String => String
+          headers = language ? {"language" => language.to_s} : {} of String => String
           track_usage("transcription") do |tracker|
             payload = render_transcription_payload(build_audio_file_part(audio_file), model: model, language: language,
               format: format, speaker_names: speaker_names, provider_options: provider_options)
@@ -59,7 +60,7 @@ module CrystalLLM
         end
 
         def render_transcription_payload(file_part : Transport::Multipart::FilePart, *, model : String?,
-                                         language : String?, format : String? = nil,
+                                         language : CrystalLLM::Transcription::Language?, format : String? = nil,
                                          speaker_names : Array(String)? = nil,
                                          speaker_references : Array(Attachment)? = nil,
                                          provider_options : Payload = Payload.new, prompt : String? = nil,
@@ -79,18 +80,20 @@ module CrystalLLM
           parse_transcription_response(response, model: model, language: nil, word_level: false)
         end
 
-        def parse_transcription_response(response : Transport::Response, *, model : String?, language : String?,
+        def parse_transcription_response(response : Transport::Response, *, model : String?,
+                                         language : CrystalLLM::Transcription::Language?,
                                          word_level : Bool) : CrystalLLM::Transcription
           data = response.body
           if text = data.as_s?
-            return CrystalLLM::Transcription.new(text: text, model: model, language: language)
+            return CrystalLLM::Transcription.new(text: text, model: model,
+              language: CrystalLLM::Transcription.known_language(language))
           end
 
           duration = Support::JSONValue.float?(Support::JSONValue.dig?(data, "duration"))
           segments = Support::JSONValue.presence(Support::JSONValue.dig?(data, "segments"))
           CrystalLLM::Transcription.new(
             text: Support::JSONValue.string?(Support::JSONValue.dig?(data, "text")), model: model,
-            language: language, duration: duration, audio_seconds: duration,
+            language: CrystalLLM::Transcription.known_language(language), duration: duration, audio_seconds: duration,
             segments: (segments unless word_level), words: (segments if word_level)
           )
         end
@@ -102,7 +105,7 @@ module CrystalLLM
           end
         end
 
-        def stream_transcription(payload : Body, *, model : String?, language : String?,
+        def stream_transcription(payload : Body, *, model : String?, language : CrystalLLM::Transcription::Language?,
                                  headers : Hash(String, String),
                                  &block : TranscriptionChunk ->) : CrystalLLM::Transcription
           text = ""
@@ -127,8 +130,8 @@ module CrystalLLM
             raise ConnectionError.new("MiniMax transcription ended before its final event", response: response)
           end
 
-          CrystalLLM::Transcription.new(text: text, model: model, language: language, duration: duration,
-            audio_seconds: duration)
+          CrystalLLM::Transcription.new(text: text, model: model,
+            language: CrystalLLM::Transcription.known_language(language), duration: duration, audio_seconds: duration)
         end
 
         private def transcription_chunk(type : String, *, delta : String? = nil, text : String? = nil,

@@ -34,12 +34,13 @@ module CrystalLLM
         end
 
         def render_transcription_payload(file_part : Transport::Multipart::FilePart, *, model : String?,
-                                         language : String?, format : String? = nil,
+                                         language : CrystalLLM::Transcription::Language?, format : String? = nil,
                                          speaker_names : Array(String)? = nil,
                                          speaker_references : Array(Attachment)? = nil,
                                          provider_options : Protocol::Payload = Protocol::Payload.new,
                                          prompt : String? = nil, temperature : Float64? = nil) : Protocol::Body
-          settings = compact(json(model: model, audioEncoding: "WAV", languageBias: language.try { |value| [value] },
+          settings = compact(json(model: model, audioEncoding: "WAV",
+            languageBias: CrystalLLM::Transcription.languages(language),
             keywords: prompt.try { |value| [value] }))
           settings = settings.merge(provider_options)
           settings["mode"] = JSON::Any.new("DIARIZATION") if speaker_names

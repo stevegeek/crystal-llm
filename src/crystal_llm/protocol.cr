@@ -360,7 +360,7 @@ module CrystalLLM
     end
 
     def render_transcription_payload(file_part : Transport::Multipart::FilePart, *, model : String?,
-                                     language : String?, format : String? = nil,
+                                     language : CrystalLLM::Transcription::Language?, format : String? = nil,
                                      speaker_names : Array(String)? = nil,
                                      speaker_references : Array(Attachment)? = nil,
                                      provider_options : Payload = Payload.new, prompt : String? = nil,
@@ -389,7 +389,7 @@ module CrystalLLM
       not_implemented("parse_ocr_response")
     end
 
-    def render_rerank_payload(query : String, documents : Array(String), *, model : String?,
+    def render_rerank_payload(query : String, documents : CrystalLLM::Rerank::Documents, *, model : String?,
                               top_n : Int32? = nil, provider_options : Payload = Payload.new) : Payload
       not_implemented("render_rerank_payload")
     end
@@ -399,7 +399,7 @@ module CrystalLLM
     end
 
     def parse_rerank_response(response : Transport::Response, *, model : String?,
-                              documents : Array(String) = [] of String) : Rerank
+                              documents : CrystalLLM::Rerank::Documents = [] of String) : Rerank
       not_implemented("parse_rerank_response")
     end
 
@@ -1018,7 +1018,8 @@ module CrystalLLM
     # Transcribes audio. With *on_chunk* the transcription is streamed and
     # each TranscriptionChunk is handed to it. *speaker_references* is
     # whatever `Attachment.wrap` takes.
-    def transcribe(audio_file : FileSource, *, model : String?, language : String?, format : String? = nil,
+    def transcribe(audio_file : FileSource, *, model : String?, language : CrystalLLM::Transcription::Language?,
+                   format : String? = nil,
                    speaker_names : Array(String)? = nil, speaker_references = nil,
                    provider_options : Payload = Payload.new, prompt : String? = nil,
                    temperature : Float64? = nil,
@@ -1072,7 +1073,7 @@ module CrystalLLM
       end
     end
 
-    def rerank(query : String, documents : Array(String), *, model : String?, top_n : Int32? = nil,
+    def rerank(query : String, documents : CrystalLLM::Rerank::Documents, *, model : String?, top_n : Int32? = nil,
                provider_options : Payload = Payload.new) : Rerank
       unsupported_operation("rerank") do
         track_usage("rerank") do |tracker|

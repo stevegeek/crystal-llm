@@ -1,18 +1,14 @@
 # ported from spec/ruby_llm/providers/azure_speech_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm stubs the contoso host; here a local server stands in for the
-# resource. A list of candidate languages goes in
-# `provider_options: {locales: [...]}`, since `language:` is one locale in
-# CrystalLLM. The four live examples are not ported.
+# resource. The four live examples are not ported.
 require "../spec_helper"
 require "../support/azure_provider"
 
 private MODEL = CrystalLLM::Providers::Azure::FAST_TRANSCRIPTION_MODEL
 private URL   = "/speechtotext/transcriptions:transcribe?api-version=2025-10-15"
 
-private def candidates : Hash(String, JSON::Any)
-  AzureSpec.json({locales: %w[en-US it-IT]}).as_h
-end
+private CANDIDATES = %w[en-US it-IT]
 
 describe CrystalLLM::Providers::Azure do
   before_each { CrystalLLM::Provider.register(:azure, CrystalLLM::Providers::Azure) }
@@ -25,7 +21,7 @@ describe CrystalLLM::Providers::Azure do
         AzureSpec.configure("#{base}/openai/v1")
         AudioSpec.with_file do |audio_path|
           transcription = CrystalLLM.transcribe(audio_path, model: MODEL, provider: :azure,
-            provider_options: candidates)
+            language: CANDIDATES)
 
           requests.size.should eq(1)
           requests.first.resource.should eq(URL)
@@ -83,7 +79,7 @@ describe CrystalLLM::Providers::Azure do
         AzureSpec.configure(base)
         AudioSpec.with_file do |audio_path|
           transcription = CrystalLLM.transcribe(audio_path, model: MODEL, provider: :azure,
-            provider_options: candidates)
+            language: CANDIDATES)
 
           {transcription.text, transcription.language, transcription.duration}.should eq({"", nil, nil})
         end
@@ -97,7 +93,7 @@ describe CrystalLLM::Providers::Azure do
         AzureSpec.configure(base)
         AudioSpec.with_file do |audio_path|
           expect_raises(CrystalLLM::Error) do
-            CrystalLLM.transcribe(audio_path, model: MODEL, provider: :azure, provider_options: candidates)
+            CrystalLLM.transcribe(audio_path, model: MODEL, provider: :azure, language: CANDIDATES)
           end
         end
       end

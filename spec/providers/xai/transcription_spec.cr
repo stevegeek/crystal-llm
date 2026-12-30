@@ -7,7 +7,8 @@ private def file_part : CrystalLLM::Transport::Multipart::FilePart
   CrystalLLM::Transport::Multipart::FilePart.new(IO::Memory.new("wav"), "audio/wav", "ruby.wav")
 end
 
-private def render(model : String?, *, language : String? = nil, speaker_names : Array(String)? = nil,
+private def render(model : String?, *, language : CrystalLLM::Transcription::Language? = nil,
+                   speaker_names : Array(String)? = nil,
                    provider_options = XAISpec::Payload.new, part = file_part) : CrystalLLM::Transport::Multipart::Form
   XAISpec.responses.render_transcription_payload(part, model: model, language: language,
     speaker_names: speaker_names, provider_options: provider_options).as(CrystalLLM::Transport::Multipart::Form)

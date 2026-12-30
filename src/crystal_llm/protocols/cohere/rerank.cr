@@ -12,7 +12,7 @@ module CrystalLLM
           "v2/rerank"
         end
 
-        def render_rerank_payload(query : String, documents : Array(String), *, model : String?,
+        def render_rerank_payload(query : String, documents : CrystalLLM::Rerank::Documents, *, model : String?,
                                   top_n : Int32? = nil, provider_options : Payload = Payload.new) : Payload
           compact(json(
             model: model,
@@ -25,7 +25,7 @@ module CrystalLLM
         # Cohere returns positions and scores only, so the ranked text comes
         # back from the documents that were sent.
         def parse_rerank_response(response : Transport::Response, *, model : String?,
-                                  documents : Array(String) = [] of String) : CrystalLLM::Rerank
+                                  documents : CrystalLLM::Rerank::Documents = [] of String) : CrystalLLM::Rerank
           data = response.body
           billed = Support::JSONValue.dig?(data, "meta", "billed_units")
           tokens = Support::JSONValue.dig?(data, "meta", "tokens")
@@ -42,7 +42,7 @@ module CrystalLLM
         end
 
         private def parse_rerank_results(data : JSON::Any,
-                                         documents : Array(String)) : Array(CrystalLLM::Rerank::Result)
+                                         documents : CrystalLLM::Rerank::Documents) : Array(CrystalLLM::Rerank::Result)
           json_list(Support::JSONValue.dig?(data, "results")).map do |result|
             index = Support::JSONValue.dig?(result, "index").try(&.raw).as?(Int64)
             unless index && valid_rerank_index?(index, documents)
@@ -58,7 +58,7 @@ module CrystalLLM
           end
         end
 
-        private def valid_rerank_index?(index : Int64, documents : Array(String)) : Bool
+        private def valid_rerank_index?(index : Int64, documents : CrystalLLM::Rerank::Documents) : Bool
           (0..documents.size - 1).includes?(index)
         end
       end

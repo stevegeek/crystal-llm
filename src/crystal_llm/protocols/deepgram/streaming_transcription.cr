@@ -7,7 +7,8 @@ module CrystalLLM
     class Deepgram < Protocol
       # :nodoc:
       module StreamingTranscription
-        def stream_live_transcription(audio_file : FileSource, *, model : String?, language : String?,
+        def stream_live_transcription(audio_file : FileSource, *, model : String?,
+                                      language : CrystalLLM::Transcription::Language?,
                                       speaker_names : Array(String)?, provider_options : Payload,
                                       prompt : String?, &block : TranscriptionChunk ->) : CrystalLLM::Transcription
           attachment = Attachment.wrap(audio_file, config: @config)
@@ -45,7 +46,8 @@ module CrystalLLM
           end
         end
 
-        def streaming_transcription_url(*, model : String?, language : String?, speaker_names : Array(String)?,
+        def streaming_transcription_url(*, model : String?, language : CrystalLLM::Transcription::Language?,
+                                        speaker_names : Array(String)?,
                                         provider_options : Payload, prompt : String?) : String
           params = json(model: model, language: language, smart_format: true, interim_results: true)
           params.merge!(transcription_hint_params(speaker_names: speaker_names, prompt: prompt))
@@ -92,12 +94,12 @@ module CrystalLLM
         end
 
         def build_live_transcription(segments : Array(Payload), metadata : JSON::Any, *, model : String?,
-                                     language : String?) : CrystalLLM::Transcription
+                                     language : CrystalLLM::Transcription::Language?) : CrystalLLM::Transcription
           duration = Support::JSONValue.float?(Support::JSONValue.dig?(metadata, "duration"))
           CrystalLLM::Transcription.new(
             text: segments.join(" ") { |segment| segment["text"].as_s },
             model: model,
-            language: language,
+            language: CrystalLLM::Transcription.known_language(language),
             duration: duration,
             audio_seconds: duration,
             segments: segments,

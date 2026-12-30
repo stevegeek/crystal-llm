@@ -35,10 +35,12 @@ module CrystalLLM
           raise ArgumentError.new(%(Vertex AI dedicated transcription requires vertexai_location = "global"))
         end
 
-        def render_transcription_payload(attachment : Attachment, *, model : String?, language : String?,
+        def render_transcription_payload(attachment : Attachment, *, model : String?,
+                                         language : CrystalLLM::Transcription::Language?,
                                          speaker_names : Array(String)?, provider_options : Payload,
                                          prompt : String?) : Payload
-          config = compact(json(languageCodes: language.try { |code| [code] }, customVocabulary: prompt.try { |word| [word] },
+          config = compact(json(languageCodes: CrystalLLM::Transcription.languages(language),
+            customVocabulary: prompt.try { |word| [word] },
             diarization: speaker_names ? true : nil))
           payload = json(contents: [{role: "user", parts: [render_audio_part(attachment)]}],
             generationConfig: {audioTranscriptionConfig: config})

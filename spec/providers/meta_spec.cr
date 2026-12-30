@@ -320,6 +320,13 @@ describe CrystalLLM::Providers::Meta do
       }.to_json))
     end
 
+    it "sends each candidate language" do
+      _result, requests = transcribe(FakeLLM.json({transcript: "Hello", audioDurationMs: 1500, turns: [] of String}),
+        language: %w[English French])
+
+      request_settings(requests.first)["languageBias"].should eq(JSON.parse(%(["English", "French"])))
+    end
+
     it "turns on diarization for speaker labels and reads turns as segments in seconds" do
       reply = FakeLLM.json({transcript: "Hi. Bye.", audioDurationMs: 2000, turns: [
         {turnId: 1, startMs: 500, endMs: 1200, transcript: "Hi.", speaker: "A"},

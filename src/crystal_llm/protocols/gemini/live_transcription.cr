@@ -18,7 +18,8 @@ module CrystalLLM
       #
       # :nodoc:
       class LiveTranscription < Protocol
-        def transcribe(audio_file : FileSource, *, model : String?, language : String?, format : String? = nil,
+        def transcribe(audio_file : FileSource, *, model : String?, language : CrystalLLM::Transcription::Language?,
+                       format : String? = nil,
                        speaker_names : Array(String)? = nil, speaker_references = nil,
                        provider_options : Payload = Payload.new, prompt : String? = nil,
                        temperature : Float64? = nil,
@@ -59,12 +60,13 @@ module CrystalLLM
           audio
         end
 
-        def render_transcription_setup(*, model : String?, language : String?, prompt : String?,
+        def render_transcription_setup(*, model : String?, language : CrystalLLM::Transcription::Language?,
+                                       prompt : String?,
                                        provider_options : Payload) : Payload
           payload = json(
             model: transcription_model_name(model),
             generationConfig: {responseModalities: ["TEXT"]},
-            inputAudioTranscription: compact(json(languageCodes: language && [language],
+            inputAudioTranscription: compact(json(languageCodes: CrystalLLM::Transcription.languages(language),
               customVocabulary: prompt && [prompt])),
             realtimeInputConfig: {automaticActivityDetection: {disabled: true}},
           )

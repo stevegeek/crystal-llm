@@ -1,7 +1,4 @@
 # ported from spec/ruby_llm/protocols/chat_completions/transcription_spec.rb @ ruby_llm 2.3.0.
-#
-# The example that sends several candidate languages is not ported: `language`
-# is one String here (see `CrystalLLM.transcribe`).
 
 require "../../spec_helper"
 require "../../support/openai_provider"
@@ -112,6 +109,13 @@ describe CrystalLLM::Protocols::ChatCompletions::Transcription do
         payload.keys.should eq(%w[model file languages])
         payload["languages"].should eq(["es"])
       end
+    end
+
+    it "sends candidate languages to a gpt-transcribe snapshot as languages" do
+      payload = render(model: "gpt-transcribe-2026-07-28", language: %w[en fr])
+
+      payload.keys.should eq(%w[model file languages])
+      payload["languages"].should eq(%w[en fr])
     end
 
     it "keeps language for a deployment named after gpt-transcribe" do

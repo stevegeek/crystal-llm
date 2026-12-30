@@ -30,7 +30,7 @@ module CrystalLLM
         end
 
         def render_transcription_payload(file_part : Transport::Multipart::FilePart, *, model : String?,
-                                         language : String?, format : String? = nil,
+                                         language : CrystalLLM::Transcription::Language?, format : String? = nil,
                                          speaker_names : Array(String)? = nil,
                                          speaker_references : Array(Attachment)? = nil,
                                          provider_options : Protocol::Payload = Protocol::Payload.new,
@@ -38,7 +38,7 @@ module CrystalLLM
                                          temperature : Float64? = nil) : Protocol::Body
           form = Transport::Multipart::Form.new
           form["model"] = model ? MODEL_IDS.fetch(model, model) : nil
-          form["language"] = language if language
+          form["language"] = CrystalLLM::Transcription.language_field(language) if language
           form["diarize"] = true if speaker_names
           provider_options.each do |name, value|
             form[name] = Transport::Multipart.from_json(value) unless name == "file"

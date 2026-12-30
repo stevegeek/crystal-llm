@@ -7,7 +7,8 @@ require "../../support/gemini_provider"
 
 # Reads the private payload builder.
 private class TranscriptionSpecProtocol < CrystalLLM::Protocols::Gemini
-  def transcription_payload(attachment : CrystalLLM::Attachment, *, language : String?, format : String? = nil,
+  def transcription_payload(attachment : CrystalLLM::Attachment, *, language : CrystalLLM::Transcription::Language?,
+                            format : String? = nil,
                             prompt : String? = nil, temperature : Float64? = nil) : JSON::Any
     JSON::Any.new(render_transcription_payload(attachment, language: language, format: format, prompt: prompt,
       temperature: temperature))

@@ -141,7 +141,8 @@ module CrystalLLM
       abstract def transcribe(provider : Provider, audio_file : Protocol::FileSource, *, model : String?,
                               on_chunk : Proc(TranscriptionChunk, Nil)?, **options) : Transcription?
       abstract def ocr(provider : Provider, file : Protocol::FileSource, *, model : String?, **options) : OCR?
-      abstract def rerank(provider : Provider, query : String, documents : Array(String), *, model : String?,
+      abstract def rerank(provider : Provider, query : String, documents : CrystalLLM::Rerank::Documents,
+                          *, model : String?,
                           **options) : Rerank?
       abstract def judge(provider : Provider, input : JSON::Any | String | Nil, *, model : Model?,
                          model_id : String?, **options) : Judgment?
@@ -707,7 +708,8 @@ module CrystalLLM
     end
 
     # :nodoc:
-    def transcribe(audio_file : Protocol::FileSource, *, model : Model?, language : String?,
+    def transcribe(audio_file : Protocol::FileSource, *, model : Model?,
+                   language : CrystalLLM::Transcription::Language?,
                    format : String? = nil, timestamps : Protocol::Timestamps = nil,
                    speaker_names : Array(String)? = nil, speaker_references = nil,
                    provider_options : Protocol::Payload = Protocol::Payload.new, prompt : String? = nil,
@@ -751,7 +753,7 @@ module CrystalLLM
     end
 
     # :nodoc:
-    def rerank(query : String, documents : Array(String), *, model : Model?, top_n : Int32? = nil,
+    def rerank(query : String, documents : CrystalLLM::Rerank::Documents, *, model : Model?, top_n : Int32? = nil,
                provider_options : Protocol::Payload = Protocol::Payload.new) : Rerank
       Provider.interceptor.try(&.rerank(self, query, documents, model: model_id_for(model), top_n: top_n,
         provider_options: provider_options)).try { |result| return result }

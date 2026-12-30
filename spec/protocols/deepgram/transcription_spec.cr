@@ -25,7 +25,8 @@ private BODY = <<-JSON
        "transcript": "Yeah. As as much as it is worth celebrating the first spacewalk."}]}}
   JSON
 
-private def parse(body : String = BODY, language : String? = nil) : CrystalLLM::Transcription
+private def parse(body : String = BODY,
+                  language : CrystalLLM::Transcription::Language? = nil) : CrystalLLM::Transcription
   protocol.parse_transcription_response(AudioSpec.response(JSON.parse(body)), model: "nova-3", language: language)
 end
 
@@ -45,6 +46,12 @@ describe CrystalLLM::Protocols::Deepgram::Transcription do
 
     it "passes the language hint through" do
       query_for(protocol.transcription_url(model: "nova-3", language: "es"))["language"].should eq("es")
+    end
+
+    it "repeats the key for several languages, and reports none of them as the language spoken" do
+      protocol.transcription_url(model: "nova-3", language: %w[en es]).should contain("language=en&language=es")
+      CrystalLLM::Transcription.known_language(%w[en es]).should be_nil
+      CrystalLLM::Transcription.known_language("en").should eq("en")
     end
 
     it "leaves the language out when none was given" do

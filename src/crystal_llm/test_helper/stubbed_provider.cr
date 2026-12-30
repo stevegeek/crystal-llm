@@ -65,7 +65,8 @@ module CrystalLLM
       def transcribe(provider : Provider, audio_file : Protocol::FileSource, *, model : String?,
                      on_chunk : Proc(TranscriptionChunk, Nil)?, **options) : Transcription?
         text, _ = scripted(provider, "transcribe", audio_file, model, options) || return
-        Results.transcription(text.to_s, model: model, language: options[:language], on_chunk: on_chunk)
+        Results.transcription(text.to_s, model: model,
+          language: Transcription.known_language(options[:language]), on_chunk: on_chunk)
       end
 
       def ocr(provider : Provider, file : Protocol::FileSource, *, model : String?, **options) : OCR?
@@ -79,7 +80,7 @@ module CrystalLLM
         Results.moderation(verdict.as(Bool | String | Array(String)), input, model: model)
       end
 
-      def rerank(provider : Provider, query : String, documents : Array(String), *, model : String?,
+      def rerank(provider : Provider, query : String, documents : CrystalLLM::Rerank::Documents, *, model : String?,
                  **options) : Rerank?
         scores, _ = scripted(provider, "rerank", query, model, options.merge({documents: documents})) || return
         Results.rerank(scores.as(Array(Float64)), documents, model: model, top_n: options[:top_n])

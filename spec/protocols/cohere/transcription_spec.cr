@@ -12,7 +12,8 @@ private def file_part
   CrystalLLM::Transport::Multipart::FilePart.new(IO::Memory.new("RIFF"), "audio/wav", "ruby.wav")
 end
 
-private def render(part = file_part, language : String? = "en", **options) : CrystalLLM::Transport::Multipart::Form
+private def render(part = file_part, language : CrystalLLM::Transcription::Language? = "en",
+                   **options) : CrystalLLM::Transport::Multipart::Form
   protocol.render_transcription_payload(part, **options, model: "cohere-transcribe-03-2026", language: language)
     .as(CrystalLLM::Transport::Multipart::Form)
 end

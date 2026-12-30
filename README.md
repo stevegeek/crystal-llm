@@ -77,7 +77,7 @@ embedding.vector
 # Rank search results
 documents = ["Reset your password in Settings.", "Invoices arrive by email."]
 ranked = CrystalLLM.rerank("How do I reset my password?", documents, model: "rerank-v3.5")
-ranked.results.first.document
+ranked.results.first.document # the document as given: text, or a JSON object
 ```
 
 ```crystal

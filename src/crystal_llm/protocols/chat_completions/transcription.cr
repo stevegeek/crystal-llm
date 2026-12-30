@@ -39,7 +39,7 @@ module CrystalLLM
         end
 
         def render_transcription_payload(file_part : Transport::Multipart::FilePart, *, model : String?,
-                                         language : String?, format : String? = nil,
+                                         language : CrystalLLM::Transcription::Language?, format : String? = nil,
                                          speaker_names : Array(String)? = nil,
                                          speaker_references : Array(Attachment)? = nil,
                                          provider_options : Payload = Payload.new, prompt : String? = nil,
@@ -57,11 +57,12 @@ module CrystalLLM
         end
 
         # gpt-transcribe takes a list of languages, the other models one.
-        private def render_transcription_language(language : String?, *,
-                                                  model : String?) : NamedTuple(language: String?, languages: Array(String)?)
+        private def render_transcription_language(language : CrystalLLM::Transcription::Language?, *,
+                                                  model : String?) : NamedTuple(
+          language: CrystalLLM::Transcription::Language?, languages: Array(String)?)
           return {language: language, languages: nil} unless model.to_s.matches?(LANGUAGE_LIST_MODEL)
 
-          {language: nil, languages: language.try { |name| [name] }}
+          {language: nil, languages: CrystalLLM::Transcription.languages(language)}
         end
 
         # OpenAI streams transcriptions as server-sent events carrying text

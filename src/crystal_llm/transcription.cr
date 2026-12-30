@@ -43,6 +43,35 @@ module CrystalLLM
     @audio_seconds : Float64?
     @reported_cost : Float64?
 
+    # A language hint: one language code, or the candidates to identify the
+    # spoken one from.
+    alias Language = String | Array(String)
+
+    # *language* as a list, for a provider that takes several.
+    #
+    # :nodoc:
+    def self.languages(language : Language?) : Array(String)?
+      language.is_a?(String) ? [language] : language
+    end
+
+    # *language* as a field of a multipart form, which repeats the field for
+    # several candidates.
+    #
+    # :nodoc:
+    def self.language_field(language : Language?) : Transport::Multipart::Value
+      return language unless language.is_a?(Array)
+
+      language.map(&.as(Transport::Multipart::Value))
+    end
+
+    # *language* when it is one language: candidates do not tell which of
+    # them was spoken.
+    #
+    # :nodoc:
+    def self.known_language(language : Language?) : String?
+      language.as?(String)
+    end
+
     # :nodoc:
     def initialize(*, @text : String?, @model : String?, @language : String? = nil, duration : Number? = nil,
                    segments = nil, words = nil, input_tokens : Int? = nil, output_tokens : Int? = nil,
@@ -88,7 +117,9 @@ module CrystalLLM
     #     )
     #
     # *language* hints at the spoken language using the provider's accepted
-    # ISO 639-1 or BCP-47 language code. *prompt* gives the model vocabulary
+    # ISO 639-1 or BCP-47 language code. Some providers also take an Array
+    # of candidate languages and report the one spoken as `#language`.
+    # *prompt* gives the model vocabulary
     # or formatting guidance, and *temperature* adjusts sampling. *format*
     # selects the transcript format in the provider's own vocabulary: OpenAI
     # takes values such as `"text"`, `"verbose_json"`, or `"diarized_json"`,
@@ -115,14 +146,10 @@ module CrystalLLM
     # Raises `CrystalLLM::ModelNotFoundError` if *model* is not in the
     # registry, and `CrystalLLM::Error` when a block is given to a provider
     # that does not stream transcriptions.
-    #
-    # Divergence from ruby_llm: *language* is one String. ruby_llm also
-    # takes an Array of candidate languages on the providers that accept
-    # one.
     def self.transcribe(audio_file : Protocol::FileSource,
                         *,
                         model : String? = nil,
-                        language : String? = nil,
+                        language : Language? = nil,
                         provider : String | Symbol | Nil = nil,
                         assume_model_exists : Bool = false,
                         context : Context? = nil,

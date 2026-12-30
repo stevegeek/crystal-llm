@@ -20,14 +20,14 @@ module CrystalLLM
         # has to be written before the file part or the request is rejected as
         # missing them. The file goes in last, after provider options.
         def render_transcription_payload(file_part : Transport::Multipart::FilePart, *, model : String?,
-                                         language : String?, format : String? = nil,
+                                         language : CrystalLLM::Transcription::Language?, format : String? = nil,
                                          speaker_names : Array(String)? = nil,
                                          speaker_references : Array(Attachment)? = nil,
                                          provider_options : Payload = Payload.new, prompt : String? = nil,
                                          temperature : Float64? = nil) : Body
           form = Transport::Multipart::Form.new
           form["model"] = model if model
-          form["language"] = language || DEFAULT_LANGUAGE
+          form["language"] = CrystalLLM::Transcription.language_field(language) || DEFAULT_LANGUAGE
           form["temperature"] = temperature if temperature
           provider_options.each { |name, value| form[name] = Transport::Multipart.from_json(value) }
           form.delete("file")

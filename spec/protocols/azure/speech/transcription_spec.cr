@@ -1,7 +1,7 @@
 # ported from spec/ruby_llm/protocols/azure/speech/transcription_spec.rb @ ruby_llm 2.3.0
 #
-# `language:` and `prompt:` are one String each in CrystalLLM: the examples
-# that pass several give them in `provider_options:`.
+# `prompt:` is one String in CrystalLLM: the example that passes several
+# phrases gives them in `provider_options:`.
 require "../../../spec_helper"
 require "../../../support/azure_provider"
 
@@ -24,8 +24,7 @@ describe CrystalLLM::Protocols::Azure::Speech::Transcription do
     end
 
     it "sends several languages as candidates to identify the spoken one from" do
-      definition = protocol.render_transcription_definition(
-        provider_options: AzureSpec.json({locales: %w[en-US it-IT]}).as_h)
+      definition = protocol.render_transcription_definition(language: %w[en-US it-IT])
 
       definition["locales"].should eq(AzureSpec.json(%w[en-US it-IT]))
     end

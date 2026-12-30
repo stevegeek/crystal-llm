@@ -53,7 +53,8 @@ details.
 - **No Faraday.** The middleware stack is ported on the standard library's
   `HTTP::Client`; there is no `faraday_adapter` option. Proxies honour
   `socks5://` and `socks5h://` (Faraday's net_http adapter does not), and
-  `WebsocketConnection` honours `http_proxy` where ruby_llm raises. TLS
+  `WebsocketConnection` honours `http_proxy` where ruby_llm raises. Without
+  `http_proxy`, the environment's proxy variables apply, as with Faraday. TLS
   versions are 1.2 and 1.3 only; `log_regexp_timeout` is advisory. See
   [Transport](#transport).
 - **Google credentials in-tree.** Vertex AI reads service account keys, gcloud
@@ -117,7 +118,7 @@ included: `lib/ruby_llm/support/utils.rb` is `src/crystal_llm/support/utils.cr`,
 Crystal-only files say so in their header: helpers that stand in for a gem or a
 Ruby library (`support/fiber_local.cr`, `support/json_value.cr`,
 `support/process_group.cr`, `support/spell_checker.cr`, `transport/env.cr`, `transport/middleware.cr`,
-`transport/proxy.cr`, `transport/ssl_options.cr`, `open_telemetry/api.cr`,
+`transport/proxy.cr`, `transport/environment_proxy.cr`, `transport/ssl_options.cr`, `open_telemetry/api.cr`,
 `providers/vertexai/google_auth.cr`, `protocols/cohere/avro.cr`, `mxc.cr` +
 `mxc/*`, `mcp/transport.cr`, ...), and declaration helpers Crystal needs
 (`agent/declarations.cr`, `chat/typed_schema.cr`, `evaluation/returned.cr`).
@@ -389,6 +390,17 @@ retry, usage, request encoding, signing, JSON response, errors, adapter.
   default context); the port does what ruby_llm documents instead.
   `WebsocketConnection` honours `http_proxy` (a CONNECT tunnel, or SOCKS5),
   where ruby_llm raises ArgumentError.
+- **Environment proxies** (`Transport::EnvironmentProxy`): without
+  `http_proxy`, each request, token requests of Google credentials and MCP
+  included, takes the proxy `http_proxy`, `https_proxy`, and `no_proxy` name
+  for its URL, by the rules of Ruby's `URI#find_proxy`, which Faraday asks: no
+  loopback host, no `*` in `no_proxy`, no `HTTP_PROXY` under CGI. WebSockets
+  ignore them, as ruby_llm's do. Divergences: they are read for every request
+  (Faraday: when the connection is made, for a relative path), and a port in
+  `no_proxy` is compared with the URL's own (Faraday drops it from a String).
+  Nothing stands for `Faraday.ignore_env_proxy` or a nil proxy on Faraday's
+  default connection; use `no_proxy`. `spec_helper.cr` clears the variables,
+  and an example sets them with `with_env`.
 - **TLS options** (`Transport::SSLOptions`) take Faraday's keys: `verify`,
   `verify_hostname`, `verify_mode` (an `OpenSSL::SSL::VerifyMode`, which wins
   over `verify`), `verify_depth`, `ca_file`, `ca_path`, `cert_store`,
@@ -796,9 +808,17 @@ are their spec helpers.
 - `Providers::Azure#azure_base_parts` is a `BaseParts` record whose mode is a
   String ("chat_endpoint", "deployment_base", "openai_v1_base",
   "resource_base"). `azure_deployments` is a `Hash(String, String)?`.
-- Azure AI Speech fast transcription takes one `language:` and one `prompt:`,
-  as every protocol does; candidate locales and more phrases go in
-  `provider_options: {locales: [...], phraseList: {phrases: [...]}}`.
+- Azure AI Speech fast transcription takes one `prompt:`, as every protocol
+  does; more phrases go in `provider_options: {phraseList: {phrases: [...]}}`.
+- `language:` of a transcription is a String or an `Array(String)` of
+  candidates (`Transcription::Language`), sent as each ruby_llm protocol sends
+  it. `Transcription#language` is a `String?`: where MiniMax and Deepgram
+  report no language, it is the one asked for, and nil after several (ruby_llm:
+  the Array).
+- A document to rerank is a String or a `Hash(String, JSON::Any)`
+  (`Rerank::Document`); `CrystalLLM.rerank` converts other Hashes and
+  NamedTuples, and raises ArgumentError for anything else, on every provider.
+  `Rerank::Result#document` is that union, and `#text` its `String?` half.
 - Azure's Cohere protocol keeps the batch operations of `Protocols::Cohere`
   (Crystal cannot undefine them): they raise as on a protocol without
   batches, and `batches?` is false.

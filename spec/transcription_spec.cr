@@ -176,6 +176,12 @@ describe CrystalLLM::Transcription do
       transcription.text.should eq("Ruby is the best language.")
       requests.first.body.should match(/name="languages\[\]"\r\n(?:[^\r\n]+\r\n)*\r\nen\r\n/)
       requests.first.body.should_not contain(%(name="language"))
+
+      context = CrystalLLM.context { |config| config.openai_api_base = "#{base}/v1" }
+      context.transcribe(IO::Memory.new("audio"), model: "gpt-transcribe", provider: :openai, language: %w[en fr],
+        assume_model_exists: true)
+
+      requests.last.body.scan(/name="languages\[\]"\r\n(?:[^\r\n]+\r\n)*\r\n(\w+)\r\n/).map(&.[1]).should eq(%w[en fr])
     end
   end
 end

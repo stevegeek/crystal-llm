@@ -436,6 +436,13 @@ describe CrystalLLM::TestHelper do
       ranked.results.map(&.index).should eq([1, 2])
     end
 
+    it "returns JSON documents as they were given" do
+      Helpers.stub_rerank [0.1, 0.9]
+
+      rerank([{"title" => "Paris"}, {"title" => "Ruby"}]).results.first.document
+        .should eq({"title" => JSON::Any.new("Ruby")})
+    end
+
     it "refuses scores that do not match the documents" do
       Helpers.stub_rerank [0.1]
 

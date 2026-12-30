@@ -411,7 +411,7 @@ module CrystalLLM
   #     rerank = CrystalLLM.rerank("what is crystal", docs,
   #       model: "voyageai/rerank-2.5-lite", provider: :openrouter)
   #     rerank.results.first.document
-  def self.rerank(query : String, documents : Array(String), **options) : Rerank
+  def self.rerank(query : String, documents : Array, **options) : Rerank
     Rerank.rerank(query, documents, **options)
   end
 

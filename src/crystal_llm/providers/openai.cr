@@ -53,7 +53,7 @@ module CrystalLLM
       end
 
       # :nodoc:
-      def rerank(query : String, documents : Array(String), *, model : Model?, top_n : Int32? = nil,
+      def rerank(query : String, documents : CrystalLLM::Rerank::Documents, *, model : Model?, top_n : Int32? = nil,
                  provider_options : Protocol::Payload = Protocol::Payload.new) : CrystalLLM::Rerank
         return super unless openai_hosted?
 

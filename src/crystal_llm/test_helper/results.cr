@@ -90,7 +90,7 @@ module CrystalLLM
         Moderation.new(id: "modr-#{Random::Secure.hex(4)}", model: model, results: results)
       end
 
-      def self.rerank(scores : Array(Float64), documents : Array(String), *, model : String?,
+      def self.rerank(scores : Array(Float64), documents : CrystalLLM::Rerank::Documents, *, model : String?,
                       top_n : Int32? = nil) : Rerank
         unless scores.size == documents.size
           raise ArgumentError.new("stub_rerank has #{scores.size} scores for #{documents.size} documents")

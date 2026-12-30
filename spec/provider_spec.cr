@@ -114,7 +114,8 @@ class ProviderSpecOps < CrystalLLM::Protocol
     json(timestamps: timestamps.to_s, granularity: "segment", streaming: streaming)
   end
 
-  def transcribe(audio_file : FileSource, *, model : String?, language : String?, format : String? = nil,
+  def transcribe(audio_file : FileSource, *, model : String?, language : CrystalLLM::Transcription::Language?,
+                 format : String? = nil,
                  speaker_names : Array(String)? = nil, speaker_references = nil,
                  provider_options : Payload = Payload.new, prompt : String? = nil,
                  temperature : Float64? = nil,
@@ -133,7 +134,7 @@ class ProviderSpecOps < CrystalLLM::Protocol
     CrystalLLM::OCR.new(pages: nil, model: model)
   end
 
-  def rerank(query : String, documents : Array(String), *, model : String?, top_n : Int32? = nil,
+  def rerank(query : String, documents : CrystalLLM::Rerank::Documents, *, model : String?, top_n : Int32? = nil,
              provider_options : Payload = Payload.new) : CrystalLLM::Rerank
     ProviderSpecLog.record(self, "rerank", query: query, documents: documents, model: model, top_n: top_n,
       provider_options: provider_options)

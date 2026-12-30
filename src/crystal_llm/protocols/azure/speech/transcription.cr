@@ -10,10 +10,11 @@ module CrystalLLM
         # becomes a phrase list, and asking for speakers turns on
         # diarization.
         #
-        # Divergence from ruby_llm: `language:` is one locale and `prompt:`
-        # one phrase, as on every protocol. A list of candidate languages for
-        # Azure to identify the spoken one from goes in
-        # `provider_options: {locales: [...]}`, and several phrases in
+        # Several languages are candidates for Azure to identify the spoken
+        # one from.
+        #
+        # Divergence from ruby_llm: `prompt:` is one phrase, as on every
+        # protocol. Several go in
         # `provider_options: {phraseList: {phrases: [...]}}`.
         module Transcription
           # Azure masks profanity unless told otherwise. Turned off so the
@@ -39,7 +40,7 @@ module CrystalLLM
           end
 
           def render_transcription_payload(file_part : Transport::Multipart::FilePart, *, model : String?,
-                                           language : String?, format : String? = nil,
+                                           language : CrystalLLM::Transcription::Language?, format : String? = nil,
                                            speaker_names : Array(String)? = nil,
                                            speaker_references : Array(Attachment)? = nil,
                                            provider_options : Payload = Payload.new, prompt : String? = nil,
@@ -51,17 +52,19 @@ module CrystalLLM
             form
           end
 
-          def render_transcription_definition(*, language : String? = nil, speaker_names : Array(String)? = nil,
+          def render_transcription_definition(*, language : CrystalLLM::Transcription::Language? = nil,
+                                              speaker_names : Array(String)? = nil,
                                               prompt : String? = nil,
                                               provider_options : Payload = Payload.new) : Payload
             definition = DEFAULT_DEFINITION.dup
-            definition["locales"] = json_value([language]) if language
+            definition["locales"] = json_value(CrystalLLM::Transcription.languages(language)) if language
             definition["diarization"] = json_value({enabled: true}) if speaker_names
             definition["phraseList"] = json_value({phrases: [prompt]}) if prompt
             Support::Utils.deep_merge(definition, provider_options)
           end
 
-          def transcribe(audio_file : FileSource, *, model : String?, language : String?, format : String? = nil,
+          def transcribe(audio_file : FileSource, *, model : String?, language : CrystalLLM::Transcription::Language?,
+                         format : String? = nil,
                          speaker_names : Array(String)? = nil, speaker_references = nil,
                          provider_options : Payload = Payload.new, prompt : String? = nil,
                          temperature : Float64? = nil,

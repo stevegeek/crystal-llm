@@ -32,10 +32,11 @@ module CrystalLLM
           completion_url
         end
 
-        def render_transcription_payload(attachment : Attachment, *, model : String?, language : String?,
+        def render_transcription_payload(attachment : Attachment, *, model : String?,
+                                         language : CrystalLLM::Transcription::Language?,
                                          speaker_names : Array(String)?, provider_options : Payload,
                                          prompt : String?) : Payload
-          config = compact(json(language_codes: language.try { |code| [code] },
+          config = compact(json(language_codes: CrystalLLM::Transcription.languages(language),
             custom_vocabulary: prompt.try { |word| [word] }))
           config["mode"] = json_value({type: "verbatim", diarization_mode: "speaker"}) if speaker_names
           payload = json(model: model, store: false,

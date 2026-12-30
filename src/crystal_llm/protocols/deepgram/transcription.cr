@@ -36,7 +36,8 @@ module CrystalLLM
           operation == "transcribe" ? %w[format temperature speaker_references named_speakers] : super
         end
 
-        def transcribe(audio_file : FileSource, *, model : String?, language : String?, format : String? = nil,
+        def transcribe(audio_file : FileSource, *, model : String?, language : CrystalLLM::Transcription::Language?,
+                       format : String? = nil,
                        speaker_names : Array(String)? = nil, speaker_references = nil,
                        provider_options : Payload = Payload.new, prompt : String? = nil,
                        temperature : Float64? = nil,
@@ -58,14 +59,15 @@ module CrystalLLM
           end
         end
 
-        def transcription_url(*, model : String?, language : String? = nil, speaker_names : Array(String)? = nil,
+        def transcription_url(*, model : String?, language : CrystalLLM::Transcription::Language? = nil,
+                              speaker_names : Array(String)? = nil,
                               provider_options : Payload = Payload.new, prompt : String? = nil) : String
           params = transcription_params(model: model, language: language, speaker_names: speaker_names,
             provider_options: provider_options, prompt: prompt)
           "v1/listen?#{encode_query(params)}"
         end
 
-        def transcription_params(*, model : String?, language : String? = nil,
+        def transcription_params(*, model : String?, language : CrystalLLM::Transcription::Language? = nil,
                                  speaker_names : Array(String)? = nil, provider_options : Payload = Payload.new,
                                  prompt : String? = nil) : Payload
           params = json(model: model, language: language).merge(DEFAULT_PARAMS)
@@ -82,7 +84,7 @@ module CrystalLLM
         end
 
         def parse_transcription_response(response : Transport::Response, *, model : String?,
-                                         language : String? = nil) : CrystalLLM::Transcription
+                                         language : CrystalLLM::Transcription::Language? = nil) : CrystalLLM::Transcription
           data = response.body
           channel = Support::JSONValue.dig?(data, "results", "channels", 0)
           alternative = Support::JSONValue.dig?(channel, "alternatives", 0)
@@ -93,7 +95,8 @@ module CrystalLLM
             text: Support::JSONValue.string?(Support::JSONValue.dig?(alternative, "transcript")),
             model: model,
             language: Support::JSONValue.string?(
-              Support::JSONValue.presence(Support::JSONValue.dig?(channel, "detected_language"))) || language,
+              Support::JSONValue.presence(Support::JSONValue.dig?(channel, "detected_language"))) ||
+                      CrystalLLM::Transcription.known_language(language),
             duration: duration,
             audio_seconds: duration,
             segments: Support::JSONValue.presence(Support::JSONValue.dig?(data, "results", "utterances")),

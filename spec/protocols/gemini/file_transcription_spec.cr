@@ -22,7 +22,7 @@ private def interactions(provider = InteractionsSpec.provider) : InteractionsSpe
   InteractionsSpec.protocol(provider, InteractionsSpec.model(MODEL))
 end
 
-private def render(attachment : CrystalLLM::Attachment, *, language : String? = nil,
+private def render(attachment : CrystalLLM::Attachment, *, language : CrystalLLM::Transcription::Language? = nil,
                    speaker_names : Array(String)? = nil, prompt : String? = nil,
                    provider_options : CrystalLLM::Protocol::Payload = CrystalLLM::Protocol::Payload.new) : JSON::Any
   JSON::Any.new(interactions.render_transcription_payload(attachment, model: MODEL, language: language,
@@ -172,6 +172,15 @@ describe CrystalLLM::Protocols::Gemini::FileTranscription do
         }},
       }.to_json))
     end
+  end
+
+  it "renders candidate languages for both APIs" do
+    payload = render(InteractionsSpec.wav, language: %w[en-US it-IT])
+    payload["generation_config"]["transcription_config"]["language_codes"].should eq(j(%(["en-US", "it-IT"])))
+
+    payload = JSON::Any.new(transcription.render_transcription_payload(InteractionsSpec.wav, model: VERTEX_MODEL,
+      language: %w[en-US it-IT], speaker_names: nil, prompt: nil, provider_options: CrystalLLM::Protocol::Payload.new))
+    payload["generationConfig"]["audioTranscriptionConfig"]["languageCodes"].should eq(j(%(["en-US", "it-IT"])))
   end
 
   it "renders Vertex transcription configuration without a generated text prompt" do

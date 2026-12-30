@@ -11,7 +11,8 @@ module CrystalLLM
       # through:
       #
       #     def transcription_url(model : String?) : String
-      #     def render_transcription_payload(attachment : Attachment, *, model : String?, language : String?,
+      #     def render_transcription_payload(attachment : Attachment, *, model : String?,
+      #                                      language : CrystalLLM::Transcription::Language?,
       #                                      speaker_names : Array(String)?, provider_options : Payload,
       #                                      prompt : String?) : Payload
       #     def parse_transcription_response(response : Transport::Response, *,
@@ -28,7 +29,8 @@ module CrystalLLM
           operation == "transcribe" ? ["named_speakers"] : super
         end
 
-        def transcribe(audio_file : FileSource, *, model : String?, language : String?, format : String? = nil,
+        def transcribe(audio_file : FileSource, *, model : String?, language : CrystalLLM::Transcription::Language?,
+                       format : String? = nil,
                        speaker_names : Array(String)? = nil, speaker_references = nil,
                        provider_options : Payload = Payload.new, prompt : String? = nil,
                        temperature : Float64? = nil,

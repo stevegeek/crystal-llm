@@ -195,14 +195,15 @@ module FakeOps
     end
 
     def render_transcription_payload(file_part : CrystalLLM::Transport::Multipart::FilePart, *, model : String?,
-                                     language : String?, format : String? = nil,
+                                     language : CrystalLLM::Transcription::Language?, format : String? = nil,
                                      speaker_names : Array(String)? = nil,
                                      speaker_references : Array(CrystalLLM::Attachment)? = nil,
                                      provider_options : Payload = Payload.new, prompt : String? = nil,
                                      temperature : Float64? = nil) : Body
       form = CrystalLLM::Transport::Multipart::Form.new
       form["file"] = file_part
-      {"model" => model, "language" => language, "response_format" => format, "prompt" => prompt,
+      {"model" => model, "language" => CrystalLLM::Transcription.language_field(language),
+       "response_format" => format, "prompt" => prompt,
        "temperature" => temperature.try(&.to_s), "speakers" => speaker_names.try(&.join(",")),
        "references" => speaker_references.try(&.map(&.filename).join(","))}.each do |name, value|
         form[name] = value if value
@@ -262,7 +263,8 @@ module FakeOps
         usage: body["usage"]?, raw: body)
     end
 
-    def render_rerank_payload(query : String, documents : Array(String), *, model : String?, top_n : Int32? = nil,
+    def render_rerank_payload(query : String, documents : CrystalLLM::Rerank::Documents, *,
+                              model : String?, top_n : Int32? = nil,
                               provider_options : Payload = Payload.new) : Payload
       compact(json(model: model, query: query, documents: documents, top_n: top_n)).merge(provider_options)
     end
@@ -272,7 +274,7 @@ module FakeOps
     end
 
     def parse_rerank_response(response : CrystalLLM::Transport::Response, *, model : String?,
-                              documents : Array(String) = [] of String) : CrystalLLM::Rerank
+                              documents : CrystalLLM::Rerank::Documents = [] of String) : CrystalLLM::Rerank
       body = response.body
       results = body["results"].as_a.map do |result|
         index = result["index"].as_i

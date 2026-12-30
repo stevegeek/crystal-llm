@@ -6,7 +6,8 @@ module CrystalLLM
     module OpenRouter
       # :nodoc:
       module Transcription
-        def transcribe(audio_file : Protocol::FileSource, *, model : String?, language : String?,
+        def transcribe(audio_file : Protocol::FileSource, *, model : String?,
+                       language : CrystalLLM::Transcription::Language?,
                        format : String? = nil, speaker_names : Array(String)? = nil, speaker_references = nil,
                        provider_options : Protocol::Payload = Protocol::Payload.new, prompt : String? = nil,
                        temperature : Float64? = nil,
