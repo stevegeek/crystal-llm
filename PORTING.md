@@ -311,8 +311,8 @@ code.
 - **The first subclass of a class in `Instrumentation::Value`.** The union
   names a class differently once it has a subclass, so a first subclass
   declared after the union was resolved is a compile error in `Hash`
-  (`@entries` again). `Chat`, which applications subclass, therefore has an
-  unused subclass in `chat.cr`.
+  (`@entries` again). `Chat` and `Model`, which applications may
+  subclass, therefore each have an unused subclass in their own file.
 - **A `->` literal that always raises, passed as a recorder.** Its type is
   `Proc(Message, NoReturn)`, and passed through several methods that take
   `Proc(Message, Nil)?` it was never called in larger builds, with no error.

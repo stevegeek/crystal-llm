@@ -407,4 +407,9 @@ module CrystalLLM
       {id: id, provider: provider, name: name}
     end
   end
+
+  # A subclass nothing uses, for the reason `SubclassedChat` in chat.cr gives:
+  # an application's (or a spec's) subclass is then never the first.
+  private class SubclassedModel < Model
+  end
 end
