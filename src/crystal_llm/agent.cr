@@ -68,6 +68,10 @@ module CrystalLLM
   #   compile errors where the declaration shows them (a block where none
   #   is taken, a callback with both a method name and a block, an unknown
   #   option); values are checked when they are declared, as upstream.
+  # - ruby_llm applies the `context` declaration while `create` builds the
+  #   record, so the record's own creation hooks see it. Here `create` runs
+  #   the class's `create` first, and applies the context with the rest of
+  #   the configuration, once the record is saved.
   # - Every Crystal class has a name, so ruby_llm's anonymous-agent cases
   #   (no conventional prompt, `to_tool` refused) do not arise.
   class Agent

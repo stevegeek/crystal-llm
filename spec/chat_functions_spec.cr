@@ -359,7 +359,7 @@ describe CrystalLLM::Chat do
       payload = ChatFunctionsSpec.openai_chat("gpt-5.4").with_temperature(0.2).render
 
       payload["temperature"].should eq(0.2)
-      payload["include"].should eq(["reasoning.encrypted_content"])
+      payload["store"].should eq(false)
     end
 
     it "sends the temperature you set even when the registry marks the model as rejecting it" do

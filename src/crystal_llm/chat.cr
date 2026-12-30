@@ -4613,6 +4613,9 @@ module CrystalLLM
       Proc(Progress, Nil).new { |progress| run_callbacks { callbacks.each(&.call(tool_call, progress)) } }
     end
 
+    # The mcp area adds its rescue of an MCP task's error here
+    # (ruby_llm: `rescue MCP::TaskError`), which pauses a call whose task is
+    # still alive.
     private def invoke_tool(tool : Tool, tool_call : ToolCall, arguments : Hash(String, JSON::Any)) : ToolOutcome
       input = tool_call_input(tool_call)
       result = Tool.asking(tool, input) do

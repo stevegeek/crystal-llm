@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/agent_mcp_outage_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/agent_mcp_outage_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm stubs `provider.complete`; here the chat runs on the scripted
 # provider, whose record of calls shows it was never asked. The server that
 # is down is an MCP class whose transport raises a 503 MCP::Error for

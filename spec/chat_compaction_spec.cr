@@ -92,7 +92,7 @@ describe CrystalLLM::Chat do
     it "names the portable options when given one it does not have" do
       chat = ChatCompactionSpec.anthropic_chat
 
-      expect_raises(ArgumentError, /:at, :instructions, :pause_after.*:compact_threshold/m) do
+      expect_raises(ArgumentError, /:at, :instructions, :pause_after, :model.*:compact_threshold/m) do
         chat.with_compaction(compact_threshold: 50_000)
       end
     end
@@ -281,10 +281,10 @@ describe CrystalLLM::Chat do
     end
 
     it "keeps betas another feature already asked for" do
-      headers = ChatCompactionSpec.anthropic.apply_compaction_headers({"anthropic-beta" => "mcp-client-2025-11-20"},
+      headers = ChatCompactionSpec.anthropic.apply_compaction_headers({"anthropic-beta" => "mcp-client-2026-11-21"},
         {} of String => JSON::Any)
 
-      headers["anthropic-beta"].should eq("mcp-client-2025-11-20,compact-2026-01-12")
+      headers["anthropic-beta"].should eq("mcp-client-2026-11-21,compact-2026-01-12")
     end
 
     it "asks for the beta once when it is already there" do
