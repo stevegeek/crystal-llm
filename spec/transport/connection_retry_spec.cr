@@ -40,6 +40,69 @@ private def env(method : String = "post") : CrystalLLM::Transport::Env
   TransportSpec.env(method: method)
 end
 
+# Accepts connections, never answers, and yields its port and how many it
+# accepted.
+private def with_silent_server(& : Int32, Array(TCPSocket) ->) : Nil
+  server = TCPServer.new("127.0.0.1", 0)
+  accepted = [] of TCPSocket
+  spawn do
+    while socket = server.accept?
+      accepted << socket
+    end
+  end
+  begin
+    yield server.local_address.port, accepted
+  ensure
+    accepted.each(&.close)
+    server.close
+  end
+end
+
+# Breaks off the TLS handshake of the first *failures* connections, then
+# answers 200, and yields its port and how many connections it accepted.
+private def with_broken_tls_server(failures : Int32, & : Int32, Array(TCPSocket) ->) : Nil
+  fixtures = File.join(__DIR__, "..", "fixtures", "transport")
+  context = OpenSSL::SSL::Context::Server.new
+  context.certificate_chain = File.join(fixtures, "localhost.crt")
+  context.private_key = File.join(fixtures, "localhost.key")
+  server = TCPServer.new("127.0.0.1", 0)
+  accepted = [] of TCPSocket
+  spawn do
+    while socket = server.accept?
+      accepted << socket
+      if accepted.size <= failures
+        socket << "this is not TLS\r\n"
+        socket.close
+        next
+      end
+      tls = OpenSSL::SSL::Socket::Server.new(socket, context)
+      HTTP::Request.from_io(tls)
+      tls << "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+      tls.close
+    end
+  end
+  begin
+    yield server.local_address.port, accepted
+  ensure
+    server.close
+  end
+end
+
+private def tls_connection_to(port : Int32) : Connection
+  config = TransportSpec.config("https://127.0.0.1:#{port}/v1")
+  config.max_retries = 1
+  config.ssl = {verify: false}
+  Connection.new(TransportSpec.provider(config), config)
+end
+
+private def impatient_connection_to(base : String) : Connection
+  config = TransportSpec.config("#{base}/v1")
+  config.max_retries = 1
+  config.request_timeout = 1
+  config.connect_timeout = 0.2
+  Connection.new(TransportSpec.provider(config), config)
+end
+
 describe CrystalLLM::Transport::Connection do
   describe "retry policy" do
     it "retries POST requests for transient failures" do
@@ -173,6 +236,17 @@ describe CrystalLLM::Transport::Connection do
         TransportSpec.delays.should be_empty
       end
 
+      it "leaves a timeout to the fallback" do
+        with_silent_server do |port, accepted|
+          expect_raises(CrystalLLM::ConnectionError) do
+            Connection.with_fallback_ready(->(_error : CrystalLLM::Error) { true }) do
+              impatient_connection_to("http://127.0.0.1:#{port}").post("chat/completions", JSON.parse("{}"))
+            end
+          end
+          accepted.size.should eq(1)
+        end
+      end
+
       it "restores the previous fallback when the block returns" do
         Connection.with_fallback_ready(->(_error : CrystalLLM::Error) { true }) { nil }
 
@@ -257,6 +331,49 @@ describe CrystalLLM::Transport::Connection do
       TransportSpec.delays.size.should eq(1)
     end
 
+    it "retries a chat completion whose TLS connection fails" do
+      with_broken_tls_server(1) do |port, accepted|
+        tls_connection_to(port).post("chat/completions", JSON.parse("{}")).status.should eq(200)
+        accepted.size.should eq(2)
+      end
+    end
+
+    it "raises a ConnectionError after retrying a TLS failure" do
+      with_broken_tls_server(9) do |port, accepted|
+        error = expect_raises(CrystalLLM::ConnectionError) do
+          tls_connection_to(port).post("chat/completions", JSON.parse("{}"))
+        end
+        error.cause.should be_a(OpenSSL::SSL::Error)
+        error.provider.should eq("transport")
+        error.timeout?.should be_false
+        accepted.size.should eq(2)
+      end
+    end
+
+    it "raises a ConnectionError after retrying a read timeout" do
+      with_silent_server do |port, accepted|
+        error = expect_raises(CrystalLLM::ConnectionError) do
+          impatient_connection_to("http://127.0.0.1:#{port}").post("chat/completions", JSON.parse("{}"))
+        end
+        error.cause.should be_a(IO::TimeoutError)
+        error.provider.should eq("transport")
+        error.timeout?.should be_true
+        accepted.size.should eq(2)
+      end
+    end
+
+    it "raises a ConnectionError after retrying a connection that never opens" do
+      with_silent_server do |port, accepted|
+        error = expect_raises(CrystalLLM::ConnectionError) do
+          impatient_connection_to("https://127.0.0.1:#{port}").post("chat/completions", JSON.parse("{}"))
+        end
+        error.cause.should be_a(CrystalLLM::Transport::OpenTimeoutError)
+        error.provider.should eq("transport")
+        error.timeout?.should be_true
+        accepted.size.should eq(2)
+      end
+    end
+
     [429, 500, 503, 529].each do |status|
       it "honors millisecond retry delays for HTTP #{status}" do
         TransportSpec.with_server(failing_once(status, {"retry-after-ms" => "1500"})) do |base, requests|
@@ -337,6 +454,26 @@ describe CrystalLLM::Transport::Connection do
         connection_to(base, max_retries: 3).post("batches", JSON.parse("{}"), idempotent: false)
       end
       TransportSpec.delays.should be_empty
+    end
+  end
+
+  describe "a batch whose first submission fails" do
+    it "is submitted once when the attempt times out" do
+      with_silent_server do |port, accepted|
+        expect_raises(CrystalLLM::ConnectionError) do
+          impatient_connection_to("http://127.0.0.1:#{port}").post("batches", JSON.parse("{}"), idempotent: false)
+        end
+        accepted.size.should eq(1)
+      end
+    end
+
+    it "is submitted once when the attempt fails with a TLS error" do
+      with_broken_tls_server(1) do |port, accepted|
+        expect_raises(CrystalLLM::ConnectionError) do
+          tls_connection_to(port).post("batches", JSON.parse("{}"), idempotent: false)
+        end
+        accepted.size.should eq(1)
+      end
     end
   end
 

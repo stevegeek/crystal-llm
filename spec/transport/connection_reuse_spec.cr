@@ -190,5 +190,92 @@ describe CrystalLLM::Transport::Connection do
         server.close
       end
     end
+
+    it "keep the responses of many fibers apart, streamed or not" do
+      handler = ->(context : HTTP::Server::Context, _count : Int32) do
+        sleep rand(5).milliseconds
+        body = JSON.parse(context.request.body.not_nil!.gets_to_end)
+        if input = body["input"]?
+          TransportSpec.json(context, 200, {data:  [{embedding: [input.as_s.size.to_f]}],
+                                            usage: {prompt_tokens: input.as_s.size, total_tokens: input.as_s.size}}.to_json)
+        else
+          content = body["messages"].as_a.last["content"]
+          context.response.content_type = "text/event-stream"
+          context.response.print("data: #{{choices: [{delta: {content: content}}]}.to_json}\n\ndata: [DONE]\n\n")
+        end
+      end
+      server = HTTP::Server.new { |context| handler.call(context, 0) }
+      address = server.bind_tcp("127.0.0.1", 0)
+      spawn { server.listen }
+      begin
+        CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
+        CrystalLLM.config.openai_api_key = "test"
+        CrystalLLM.config.openai_api_base = "http://127.0.0.1:#{address.port}/v1"
+        results = Channel({Int32, String | Exception}).new(20)
+        20.times do |index|
+          spawn do
+            text = "fiber #{index}"
+            answer = if index.odd?
+                       CrystalLLM.embed(text, model: "text-embedding-3-small").tokens.input.to_s
+                     else
+                       chunks = [] of String
+                       CrystalLLM.chat(model: "gpt-5.4", protocol: :chat_completions).ask(text) do |chunk|
+                         chunk.content.try { |content| chunks << content }
+                       end
+                       chunks.join
+                     end
+            results.send({index, answer})
+          rescue error
+            results.send({index, error})
+          end
+        end
+
+        answers = Array.new(20) { results.receive }.to_h
+        20.times do |index|
+          answers[index].should eq(index.odd? ? "fiber #{index}".size.to_s : "fiber #{index}")
+        end
+      ensure
+        server.close
+      end
+    end
+
+    it "stream to their own handlers while they are in flight together" do
+      arrived = Channel(Nil).new(2)
+      release = Channel(Nil).new(2)
+      server = HTTP::Server.new do |context|
+        body = context.request.body.not_nil!.gets_to_end
+        arrived.send(nil)
+        release.receive
+        context.response.content_type = "text/event-stream"
+        context.response.print("data: #{body}\n\n")
+      end
+      address = server.bind_tcp("127.0.0.1", 0)
+      spawn { server.listen }
+      begin
+        config = TransportSpec.config("http://127.0.0.1:#{address.port}/v1")
+        connection = Connection.new(SpecTransportProvider.new(config), config)
+        results = Channel({String, String}).new(2)
+        %w[alpha beta].each do |name|
+          spawn do
+            received = [] of String
+            connection.post("embeddings", JSON.parse({name: name}.to_json), stream: true) do |request|
+              request.options.on_data = ->(chunk : Bytes, _bytes : Int64, _env : CrystalLLM::Transport::Env) do
+                received << String.new(chunk)
+                nil
+              end
+            end
+            results.send({name, received.join})
+          end
+        end
+        2.times { arrived.receive }
+        2.times { release.send(nil) }
+
+        Array.new(2) { results.receive }.to_h.should eq({
+          "alpha" => %(data: {"name":"alpha"}\n\n), "beta" => %(data: {"name":"beta"}\n\n),
+        })
+      ensure
+        server.close
+      end
+    end
   end
 end

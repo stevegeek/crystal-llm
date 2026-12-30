@@ -126,6 +126,19 @@ describe CrystalLLM::Transport::Connection do
       end
     end
 
+    # Crystal cannot time a regular expression; its engine gives up at a match
+    # limit, which this pattern sets as low as it goes.
+    it "keeps the response when a log filter gives up" do
+      io = IO::Memory.new
+      filters = [{Regex.new("(*LIMIT_MATCH=1)(x+x+)+y|x"), "z"}]
+      formatter = CrystalLLM::Transport::LogFormatter.new(logger_to(io), bodies: true, filters: filters)
+
+      formatter.response(CrystalLLM::Transport::Env.new("get", URI.parse("http://127.0.0.1/"), status: 200, body: "xxxxxx"))
+
+      io.to_s.should contain("[NOT LOGGED: FILTER TIMED OUT]")
+      io.to_s.should_not contain("xxxxxx")
+    end
+
     it "logs a failure and the body the provider sent with it" do
       io = IO::Memory.new
       TransportSpec.with_server(echoing(%({"error":{"message":"no such model"}}), 400)) do |base, _requests|

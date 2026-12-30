@@ -125,6 +125,15 @@ describe CrystalLLM::Transport::Connection do
       end
     end
 
+    it "drops the key from an error the library raises for a malformed answer" do
+      malformed = ->(context : HTTP::Server::Context, _count : Int32) { TransportSpec.json(context, 200, "{") }
+      TransportSpec.with_server(malformed) do |base, _requests|
+        error = expect_raises(CrystalLLM::Error) { transport(base).get("models") }
+
+        error.response.not_nil!.env.request_headers.should be_empty
+      end
+    end
+
     it "raises an error whose response keeps no request when the provider refuses it" do
       TransportSpec.with_server(answering(401)) do |base, _requests|
         error = expect_raises(CrystalLLM::UnauthorizedError) do

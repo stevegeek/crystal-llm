@@ -88,6 +88,21 @@ describe CrystalLLM::Transport::WebsocketConnection do
     end
   end
 
+  it "connects to an IPv6 address without its URL brackets" do
+    server = HTTP::Server.new([HTTP::WebSocketHandler.new { |socket, _| socket.on_message { |text| socket.send(text) } }])
+    address = server.bind_tcp("::1", 0)
+    spawn { server.listen }
+    begin
+      WebsocketConnection.open("ws://[::1]:#{address.port}/", headers: NO_HEADERS,
+        config: CrystalLLM::Configuration.new) do |connection|
+        connection.send_text("Hello")
+        connection.read.should eq("Hello")
+      end
+    ensure
+      server.close
+    end
+  end
+
   it "performs a real WebSocket handshake and exchanges frames" do
     with_server do |url, _seen|
       WebsocketConnection.open(url, headers: NO_HEADERS, config: CrystalLLM::Configuration.new) do |connection|
@@ -220,6 +235,25 @@ describe CrystalLLM::Transport::WebsocketConnection do
         end
       end
       received.should eq(["the last transcript"])
+    end
+  end
+
+  it "delivers a queued message when answering the close frame fails" do
+    serve = ->(socket : TCPSocket) do
+      accept_handshake(socket)
+      socket.write(frame(1, "the last transcript".to_slice))
+      socket.write(frame(8, Bytes[0x03, 0xE8]))
+      socket.flush
+      socket.gets_to_end rescue nil
+      nil
+    end
+    with_tcp_server(serve) do |port|
+      WebsocketConnection.open("ws://127.0.0.1:#{port}", headers: NO_HEADERS,
+        config: CrystalLLM::Configuration.new) do |connection|
+        # Every write from here on fails with EPIPE.
+        connection.@socket.as(TCPSocket).close_write
+        connection.read(timeout: 1).should eq("the last transcript")
+      end
     end
   end
 

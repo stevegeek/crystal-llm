@@ -1,6 +1,7 @@
 # ported from spec/ruby_llm/transport/event_stream_parser_spec.rb @ ruby_llm 2.3.0.
-# The comparison with the event_stream_parser gem over recorded streams is
-# not ported: there is no such reference parser in Crystal.
+# ruby_llm compares the recorded streams with the event_stream_parser gem;
+# Crystal has no such reference parser, so each is compared with the data of
+# its lines, read without a parser.
 #
 # The cases follow "Interpreting an event stream" in the HTML standard:
 # https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation
@@ -122,6 +123,36 @@ describe CrystalLLM::Transport::EventStreamParser do
       parse(bytewise(stream)).should eq(events)
       20.times { parse(split_at_random(stream, random)).should eq(events) }
     end
+  end
+
+  it "reads every recorded stream, however it is split" do
+    random = Random.new(2026)
+    files = Dir.glob(File.join(__DIR__, "..", "fixtures", "cassettes", "chat", "*.json"))
+    streams = files.flat_map do |file|
+      entries = JSON.parse(File.read(file)).as_a? || [] of JSON::Any
+      entries.compact_map do |entry|
+        type = entry["content_type"]?.try(&.as_s?)
+        entry["body"]?.try(&.as_s?) if type && type.starts_with?("text/event-stream")
+      end
+    end
+
+    streams.each do |stream|
+      bytes = stream.to_slice
+      whole = parse(bytes)
+      blocks = stream.gsub("\r\n", "\n").split("\n\n")
+      blocks.pop # What no blank line ends is not an event.
+      expected = blocks.compact_map do |block|
+        lines = block.lines.select(&.starts_with?("data:")).map(&.lchop("data:").lchop(' '))
+        lines.join('\n') unless lines.empty?
+      end
+      whole.map(&.[1]).should eq(expected)
+
+      pieces = (0...bytes.size).step(64).map { |from| bytes[from, {64, bytes.size - from}.min] }.to_a
+      parse(pieces).should eq(whole)
+      parse(split_at_random(bytes, random)).should eq(whole)
+      parse(bytewise(bytes)).should eq(whole) if bytes.size < 8192
+    end
+    streams.size.should be > 40
   end
 
   it "keeps a CRLF split across pieces as one line break" do
