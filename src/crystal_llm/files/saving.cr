@@ -7,7 +7,7 @@ module CrystalLLM
     # :nodoc:
     module Saving
       def save(path : String | Path) : String | Path
-        File.write(File.expand_path(path.to_s), to_blob)
+        File.write(File.expand_path(path.to_s, home: true), to_blob)
         path
       end
     end

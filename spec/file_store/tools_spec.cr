@@ -7,8 +7,8 @@
 # empty query and a regular expression that runs too long" searches a line
 # that runs PCRE2 into its match limit where ruby_llm stubs a timeout. The
 # "shows the lines it scanned in the file when time runs out" runs a
-# `Search::Run` subclass whose clock runs out. The examples for JRuby's
-# IOError are not ported. The
+# `Search::Run` subclass whose clock runs out. The example for JRuby's
+# IOError is not ported. The
 # fixture `ruby.mp3` is a few bytes named `song.mp3`: only its name matters.
 
 require "../spec_helper"
@@ -480,6 +480,13 @@ describe CrystalLLM::FileStore::Tools do
 
       expect_raises(File::Error) { F.call(chat, "edit_file", path: "plan.md", old_text: "one", new_text: "two") }
       F.files(chat).read("plan.md").should eq("two")
+    end
+
+    it "raises any other IO::Error from a write" do
+      store = F::Store.new
+      store.on_write = ->(_path : String, _content : String | IO) { raise IO::Error.new("closed stream"); nil.as(CrystalLLM::StoredFile?) }
+
+      expect_raises(IO::Error, "closed stream") { F.call(F.chat(store), "write_file", path: "notes.md", content: "x") }
     end
 
     it "skips the after_file_write callback when the write fails" do

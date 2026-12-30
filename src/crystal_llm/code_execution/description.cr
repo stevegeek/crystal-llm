@@ -51,7 +51,7 @@ module CrystalLLM
         directory = runner.directory
         return unless directory
 
-        "Code starts in #{File.expand_path(directory)}, not in the run directory: read the conversation's files " \
+        "Code starts in #{File.expand_path(directory, home: true)}, not in the run directory: read the conversation's files " \
         "and write files to return under $#{RUN_DIR}."
       end
 
@@ -74,11 +74,11 @@ module CrystalLLM
       end
 
       private def directory_sentence(runner : Sandbox::Runner) : String?
-        runner.directory.try { |directory| "Starts in #{File.expand_path(directory)}." }
+        runner.directory.try { |directory| "Starts in #{File.expand_path(directory, home: true)}." }
       end
 
       private def paths_sentence(label : String, paths : Array(String)?) : String?
-        paths = (paths || [] of String).map { |path| File.expand_path(path) }
+        paths = (paths || [] of String).map { |path| File.expand_path(path, home: true) }
         "#{label} #{paths.join(", ")}." if paths.any?
       end
 

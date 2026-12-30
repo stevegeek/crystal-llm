@@ -152,7 +152,7 @@ module CrystalLLM
             end
             nil
           rescue error : FileStoreFullError | IO::Error
-            raise error if changed.empty?
+            raise error if changed.empty? || (error.is_a?(IO::Error) && error.os_error.nil?)
 
             reason = error.is_a?(IO::Error) ? Base.system_message(error) : error.message
             JSON::Any.new({"error" => JSON::Any.new("#{reason} These files already changed: #{changed.join(", ")}.")})

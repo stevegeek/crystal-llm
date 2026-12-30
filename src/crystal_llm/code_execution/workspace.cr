@@ -303,7 +303,7 @@ module CrystalLLM
 
       private def place_all(mounts : Hash(String, String), into : String) : Array(String)
         mounts.compact_map do |name, path|
-          target = File.expand_path(path)
+          target = File.expand_path(path, home: true)
           link = File.join(into, self.class.mount_path(name))
           next target if into == directory ? place(link, target) : place_in_store(link, target, into)
 

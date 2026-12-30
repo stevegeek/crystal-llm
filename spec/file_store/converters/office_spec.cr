@@ -1,7 +1,7 @@
 # ported from spec/ruby_llm/file_store/converters/office_spec.rb @ ruby_llm 2.3.0
 # Where ruby_llm stubs MAX_SIZE, the spec lowers `Office.max_size`.
-# Not ported: "never raises out of FileStore#text, whatever goes wrong
-# inside it", which stubs `Zip.new` to raise. "reads unclosed tags in linear
+# "never raises out of FileStore#text, whatever goes wrong inside it"
+# reopens `Zip` to raise. "reads unclosed tags in linear
 # time" runs without Ruby's `Regexp.timeout`, which has no counterpart: the
 # scanner uses no regular expression across tags. ruby_llm stubs an inflater
 # that never reports the end of its stream; the spec writes a stream that has
@@ -10,6 +10,15 @@
 require "../../spec_helper"
 require "compress/deflate"
 require "digest/crc32"
+
+class CrystalLLM::FileStore::Converters::Office::Zip
+  class_property? broken = false
+
+  def initialize(bytes : String)
+    previous_def
+    raise ArgumentError.new("broken") if Zip.broken?
+  end
+end
 
 module OfficeSpec
   extend self
@@ -340,6 +349,16 @@ describe CrystalLLM::FileStore::Converters::Office do
     it "refuses a part that inflates past the size it declares" do
       OfficeSpec.docx(paragraph, zip64: true, declared: 5_i64).should be_nil
     end
+  end
+
+  it "never raises out of FileStore#text, whatever goes wrong inside it" do
+    store = CrystalLLM::FileStore::Memory.new
+    store.write("a.docx", String.new(OfficeSpec.zip_of({"word/document.xml" => "<w:p><w:t>x</w:t></w:p>"})))
+    CrystalLLM::FileStore::Converters::Office::Zip.broken = true
+
+    store.text("a.docx").should be_nil
+  ensure
+    CrystalLLM::FileStore::Converters::Office::Zip.broken = false
   end
 
   it "finds parts through a relationship id under any prefix, in either quote" do

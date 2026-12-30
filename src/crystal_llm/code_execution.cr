@@ -504,7 +504,7 @@ module CrystalLLM
       setting = @mounts
       mounts = setting.is_a?(Proc) ? setting.call : setting
       self.class.mount_paths(mounts).transform_values do |directory|
-        directory = File.expand_path(directory)
+        directory = File.expand_path(directory, home: true)
         raise ArgumentError.new("#{directory} is not a directory") unless File.directory?(directory)
 
         File.realpath(directory)

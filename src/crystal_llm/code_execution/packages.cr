@@ -63,12 +63,12 @@ module CrystalLLM
                      gem_home : String? = nil, virtualenv : String? = nil, node_modules : String? = nil,
                      @node : NodeInstallation? = nil, @installation : RubyInstallation = RubyInstallation.current)
         @npm = npm.dup
-        @node_modules = node_modules.try { |path| File.expand_path(path) }
-        @cache_dir = cache_dir.try { |path| File.expand_path(path) }
+        @node_modules = node_modules.try { |path| File.expand_path(path, home: true) }
+        @cache_dir = cache_dir.try { |path| File.expand_path(path, home: true) }
         @gems = gems.dup
         @python = python.dup
-        @gem_home = gem_home.try { |path| File.expand_path(path) }
-        @virtualenv = virtualenv.try { |path| File.expand_path(path) }
+        @gem_home = gem_home.try { |path| File.expand_path(path, home: true) }
+        @virtualenv = virtualenv.try { |path| File.expand_path(path, home: true) }
         @lock = Mutex.new
       end
 

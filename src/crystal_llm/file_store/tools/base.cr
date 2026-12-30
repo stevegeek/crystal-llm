@@ -7,8 +7,9 @@ module CrystalLLM
       # read a file before it changes it.
       #
       # A failure ruby_llm reports from a SystemCallError is an `IO::Error`
-      # here (`File::Error` included), answered with the operating system's
-      # message, which names no path on the host.
+      # that carries an `os_error` here (`File::Error` included), answered with
+      # the operating system's message, which names no path on the host. Any
+      # other `IO::Error` is raised.
       #
       # :nodoc:
       class Base < Tool
@@ -100,6 +101,8 @@ module CrystalLLM
         rescue error : ToolError | FileStoreFullError | ArgumentError
           error_result(error.message)
         rescue error : IO::Error
+          raise error unless error.os_error
+
           error_result(Base.system_message(error))
         end
 

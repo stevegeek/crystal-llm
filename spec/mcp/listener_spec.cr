@@ -211,6 +211,32 @@ describe CrystalLLM::MCP::Listener do
     end
   end
 
+  describe "when a callback outlasts the wait of a stop" do
+    it "waits for it only so long, then both finish" do
+      steps = [] of String
+      release = Channel(Nil).new
+      callback = ->(notification : ListenerSpec::Message) do
+        if ListenerSpec.changed?(notification, "tools")
+          steps << "started"
+          release.receive?
+          steps << "finished"
+        end
+        nil
+      end
+      ListenerSpec.with_listener(ListenerSpec.changing("tools"), callback: callback) do |listener, client|
+        listener.start(ListenerSpec.tools)
+        MCPSpec.eventually { steps.size == 1 }.should be_true
+
+        listener.stop
+        steps.should eq(%w[started])
+
+        release.close
+        MCPSpec.eventually { client.cancelled == [1] }.should be_true
+        steps.should eq(%w[started finished])
+      end
+    end
+  end
+
   describe "when started while a chat follows tool progress" do
     it "reports nothing to that chat" do
       listeners = Channel(Bool).new(10)
@@ -771,6 +797,30 @@ describe CrystalLLM::MCP::Listener do
 
           client.attempts.size.should eq(1)
         end
+      end
+    end
+
+    describe "with a server that ends each subscription" do
+      it "subscribes again, waiting longer each time up to a minute" do
+        delays = [] of Float64
+        script = ListenerSpec::Script.new do |attempt, notify|
+          notify.call(ListenerSpec.acknowledgment)
+          ListenerSpec.hang if attempt == 10
+        end
+
+        log = capture_log do
+          ListenerSpec.with_listener(script) do |listener, client|
+            listener.spec_wait = ->(seconds : Float64) { delays << seconds; nil }
+            listener.start(ListenerSpec.tools)
+            MCPSpec.eventually { client.attempts.size == 10 }.should be_true
+          end
+        end
+
+        delays.size.should eq(9)
+        delays.zip([1, 2, 4, 8, 16, 32, 60, 60, 60]) do |delay, limit|
+          (limit / 2.0..limit.to_f).should contain(delay)
+        end
+        log.scan(/listening again in/).size.should eq(9)
       end
     end
 

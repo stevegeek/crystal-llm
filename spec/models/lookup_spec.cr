@@ -19,6 +19,64 @@ private class SpecDeploymentProvider < CrystalLLM::Provider
   end
 end
 
+# Aliases an example sets, where ruby_llm stubs `Aliases.aliases`.
+class CrystalLLM::Models::Aliases
+  def self.spec_with(aliases : Hash(String, Hash(String, String)), &) : Nil
+    @@aliases = aliases
+    yield
+  ensure
+    reload
+  end
+end
+
+private class LookupSpecStore < CrystalLLM::Models::Registry::Store
+  def initialize(@models : Array(CrystalLLM::Model))
+  end
+
+  def read : Array(CrystalLLM::Model)
+    @models
+  end
+
+  def write(models : CrystalLLM::Models) : Nil
+  end
+end
+
+# A model whose id is slow to read, so a fiber can load other models while an
+# index is built from it.
+private class LookupSpecSlowModel < CrystalLLM::Model
+  getter started = Channel(Nil).new(10)
+  getter resume = Channel(Nil).new
+
+  def id : String
+    @started.send(nil)
+    @resume.receive?
+    super
+  end
+end
+
+# A published catalog without models.
+private class LookupSpecPublished < CrystalLLM::Models::Registry::PublishedSource
+  def fetch(*, etag : String? = nil) : Result
+    Result.new([] of CrystalLLM::Model, nil, false)
+  end
+end
+
+# What fetching every catalog returns, where ruby_llm stubs it.
+class CrystalLLM::Models
+  @@spec_merged : Array(Model)? = nil
+
+  def self.spec_with_merged(models : Array(Model), &) : Nil
+    @@spec_merged = models
+    yield
+  ensure
+    @@spec_merged = nil
+  end
+
+  def self.fetch_merged_models(*, remote_only : Bool = false) : Array(Model)
+    @@spec_merged || previous_def
+  end
+end
+
 private def alias_for(provider : String) : {String, String}
   name, providers = CrystalLLM::Models::Aliases.aliases.find! { |_, map| map.has_key?(provider) && map.size > 1 }
   {name, providers[provider]}
@@ -68,6 +126,43 @@ describe CrystalLLM::Models::Lookup do
       message = %(Unknown model: "nope". If the model exists at the provider, refresh the registry ) +
                 "with `CrystalLLM.models.refresh`."
       expect_raises(CrystalLLM::ModelNotFoundError, message) { CrystalLLM::Models.new([] of CrystalLLM::Model).find("nope") }
+    end
+  end
+
+  describe "a name that is one entry's id and another's alias" do
+    it "keeps exact matches first when provider preferences tie" do
+      name, id = "claude-haiku-4-5", "claude-haiku-4-5-20251001"
+      exact = registry_model(name, "anthropic")
+
+      CrystalLLM::Models.new([registry_model(id, "anthropic"), exact]).find(name).should be(exact)
+    end
+
+    it "falls back to the exact id when the resolved alias belongs to another provider" do
+      name, id = "claude-haiku-4-5", "claude-haiku-4-5-20251001"
+      exact = registry_model(name, "anthropic")
+
+      CrystalLLM::Models.new([registry_model(id, "azure"), exact]).find(name, provider: :anthropic).should be(exact)
+    end
+
+    it "prefers a first-party alias over another provider with the exact id" do
+      name, id = "claude-haiku-4-5", "claude-haiku-4-5-20251001"
+      other = registry_model(name, "vertexai")
+      aliased = registry_model(id, "anthropic")
+      models = CrystalLLM::Models.new([other, aliased])
+
+      models.find(name).should be(aliased)
+      models.find(name, provider: :vertexai).should be(other)
+    end
+
+    it "ignores providers the alias does not name when resolving a bare name" do
+      first_party = registry_model("grok-4.3", "xai")
+      aliased = registry_model("xai/grok-4.3", "vertexai")
+      unrelated = registry_model("xai/grok-4.3", "perplexity")
+
+      CrystalLLM::Models::Aliases.spec_with({"grok-4.3" => {"vertexai" => "xai/grok-4.3"}}) do
+        CrystalLLM::Models.new([unrelated, aliased, first_party]).find("grok-4.3").should be(first_party)
+        CrystalLLM::Models.new([unrelated, aliased]).find("grok-4.3").should be(aliased)
+      end
     end
   end
 
@@ -147,6 +242,70 @@ describe CrystalLLM::Models::Lookup do
       ensure
         File.delete?(path)
       end
+    end
+
+    it "invalidates previous lookups when a store reuses its array" do
+      original = registry_model("gpt-5.6-luna", "openai")
+      replacement = registry_model("gpt-5.6-luna", "openai")
+      stored = [original, registry_model("gpt-4.1", "openai")]
+      CrystalLLM.config.model_registry_store = LookupSpecStore.new(stored)
+      registry = CrystalLLM::Models.new([] of CrystalLLM::Model)
+      registry.load_from_store
+      registry.find("gpt-5.6-luna").should be(original)
+
+      stored.replace([replacement])
+      registry.load_from_store.should be(registry)
+      registry.find("gpt-5.6-luna").should be(replacement)
+      expect_raises(CrystalLLM::ModelNotFoundError) { registry.find("gpt-4.1", provider: :openai) }
+    end
+
+    it "does not reuse an index built before a concurrent reload" do
+      original = LookupSpecSlowModel.new(registry_model("gpt-5.6-luna", "openai").to_h)
+      replacement = registry_model("gpt-5.6-luna", "openai")
+      CrystalLLM.config.model_registry_store = LookupSpecStore.new([replacement])
+      registry = CrystalLLM::Models.new([original.as(CrystalLLM::Model)])
+      found = Channel(CrystalLLM::Model).new(1)
+
+      spawn { found.send(registry.find("gpt-5.6-luna")) }
+      original.started.receive
+      registry.load_from_store
+      registry.find("gpt-5.6-luna").should be(replacement)
+      original.resume.close
+
+      found.receive.should be(original)
+      registry.find("gpt-5.6-luna").should be(replacement)
+    end
+
+    it "finds refreshed entries and unlisted entries retained by the store" do
+      original = registry_model("gpt-5.6-luna", "openai")
+      retired = registry_model("gpt-4.1", "openai")
+      replacement = registry_model("gpt-5.6-luna", "openai")
+      unlisted = registry_model("gpt-4.1", "openai", %({"unlisted_at": "2026-01-01 00:00:00 UTC"}))
+      registry = CrystalLLM::Models.new([original, retired])
+      CrystalLLM.config.model_registry_store = LookupSpecStore.new([replacement, unlisted])
+      registry.find("gpt-5.6-luna").should be(original)
+      registry.find("gpt-4.1").should be(retired)
+
+      CrystalLLM::Models.published_source = LookupSpecPublished.new
+      registry.refresh.should be(registry)
+
+      registry.find("gpt-5.6-luna").should be(replacement)
+      registry.find("gpt-4.1", provider: :openai).should be(unlisted)
+      registry.all.should eq([replacement])
+    end
+
+    it "replaces previous lookup results with the new provider catalog" do
+      original = registry_model("gpt-5.6-luna", "openai")
+      replacement = registry_model("gpt-5.6-luna", "openai")
+      registry = CrystalLLM::Models.new([original, registry_model("gpt-4.1", "openai")])
+      registry.find("gpt-5.6-luna").should be(original)
+
+      CrystalLLM::Models.spec_with_merged([replacement]) do
+        registry.refresh_from_providers(remote_only: true).should be(registry)
+      end
+
+      registry.find("gpt-5.6-luna", provider: :openai).should be(replacement)
+      expect_raises(CrystalLLM::ModelNotFoundError) { registry.find("gpt-4.1") }
     end
 
     it "copies the array it is given, so later changes to it do not leak in" do

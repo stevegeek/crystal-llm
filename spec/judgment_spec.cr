@@ -60,6 +60,12 @@ describe CrystalLLM::Judgment do
     expect_raises(KeyError) { judgment.missing }
   end
 
+  it "does not invent confidence for a yes/no probability" do
+    probability.responds_to?(:confidence).should be_false
+    judgment(probability).inspect.should contain("CrystalLLM::Judgment")
+    judgment(probability).inspect.should contain("answers")
+  end
+
   it "keeps existing methods when a question name collides with them" do
     urgent = probability
     result = CrystalLLM::Judgment.new(answers: {"model" => urgent, "tokens" => urgent}, model: "jev-latest")
