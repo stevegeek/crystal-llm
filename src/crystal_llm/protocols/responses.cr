@@ -29,7 +29,10 @@ module CrystalLLM
       SERVER_TOOL_ALIASES = begin
         aliases = CrystalLLM::Tools::ProviderTools::Aliases.new
         aliases["web_search"] = Support::JSONValue.object(tool: {type: "web_search"})
-        aliases["file_search"] = Support::JSONValue.object(tool: {type: "file_search"})
+        aliases["file_search"] = ->(options : Hash(String, JSON::Any)) do
+          tool = {"type" => JSON::Any.new("file_search")}.merge(CrystalLLM::Tools::ProviderTools.store_ids(options, "vector_store_ids"))
+          {"tool" => JSON::Any.new(tool)}
+        end
         aliases["code_execution"] = Support::JSONValue.object(
           tool: {type: "code_interpreter", container: {type: "auto"}})
         aliases["code_interpreter"] = Support::JSONValue.object(

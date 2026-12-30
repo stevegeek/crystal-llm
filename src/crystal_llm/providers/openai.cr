@@ -1,7 +1,10 @@
 # ported from lib/ruby_llm/providers/openai.rb @ ruby_llm 2.2.3
 require "json"
 require "uri"
+require "../protocols/openai/vector_stores"
+require "../protocols/openai/voices"
 require "./openai/capabilities"
+require "./openai/chat_completions"
 require "./openai/models"
 require "./openai/rerank"
 require "./openai/responses"
@@ -23,9 +26,11 @@ module CrystalLLM
     # OpenAI API integration.
     class OpenAI < Provider
       protocol :responses, OpenAI::Responses, batches: Protocols::Responses::Batches
-      protocol :chat_completions, Protocols::ChatCompletions, batches: Protocols::ChatCompletions::Batches
+      protocol :chat_completions, OpenAI::ChatCompletions, batches: Protocols::ChatCompletions::Batches
       protocol :embeddings, Protocols::ChatCompletions, batches: Protocols::ChatCompletions::EmbeddingBatches
       protocol :files, Protocols::OpenAI::Files
+      protocol :vector_stores, Protocols::OpenAI::VectorStores
+      protocol :voices, Protocols::OpenAI::Voices
       protocol :decisions, Protocols::OpenAI::Decisions
       protocol :rerank, OpenAI::Rerank
 

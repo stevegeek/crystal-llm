@@ -5,6 +5,8 @@ require "./mistral/chat_completions"
 require "./mistral/conversations"
 require "./mistral/input_tokens"
 require "../protocols/mistral/files"
+require "../protocols/mistral/libraries"
+require "../protocols/mistral/voices"
 
 # The options `register` defines at runtime in ruby_llm.
 class CrystalLLM::Configuration
@@ -20,6 +22,8 @@ module CrystalLLM
       protocol :chat_completions, Mistral::ChatCompletions, batches: Mistral::ChatCompletions::Batches
       protocol :conversations, Mistral::Conversations
       protocol :files, Protocols::Mistral::Files
+      protocol :vector_stores, Protocols::Mistral::Libraries
+      protocol :voices, Protocols::Mistral::Voices
 
       def protocol_for(model : Model?, request : Request) : Protocol.class
         return fetch_protocol("conversations") if request.operation == "paint"

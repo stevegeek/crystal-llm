@@ -1,5 +1,6 @@
 # ported from lib/ruby_llm/providers/openai/responses.rb @ ruby_llm 2.2.3
 require "../../protocols/responses"
+require "./speech"
 
 module CrystalLLM
   module Providers
@@ -8,6 +9,7 @@ module CrystalLLM
       class Responses < Protocols::Responses
         include Protocols::Responses::TokenCounting
         include Protocols::Responses::Compaction
+        include OpenAI::Speech
 
         def document_urls? : Bool
           true

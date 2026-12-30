@@ -96,9 +96,13 @@ module StubServer
         request = @requests[count - 1]
         if stub = @stubs.reverse_each.find(&.matches?(request))
           reply = stub.take(request)
-          context.response.status_code = reply.status
-          reply.headers.each { |name, value| context.response.headers[name] = value }
-          context.response.write(reply.body.to_slice)
+          if reply.status == 0
+            context.response.@io.as(IO).close
+          else
+            context.response.status_code = reply.status
+            reply.headers.each { |name, value| context.response.headers[name] = value }
+            context.response.write(reply.body.to_slice)
+          end
         else
           @unmatched << request
           context.response.status_code = 501
@@ -114,13 +118,26 @@ module StubServer
     end
   end
 
+  # A reply that breaks the connection off without answering.
+  def self.dropped : Reply
+    Reply.new(0, "", {} of String => String)
+  end
+
+  # Where xAI's Management API is while a server runs: under "/management".
+  class_property management_base : String? = nil
+
   # Runs a server with no stubs yet.
   def self.run(& : Stubs ->) : Nil
     stubs = Stubs.new
     TransportSpec.with_server(->(context : HTTP::Server::Context, count : Int32) { stubs.handler.call(context, count) }) do |base, requests|
       stubs.record_into(requests)
       stubs.base = base
-      yield stubs
+      self.management_base = "#{base}/management/v1"
+      begin
+        yield stubs
+      ensure
+        self.management_base = nil
+      end
     end
     return if stubs.unmatched.empty?
 
@@ -170,6 +187,14 @@ module StubServer
     else
       RecordedChat.configure(provider, base, config)
     end
+  end
+end
+
+# Spec-only: the Management API is not configurable, and goes to the stub
+# server while one runs.
+class CrystalLLM::Providers::XAI
+  private def management_api_base : String
+    StubServer.management_base || previous_def
   end
 end
 

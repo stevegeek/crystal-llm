@@ -64,13 +64,17 @@ module CrystalLLM
         aliases = CrystalLLM::Tools::ProviderTools::Aliases.new
         keys = {
           "google_search" => "google_search", "url_context" => "url_context", "code_execution" => "code_execution",
-          "file_search" => "file_search", "google_maps" => "google_maps", "web_search" => "google_search",
+          "google_maps" => "google_maps", "web_search" => "google_search",
           "web_fetch" => "url_context",
         }
         keys.each do |name, tool_key|
           aliases[name] = ->(options : Hash(String, JSON::Any)) do
             {"tool" => JSON::Any.new({tool_key => JSON::Any.new(options)})}
           end
+        end
+        aliases["file_search"] = ->(options : Hash(String, JSON::Any)) do
+          stores = CrystalLLM::Tools::ProviderTools.store_ids(options, "fileSearchStoreNames")
+          {"tool" => JSON::Any.new({"file_search" => JSON::Any.new(stores)})}
         end
         aliases
       end

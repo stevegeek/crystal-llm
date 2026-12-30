@@ -21,6 +21,7 @@ require "./elevenlabs/speech"
 require "./elevenlabs/transcription"
 require "./elevenlabs/streaming_transcription"
 require "./elevenlabs/assets"
+require "./elevenlabs/voices"
 require "./elevenlabs/flows"
 
 module CrystalLLM

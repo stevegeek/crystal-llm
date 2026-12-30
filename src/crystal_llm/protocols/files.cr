@@ -220,7 +220,7 @@ module CrystalLLM
         if attachment.path? && source.is_a?(Path)
           Transport::Multipart::FilePart.new(source, type, attachment.filename)
         elsif source.is_a?(IO)
-          source.rewind if source.responds_to?(:rewind)
+          Transport::Multipart.rewind(source)
           Transport::Multipart::FilePart.new(source, type, attachment.filename)
         else
           Transport::Multipart::FilePart.new(IO::Memory.new(attachment.content || ""), type, attachment.filename)
@@ -254,7 +254,7 @@ module CrystalLLM
           File.open(source, "rb") { |file| yield file }
         else
           body = source.is_a?(IO) ? source : IO::Memory.new(attachment.content || "")
-          body.rewind if body.responds_to?(:rewind)
+          Transport::Multipart.rewind(body)
           yield body
         end
       end

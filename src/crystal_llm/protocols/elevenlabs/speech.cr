@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/elevenlabs/speech.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/elevenlabs/speech.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -21,9 +21,12 @@ module CrystalLLM
           "wav"  => "wav_44100",
         }
 
+        @speech_characters : Int32? = nil
+
         def speak(input : String, *, model : String?, voice : String?, format : String?,
                   provider_options : Payload = Payload.new,
                   on_chunk : Proc(SpeechChunk, Nil)? = nil) : CrystalLLM::Speech
+          @speech_characters = input.size
           track_usage("speech") do |tracker|
             payload = render_speech_payload(input, model: model, voice: voice, format: format,
               provider_options: provider_options)
@@ -56,7 +59,8 @@ module CrystalLLM
             data: response.body_bytes,
             model: model,
             voice: voice || DEFAULT_VOICE,
-            format: container_for(format)
+            format: container_for(format),
+            characters: @speech_characters
           )
         end
 

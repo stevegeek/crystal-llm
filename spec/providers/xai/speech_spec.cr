@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/xai/speech_spec.rb @ ruby_llm 2.2.3. The
+# ported from spec/ruby_llm/providers/xai/speech_spec.rb @ ruby_llm 2.3.0. The
 # live example is replayed against a local server.
 
 require "../../spec_helper"
@@ -10,6 +10,14 @@ describe CrystalLLM::Providers::XAI::Speech do
       XAISpec.responses.speak("Hello", model: "grok-tts", voice: "eve", format: "mp3",
         provider_options: XAISpec.json(%({"with_timestamps": true})),
         on_chunk: ->(chunk : CrystalLLM::SpeechChunk) { raise "Unexpected: #{chunk}" })
+    end
+  end
+
+  it "counts the characters it is billed by" do
+    XAISpec.with_server(FakeLLM::Reply.new(body: "mp3", content_type: "audio/mpeg")) do |provider, _requests|
+      speech = provider.speak("Hello there", model: XAISpec.model("grok-tts"), voice: nil, format: nil)
+
+      speech.tokens.characters.should eq(11)
     end
   end
 

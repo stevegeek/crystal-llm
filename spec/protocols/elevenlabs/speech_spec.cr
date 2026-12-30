@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/elevenlabs/speech_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/elevenlabs/speech_spec.rb @ ruby_llm 2.3.0.
 
 require "../elevenlabs_helper"
 
@@ -89,6 +89,19 @@ describe CrystalLLM::Protocols::ElevenLabs::Speech do
   end
 
   describe "#speak" do
+    it "counts the characters it is billed by, streamed or not" do
+      reply = FakeLLM::Reply.new(body: "mp3", content_type: "audio/mpeg")
+      AudioSpec.with_base(reply, reply) do |base, _requests|
+        ElevenLabsSpec.register(base)
+        price = CrystalLLM.models.find("eleven_v3", provider: :elevenlabs).pricing.characters.try(&.input).not_nil!
+        speeches = [CrystalLLM.speak("Hello there", model: "eleven_v3", provider: :elevenlabs),
+                    CrystalLLM.speak("Hello there", model: "eleven_v3", provider: :elevenlabs) { |_chunk| }]
+
+        speeches.map(&.tokens.characters).should eq([11, 11])
+        speeches.each { |speech| speech.cost.total.not_nil!.should be_close(11 * price / 1_000_000.0, 1e-12) }
+      end
+    end
+
     it "posts the text to the voice's endpoint and reads the audio" do
       reply = FakeLLM::Reply.new(body: "audio bytes", content_type: "audio/mpeg")
       AudioSpec.with_base(reply) do |base, requests|

@@ -15,6 +15,7 @@ module CrystalLLM
       protocol :elevenlabs, Protocols::ElevenLabs
       protocol :flows, Protocols::ElevenLabs::Flows
       protocol :files, Protocols::ElevenLabs::Assets
+      protocol :voices, Protocols::ElevenLabs::Voices
 
       def api_base : String
         configured_api_base("elevenlabs_api_base", "https://api.elevenlabs.io",
