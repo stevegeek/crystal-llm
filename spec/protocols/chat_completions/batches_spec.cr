@@ -6,7 +6,7 @@ require "../../support/openai_provider"
 private UPLOADED = FakeLLM.json({id: "file_123", filename: "crystal_llm_batch.jsonl", bytes: 10, purpose: "batch"})
 private CREATED  = FakeLLM.json({id: "batch_123", status: "validating"})
 
-private def protocol(provider : CrystalLLM::Providers::OpenAI) : CrystalLLM::Protocol
+private def protocol(provider : CrystalLLM::Provider) : CrystalLLM::Protocol
   CrystalLLM::Providers::OpenAI.protocols["chat_completions"].new(provider)
 end
 
