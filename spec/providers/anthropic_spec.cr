@@ -281,7 +281,7 @@ describe CrystalLLM::Providers::Anthropic do
       AnthropicSpec.with_server(paused) do |provider, requests|
         message = complete(provider)
 
-        requests.size.should eq(CrystalLLM::Protocols::Anthropic::MAX_PAUSE_TURN_CONTINUATIONS)
+        requests.size.should eq(CrystalLLM::Protocol::PausedTurns::MAX_CONTINUATIONS)
         message.finish_reason.should eq("pause_turn")
       end
     end

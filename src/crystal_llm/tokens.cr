@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/tokens.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/tokens.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -244,7 +244,7 @@ module CrystalLLM
     # Keeps the counters that are above zero, as whole numbers unless a
     # fraction was reported. Returns nil when nothing is left.
     private def positive_counts(counts) : Hash(String, Count)?
-      return nil if counts.nil?
+      return nil if counts.nil? || counts.empty?
 
       used = {} of String => Count
       counts.each do |key, count|

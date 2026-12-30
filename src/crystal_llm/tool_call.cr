@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/tool_call.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/tool_call.rb @ ruby_llm 2.3.0
 require "json"
 require "./tool_call/collection"
 
@@ -214,6 +214,12 @@ module CrystalLLM
     end
 
     protected def reidentify(@id : String?, @provider_call_id : String?) : Nil
+    end
+
+    # :nodoc:
+    def with_arguments(arguments : Arguments) : ToolCall
+      ToolCall.new(name: name, id: id, provider_call_id: @provider_call_id, arguments: arguments,
+        thought_signature: thought_signature, remote: remote?, namespace: namespace)
     end
 
     # :nodoc:

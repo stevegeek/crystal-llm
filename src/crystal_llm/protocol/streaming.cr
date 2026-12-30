@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocol/streaming.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocol/streaming.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -87,6 +87,9 @@ module CrystalLLM
         end
       end
 
+      # Whether the current attempt has read the event that ends its answer.
+      @stream_finished = false
+
       # Posts *payload* to `stream_url`, yields the Chunk built from each
       # event, and returns the assembled Message.
       def stream_response(payload : Hash(String, JSON::Any),
@@ -94,14 +97,16 @@ module CrystalLLM
                           &block : Chunk ->) : Message
         accumulator = StreamAccumulator.new(log: ->(message : Proc(String)) { log_stream_debug(&message) })
         received = false
+        @stream_finished = false
 
         response = stream_events(stream_url, payload, additional_headers) do |data|
           received = true
           chunk = build_chunk(data)
+          @stream_finished ||= stream_finished?(data, chunk)
           accumulator.add chunk
           block.call chunk
         end
-        raise Error.new("Provider returned no stream events", response: response) unless received
+        require_finished_stream(response, received)
 
         if remainder = stream_remainder
           accumulator.add remainder
@@ -111,6 +116,19 @@ module CrystalLLM
         message = accumulator.to_message(response)
         log_body_debug { "Stream completed: #{message.content}" }
         message
+      end
+
+      # Returns whether an event ends the answer. A connection can close
+      # cleanly before one arrives.
+      def stream_finished?(data : Hash(String, JSON::Any), chunk : Chunk) : Bool
+        !chunk.finish_reason.nil? || !chunk.continuation.nil?
+      end
+
+      def require_finished_stream(response : Transport::Response, received : Bool) : Nil
+        raise Error.new("Provider returned no stream events", response: response) unless received
+        return if @stream_finished
+
+        raise ConnectionError.new("Provider stream ended before completion", response: response)
       end
 
       # Returns a last Chunk for text a protocol held back while streaming,
@@ -125,14 +143,14 @@ module CrystalLLM
                         &handler : Hash(String, JSON::Any) ->) : Transport::Response
         progress = Transport::StreamProgress.new
         state = StreamState.new
-        on_data = build_on_data_handler(progress, state) do |event|
-          handler.call(event)
-        rescue error
-          progress.callback_error = error
-          raise error
+        on_data = build_on_data_handler(progress, state, &handler)
+        on_reset = -> do
+          state.reset
+          @stream_finished = false
+          nil
         end
 
-        post_stream(url, payload, on_data: on_data, progress: progress, on_reset: -> { state.reset },
+        post_stream(url, payload, on_data: on_data, progress: progress, on_reset: on_reset,
           on_failure: stream_failure(state)) do |request|
           merge_request_headers(request, additional_headers)
         end
@@ -238,7 +256,7 @@ module CrystalLLM
       private def raise_buffered_error(state : StreamState, env : Transport::Env) : Nil
         text = state.buffer_text
         parsed = JSON.parse(text)
-        raise_stream_error(text, parsed, env) if Support::JSONValue.truthy?(parsed.as_h?.try(&.["error"]?))
+        raise_stream_error(text, parsed, env) if stream_error?(parsed)
       rescue JSON::ParseException
         log_debug { "Waiting for the remaining JSON response bytes" }
       end
@@ -275,20 +293,37 @@ module CrystalLLM
           if type == "error"
             handle_error_event(data, env)
           else
-            next if data == "[DONE]"
+            if data == "[DONE]"
+              @stream_finished = true
+              next
+            end
 
             parsed = handle_data(data, env).try(&.as_h?)
             next unless parsed
 
-            progress.started = true
-            handler.call(parsed)
+            deliver_stream_data(parsed, progress, &handler)
           end
         end
       end
 
+      # Marks the stream started and hands *data* to the caller's block. An
+      # error the block raises is recorded so ErrorMiddleware reraises it as it
+      # is, instead of reporting a connection failure and retrying.
+      private def deliver_stream_data(data, progress : Transport::StreamProgress, &) : Nil
+        progress.started = true
+        yield data
+      rescue error
+        progress.callback_error = error
+        raise error
+      end
+
+      private def stream_error?(data : JSON::Any) : Bool
+        Support::JSONValue.truthy?(data.as_h?.try(&.["error"]?))
+      end
+
       private def handle_data(data : String, env : Transport::Env) : JSON::Any?
         parsed = JSON.parse(data)
-        return parsed unless Support::JSONValue.truthy?(parsed.as_h?.try(&.["error"]?))
+        return parsed unless stream_error?(parsed)
 
         raise_stream_error(data, parsed, env)
         nil

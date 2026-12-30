@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/research_job.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/research_job.rb @ ruby_llm 2.3.0
 module CrystalLLM
   # A hosted, single-turn research task. `CrystalLLM.research_later` returns
   # a job immediately; `#wait` polls it and `#message` returns its report.

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/support/rescuable.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/support/rescuable.rb @ ruby_llm 2.3.0
 module CrystalLLM
   module Support
     # The `rescue_from` macro Agent, Tool, and MCP share: handlers named with
@@ -111,6 +111,13 @@ module CrystalLLM
             \{{ found }}
           \{% end %}
         end
+      end
+
+      # Whether a `rescue_from` handler takes *exception*.
+      #
+      # :nodoc:
+      def rescues?(exception : Exception) : Bool
+        !self.class.rescue_handler_for(exception).nil?
       end
 
       # Runs the `rescue_from` handler matching *exception* and returns its

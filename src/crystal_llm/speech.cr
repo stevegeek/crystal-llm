@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/speech.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/speech.rb @ ruby_llm 2.3.0
 module CrystalLLM
   # A Speech is audio generated from text. `CrystalLLM.speak` returns one.
   # It holds the raw audio bytes along with the model, voice, and format
@@ -72,6 +72,14 @@ module CrystalLLM
     #     CrystalLLM.speak "Say cheerfully: Have a wonderful day!",
     #       model: "gemini-3.1-flash-tts-preview", provider: :gemini
     #
+    # *voice* also takes a Voice, or the id of one, to speak in a custom voice.
+    # *voice_sample* speaks in the voice of a recording without creating a
+    # Voice first, on Mistral and OpenRouter; other providers raise
+    # ArgumentError. It takes a path, a URL, an IO, or an Attachment.
+    #
+    #     CrystalLLM.speak "Thanks for calling.", voice_sample: "narrator.wav",
+    #       model: "voxtral-mini-tts-latest", provider: :mistral
+    #
     # Given a block, yields SpeechChunk objects as audio arrives and still
     # returns the complete Speech. Chunks contain consecutive bytes of the
     # recording and are not separate audio files.
@@ -88,7 +96,8 @@ module CrystalLLM
                    model : String? = nil,
                    provider : String | Symbol | Nil = nil,
                    assume_model_exists : Bool = false,
-                   voice : String? = nil,
+                   voice : String | Voice | Nil = nil,
+                   voice_sample : Protocol::FileSource? = nil,
                    format : String | Symbol | Nil = nil,
                    context : Context? = nil,
                    provider_options = nil,
@@ -97,6 +106,7 @@ module CrystalLLM
                    on_chunk : Proc(SpeechChunk, Nil)? = nil) : Speech
       provider_options = Accounting::Fields.hash(provider_options)
       format = format.try(&.to_s)
+      voice = voice.id if voice.is_a?(Voice)
       details = ->(event : Support::Instrumentation::Payload, result : Speech) do
         event["voice"] = result.voice
         event["format"] = result.format
@@ -108,7 +118,7 @@ module CrystalLLM
         assume_model_exists: assume_model_exists, context: context, owner: owner, details: details
       ).run(input: input, voice: voice, format: format, provider_options: provider_options,
         metadata: Accounting::Fields.hash?(metadata), streaming: !on_chunk.nil?) do |provider_instance, speech_model|
-        provider_instance.speak(input, model: speech_model, voice: voice, format: format,
+        provider_instance.speak(input, model: speech_model, voice: voice, voice_sample: voice_sample, format: format,
           provider_options: provider_options, on_chunk: on_chunk)
       end
     end

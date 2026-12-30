@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocol/tool_namespaces.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocol/tool_namespaces.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class Protocol
     # How a protocol carries `Tool.namespace`. A namespace the API has no
@@ -29,6 +29,24 @@ module CrystalLLM
       # this.
       def skipped_tool_call_error(tool_call : ToolCall) : String?
         nil
+      end
+
+      # Returns whether *tool_call* of the assistant message *response* runs
+      # even after an earlier call of its ordered namespace failed, for a call
+      # that closes the sequence.
+      #
+      # :nodoc:
+      def closes_tool_sequence?(tool_call : ToolCall, response : Message) : Bool
+        false
+      end
+
+      # Returns *message* with the calls of a provider's native tool turned
+      # into calls of the chat's tool that runs them, for protocols whose
+      # native tools a CrystalLLM tool executes.
+      #
+      # :nodoc:
+      def route_native_tool_calls(message : Message, tools : Hash(String, Tool)) : Message
+        message
       end
 
       # :nodoc:

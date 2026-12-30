@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/transcription.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/transcription.rb @ ruby_llm 2.3.0
 module CrystalLLM
   # A Transcription is text produced from spoken audio.
   # `CrystalLLM.transcribe` returns one. It holds the transcript along with
@@ -39,18 +39,20 @@ module CrystalLLM
 
     @input_tokens : Int64?
     @output_tokens : Int64?
+    @cache_read_tokens : Int64?
     @audio_seconds : Float64?
     @reported_cost : Float64?
 
     # :nodoc:
     def initialize(*, @text : String?, @model : String?, @language : String? = nil, duration : Number? = nil,
                    segments = nil, words = nil, input_tokens : Int? = nil, output_tokens : Int? = nil,
-                   audio_seconds : Number? = nil, reported_cost : Number? = nil)
+                   audio_seconds : Number? = nil, reported_cost : Number? = nil, cache_read_tokens : Int? = nil)
       @duration = duration.try(&.to_f64)
       @segments = Segment.wrap(segments)
       @words = Segment.wrap(words)
       @input_tokens = input_tokens.try(&.to_i64)
       @output_tokens = output_tokens.try(&.to_i64)
+      @cache_read_tokens = cache_read_tokens.try(&.to_i64)
       @audio_seconds = audio_seconds.try(&.to_f64)
       @reported_cost = reported_cost.try(&.to_f64)
     end
@@ -59,8 +61,8 @@ module CrystalLLM
     def tokens : Tokens
       return crystal_llm_usage_tokens unless crystal_llm_usage_entries.empty?
 
-      Tokens.new(input: @input_tokens, output: @output_tokens, audio_seconds: @audio_seconds,
-        reported_cost: @reported_cost)
+      Tokens.new(input: @input_tokens, output: @output_tokens, cache_read: @cache_read_tokens,
+        audio_seconds: @audio_seconds, reported_cost: @reported_cost)
     end
 
     # Returns the transcription cost across every provider attempt.

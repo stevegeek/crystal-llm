@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/transport/error_middleware.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/transport/error_middleware.rb @ ruby_llm 2.3.0
 require "json"
 require "openssl"
 
@@ -60,7 +60,10 @@ module CrystalLLM
 
       PAYMENT_REQUIRED_PATTERNS = [
         /credit balance is too low/i,
+        /\AResourceExhausted - token limit exceeded\s*\z/,
       ]
+
+      PAYMENT_REQUIRED_CODES = %w[insufficient_quota]
 
       AUTHENTICATION_PATTERNS = [
         /api key not valid/i,
@@ -185,14 +188,15 @@ module CrystalLLM
 
       private def self.build_error(message : String?, status : Int32, response : Response,
                                    provider : Provider | Protocol | Nil) : Error
+        code = provider.try(&.parse_error_code(response))
         details = {
           response:         response,
           provider_message: message,
           provider:         provider.try(&.slug),
-          error_code:       provider.try(&.parse_error_code(response)),
+          error_code:       code,
           redact:           provider.try(&.config.redact_error_messages),
         }
-        case error_class(message, status)
+        case provider.try(&.error_class_for(status)) || error_class(message, status, code.try(&.to_s))
         in .bad_request?             then BadRequestError.new(**details)
         in .unauthorized?            then UnauthorizedError.new(**details)
         in .payment_required?        then PaymentRequiredError.new(**details)
@@ -208,8 +212,9 @@ module CrystalLLM
 
       # Crystal cannot hand back an error class to instantiate later without
       # requiring every Error subclass to share one constructor, so the class
-      # is named here and built in `build_error`.
-      private enum ErrorClass
+      # is named here and built in `build_error`. A provider that uses a status
+      # in its own way names one from `Provider#error_class_for`.
+      enum ErrorClass
         BadRequest
         Unauthorized
         PaymentRequired
@@ -222,18 +227,19 @@ module CrystalLLM
         Other
       end
 
-      private def self.error_class(message : String?, status : Int32) : ErrorClass
+      private def self.error_class(message : String?, status : Int32, code : String?) : ErrorClass
         case status
-        when 400      then bad_request_class(message)
-        when 401      then ErrorClass::Unauthorized
-        when 402      then ErrorClass::PaymentRequired
-        when 403      then authentication_failed?(message) ? ErrorClass::Unauthorized : ErrorClass::Forbidden
-        when 413      then context_length_exceeded?(message) ? ErrorClass::ContextLengthExceeded : ErrorClass::Other
-        when 429      then rate_limit_class(message)
-        when 500      then ErrorClass::Server
-        when 502..504 then ErrorClass::ServiceUnavailable
-        when 529      then ErrorClass::Overloaded
-        else               ErrorClass::Other
+        when 400 then bad_request_class(message)
+        when 401 then ErrorClass::Unauthorized
+        when 402 then ErrorClass::PaymentRequired
+        when 403 then authentication_failed?(message) ? ErrorClass::Unauthorized : ErrorClass::Forbidden
+        when 413 then context_length_exceeded?(message) ? ErrorClass::ContextLengthExceeded : ErrorClass::Other
+        when 429 then rate_limit_class(message, code)
+        when 500 then ErrorClass::Server
+        when 408, 502..504, 520..524
+          ErrorClass::ServiceUnavailable
+        when 529 then ErrorClass::Overloaded
+        else          ErrorClass::Other
         end
       end
 
@@ -253,8 +259,10 @@ module CrystalLLM
         end
       end
 
-      private def self.rate_limit_class(message : String?) : ErrorClass
+      private def self.rate_limit_class(message : String?, code : String?) : ErrorClass
+        return ErrorClass::PaymentRequired if code && PAYMENT_REQUIRED_CODES.includes?(code)
         return ErrorClass::RateLimit if rate_limited?(message)
+        return ErrorClass::PaymentRequired if payment_required?(message)
         return ErrorClass::ContextLengthExceeded if context_length_exceeded?(message)
 
         ErrorClass::RateLimit

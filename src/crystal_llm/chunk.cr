@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/chunk.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/chunk.rb @ ruby_llm 2.3.0
 require "./message"
 
 module CrystalLLM
@@ -45,5 +45,50 @@ module CrystalLLM
     #
     #     chat.ask("Count to three") { |chunk| puts "#{chunk.index}: #{chunk.content}" }
     property index : Int32?
+
+    # The answer as it stood at one chunk: the stream's shared buffer and its
+    # length then, so a chunk holds no copy and shows no later text.
+    private record StreamedAnswer, buffer : IO::Memory, bytes : Int32 do
+      def to_s(io : IO) : Nil
+        io.write(buffer.to_slice[0, bytes])
+      end
+    end
+
+    @answer : StreamedAnswer? = nil
+
+    # Returns the answer streamed so far, up to and including this chunk,
+    # parsed as JSON although it is cut off: open objects, arrays, and strings
+    # close where the text ends, and a key whose value hasn't started yet is
+    # left out. Returns nil until the answer has a value, and for an answer
+    # that is not JSON. Use it to show structured output as it arrives:
+    #
+    #     chat.with_schema(RecipeSchema).ask "A recipe for pancakes" do |chunk|
+    #       if recipe = chunk.parsed
+    #         puts recipe["steps"]?.try(&.as_a.last?)
+    #       end
+    #     end
+    #
+    # A string or number at the end can still grow. The Message that
+    # `Chat#ask` returns holds the complete answer.
+    def parsed : JSON::Any?
+      text = @answer.try(&.to_s) || content
+      text.try { |value| Support::PartialJSON.parse(value) }
+    end
+
+    # :nodoc:
+    def answer_so_far(answer : IO::Memory) : Nil
+      @answer = StreamedAnswer.new(answer, answer.bytesize)
+    end
+
+    # :nodoc:
+    def with_content(content : String?) : Message
+      message = super
+      message.forget_answer if message.is_a?(Chunk)
+      message
+    end
+
+    protected def forget_answer : Nil
+      @answer = nil
+    end
   end
 end

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocol.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocol.rb @ ruby_llm 2.3.0
 require "digest/sha256"
 require "json"
 require "./protocol/streaming"
@@ -7,6 +7,10 @@ require "./protocol/request_shapes"
 require "./protocol/request_shapes/analysis"
 require "./protocol/native_content"
 require "./protocol/unsupported_operations"
+require "./protocol/code_tools"
+require "./protocol/compositions"
+require "./protocol/paused_turns"
+require "./protocol/research_jobs"
 require "./protocol/tool_namespaces"
 require "./protocol/stream_accumulator"
 require "./protocol/cache_lifetime"
@@ -74,6 +78,8 @@ module CrystalLLM
     include BinaryStreaming
     include RequestShapes
     include NativeContent
+    include CodeTools
+    include Compositions
     include UnsupportedOperations
     include ToolNamespaces
 
@@ -337,6 +343,22 @@ module CrystalLLM
       not_implemented("parse_speech_response")
     end
 
+    def render_composition_payload(prompt : String, *, model : String?, duration : Float64? = nil,
+                                   format : String? = nil,
+                                   with attachments : Array(Attachment) = [] of Attachment,
+                                   provider_options : Payload = Payload.new) : Payload
+      not_implemented("render_composition_payload")
+    end
+
+    def composition_url(*, model : String?, duration : Float64? = nil, format : String? = nil) : String
+      not_implemented("composition_url")
+    end
+
+    def parse_composition_response(response : Transport::Response, *, model : String?, duration : Float64?,
+                                   format : String?) : Composition
+      not_implemented("parse_composition_response")
+    end
+
     def render_transcription_payload(file_part : Transport::Multipart::FilePart, *, model : String?,
                                      language : String?, format : String? = nil,
                                      speaker_names : Array(String)? = nil,
@@ -464,7 +486,7 @@ module CrystalLLM
     # ------------------------------------------------------------------
 
     # Returns the options of *operation* ("upload", "paint", "transcribe",
-    # or "embed") this wire format has no way to carry, as an Array of
+    # "compose", "embed", "search", or "list") this wire format has no way to carry, as an Array of
     # names. CrystalLLM raises ArgumentError when a caller gives one, rather
     # than dropping it. The default is none.
     #
@@ -522,7 +544,7 @@ module CrystalLLM
 
       message = complete_request(payload, headers, usage_recorder: usage_recorder,
         progress_recorder: progress_recorder, on_chunk: on_chunk)
-      restore_tool_namespaces(message, tools)
+      route_native_tool_calls(restore_tool_namespaces(message, tools), tools)
     end
 
     # Sends a rendered chat *payload* and returns the Message.
@@ -558,11 +580,18 @@ module CrystalLLM
       end
     end
 
-    # Returns the parameter a rejected request named as one the model does
-    # not take, as `UnsupportedParameterError#parameter` describes, or nil.
-    # Protocols whose errors say so in structured fields override it.
+    # Returns the request field a rejected request named as one the model
+    # does not take, such as "temperature" or "reasoning.effort", or nil.
+    # Protocols whose errors say so override it, and list in
+    # `wire_parameters` the fields that carry CrystalLLM settings.
     def parse_unsupported_parameter(response : Transport::Response) : String?
       nil
+    end
+
+    # The request fields that carry CrystalLLM settings, mapped to the setting
+    # `UnsupportedParameterError#parameter` names for them.
+    def wire_parameters : Hash(String, String)
+      {} of String => String
     end
 
     # Renders the payload of a chat request without sending it.
@@ -593,7 +622,7 @@ module CrystalLLM
         payload = apply_compaction(payload, compaction) if compaction
         payload = Support::Utils.deep_merge(payload, provider_options)
         payload = apply_provider_tools(payload, provider_tools)
-        payload = apply_tool_search(payload)
+        payload = apply_tool_search(apply_code_tools(payload, tool_prefs.try(&.["code"]?)))
         apply_before_request_hooks(payload, before_request)
       end
     end
@@ -601,6 +630,27 @@ module CrystalLLM
     # Returns whether the API searches deferred tools itself. Chat gives a
     # model on any other API a `tool_search` tool of its own instead.
     def tool_search? : Bool
+      false
+    end
+
+    # Returns whether the API takes a call's result after the model went on,
+    # so a `Tool.background` call runs while the model works.
+    def background_tool_calls? : Bool
+      false
+    end
+
+    # Returns whether the completion request carries *compaction*, the Hash
+    # from `Chat#with_compaction`, so the API compacts the context itself with
+    # every option given. Chat summarizes the conversation on its own side for
+    # any other API.
+    def server_compaction?(compaction : Payload) : Bool
+      false
+    end
+
+    # Returns whether the API has an endpoint that compacts the context on
+    # request, honouring every option in *compaction*. `Chat#compact`
+    # summarizes on its own side for any other API.
+    def manual_compaction?(compaction : Payload) : Bool
       false
     end
 
@@ -914,6 +964,7 @@ module CrystalLLM
     # SpeechChunk is handed to it; the whole Speech is returned either way.
     def speak(input : String, *, model : String?, voice : String?, format : String?,
               provider_options : Payload = Payload.new, on_chunk : Proc(SpeechChunk, Nil)? = nil) : Speech
+      on_chunk = guard_block(on_chunk)
       unsupported_operation("speak") do
         track_usage("speech") do |tracker|
           payload = render_speech_payload(input, model: model, voice: voice, format: format,
@@ -946,6 +997,12 @@ module CrystalLLM
       parse_speech_response(response, model: model, voice: voice, format: format)
     end
 
+    # Returns the provider options that speak in the voice of the recording
+    # *sample*, to merge under the caller's own. The default takes none.
+    def render_voice_sample(sample) : Payload
+      raise ArgumentError.new("#{@provider.name} speak does not accept voice_sample")
+    end
+
     # Returns the provider options that ask for *timestamps*, to merge under
     # the caller's own. The default takes none.
     def render_transcription_options(*, timestamps : Timestamps, format : String? = nil,
@@ -963,6 +1020,7 @@ module CrystalLLM
                    provider_options : Payload = Payload.new, prompt : String? = nil,
                    temperature : Float64? = nil,
                    on_chunk : Proc(TranscriptionChunk, Nil)? = nil) : Transcription
+      on_chunk = guard_block(on_chunk)
       unsupported_operation("transcribe") do
         references = speaker_references.nil? ? nil : Attachment.wrap(speaker_references, config: @config)
         track_usage("transcription") do |tracker|
@@ -1098,6 +1156,90 @@ module CrystalLLM
       raise Error.new("#{slug} doesn't support file listing")
     end
 
+    # Searches the web. Defined by the protocol a provider registers as `web`.
+    def search(query : String, *, limit : Int32? = nil, domains : Array(String)? = nil, recency : String? = nil,
+               provider_options : Payload = Payload.new) : WebSearch
+      raise Error.new("#{@provider.name} doesn't support web search")
+    end
+
+    # Reads a web page. Defined by the protocol a provider registers as `web`.
+    def fetch(url : String, *, provider_options : Payload = Payload.new) : WebPage
+      raise Error.new("#{@provider.name} doesn't support web page fetching")
+    end
+
+    # Creates a custom voice. Defined, with the other voice operations, by the
+    # protocol a provider registers as `voices`. ruby_llm names them `create`,
+    # `find`, `list`, and `delete`, which here belong to `Protocols::Files`.
+    def create_voice(sample : FileSource, *, name : String, consent : FileSource? = nil, language : String? = nil,
+                     provider_options : Payload = Payload.new) : Voice
+      raise Error.new("#{slug} doesn't support custom voices")
+    end
+
+    def find_voice(id : String) : Voice
+      raise Error.new("#{slug} doesn't support custom voices")
+    end
+
+    def list_voices : Array(Voice)
+      raise Error.new("#{slug} doesn't support custom voices")
+    end
+
+    def delete_voice(id : String) : Nil
+      raise Error.new("#{slug} doesn't support custom voices")
+    end
+
+    # Creates a vector store. Defined, with the other vector store operations,
+    # by the protocol a provider registers as `vector_stores`. ruby_llm names
+    # them `create`, `find`, `list`, `delete`, `add`, `remove`, and
+    # `documents`.
+    def create_vector_store(name : String, *, provider_options : Payload = Payload.new) : VectorStore
+      raise Error.new("#{slug} doesn't support vector stores")
+    end
+
+    def find_vector_store(id : String) : VectorStore
+      raise Error.new("#{slug} doesn't support vector stores")
+    end
+
+    def list_vector_stores : Array(VectorStore)
+      raise Error.new("#{slug} doesn't support vector stores")
+    end
+
+    def delete_vector_store(id : String) : Nil
+      raise Error.new("#{slug} doesn't support vector stores")
+    end
+
+    def add_vector_store_document(store_id : String, file : FileSource, *,
+                                  attributes : Payload = Payload.new) : VectorStore::Document
+      raise Error.new("#{slug} doesn't support vector stores")
+    end
+
+    def remove_vector_store_document(store_id : String, document_id : String) : Nil
+      raise Error.new("#{slug} doesn't support vector stores")
+    end
+
+    def list_vector_store_documents(store_id : String) : Array(VectorStore::Document)
+      raise Error.new("#{slug} doesn't support vector stores")
+    end
+
+    # Lists the stored files, fetching pages as they are iterated.
+    def list(*, uri : String? = nil) : Iterator(UploadedFile)
+      raise Error.new("#{slug} doesn't support file listing")
+    end
+
+    # Deletes the file *file_id* names.
+    def delete(file_id : String) : Nil
+      raise Error.new("#{slug} doesn't support file deletion")
+    end
+
+    # The id *file_id* names, as `UploadedFile#id` holds it.
+    def parse_file_id(file_id : String) : String
+      file_id
+    end
+
+    # Whether *error* says the provider no longer has the file.
+    def missing_file?(error : Error) : Bool
+      error.response.try(&.status) == 404
+    end
+
     # Submits *requests* as one batch and returns its description. Defined
     # by the batch module a provider composes into a protocol with
     # `protocol name, Klass, batches: Module`.
@@ -1165,6 +1307,11 @@ module CrystalLLM
     # :nodoc:
     def parse_error_code(response : Transport::Response) : String?
       @provider.parse_error_code(response)
+    end
+
+    # :nodoc:
+    def error_class_for(status : Int32) : Transport::ErrorMiddleware::ErrorClass?
+      @provider.error_class_for(status)
     end
 
     # The transport asks whoever parses an error for the status a 2xx
@@ -1256,12 +1403,14 @@ module CrystalLLM
       response = error.response
       return error unless error.class == BadRequestError && response
 
-      parameter = parse_unsupported_parameter(response)
-      return error unless parameter
+      field = parse_unsupported_parameter(response)
+      return error unless field
 
-      UnsupportedParameterError.new(nil, parameter: parameter, response: response, provider: error.provider,
+      unsupported = UnsupportedParameterError.new(nil, parameter: wire_parameters.fetch(field, field), response: response, provider: error.provider,
         provider_message: error.provider_message, error_code: error.error_code,
         redact: @provider.config.redact_error_messages)
+      unsupported.request_field = field
+      unsupported
     end
 
     # An error raised before the request went out answers no request.
@@ -1403,7 +1552,7 @@ module CrystalLLM
     private def provider_upload(attachment : Attachment) : UploadedFile
       scope = provider_upload_scope
       upload = attachment.provider_uploads[scope]?
-      return upload if upload && !upload.expired?
+      return upload if upload && !upload.expired? && !StoredUploads.deleted?(@provider, upload.id)
 
       options = provider_file_upload_options(attachment)
       attachment.provider_uploads[scope] = StoredUploads.new(@provider, attachment.provider_file_store).fetch do
@@ -1535,11 +1684,18 @@ module CrystalLLM
       if raw.nil? || ((raw.is_a?(String) || raw.is_a?(Array) || raw.is_a?(Hash)) && raw.empty?)
         raise Error.new("Provider returned an empty response body", response: response)
       end
+      raise unreadable_response(response) unless raw.is_a?(Hash)
 
       message = parse_completion_body(body, raw: response)
       raise Error.new("Provider returned no completion message", response: response) unless message
 
       message
+    rescue error : KeyError | TypeCastError | IndexError
+      raise unreadable_response(response, error)
+    end
+
+    private def unreadable_response(response : Transport::Response, cause : Exception? = nil) : Error
+      Error.new("Provider returned an unreadable response body", response: response, cause: cause)
     end
   end
 end

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocol/binary_streaming.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocol/binary_streaming.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -34,8 +34,7 @@ module CrystalLLM
             else
               state.buffer.write(chunk)
               if binary_response?(env)
-                progress.started = true
-                block.call(chunk)
+                deliver_stream_data(chunk, progress, &block)
               end
             end
           end

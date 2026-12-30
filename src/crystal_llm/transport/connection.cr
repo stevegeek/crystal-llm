@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/transport/connection.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/transport/connection.rb @ ruby_llm 2.3.0
 require "http"
 require "json"
 require "uri"
@@ -207,17 +207,32 @@ module CrystalLLM
       def self.download(url : String | URI, config : Configuration = CrystalLLM.config) : Bytes
         connection = basic(config)
         uri = url.is_a?(URI) ? url : URI.parse(url)
+        begin
+          fetch_following_redirects(connection, uri) { |target| uri = target }
+        rescue error : HTTPError
+          raise failed_download(uri, error.response)
+        rescue error : IO::Error | OpenSSL::Error
+          raise ConnectionError.new("Download from #{uri.host} failed: #{error.message}", cause: error)
+        end
+      end
+
+      private def self.fetch_following_redirects(connection : Client, uri : URI, & : URI ->) : Bytes
         response = connection.get(uri)
         REDIRECT_LIMIT.times do
           location = response.headers["Location"]?
           break unless REDIRECTS.includes?(response.status) && location
 
           uri = redirect_target(uri, location)
+          yield uri
           response = connection.get(uri)
         end
         return response.body_bytes if response.success?
 
-        raise Error.new("Download from #{uri.host} failed with status #{response.status}", response: response)
+        raise failed_download(uri, response)
+      end
+
+      private def self.failed_download(uri : URI, response : Response) : Error
+        Error.new("Download from #{uri.host} failed with status #{response.status}", response: response)
       end
 
       private def self.redirect_target(from : URI, location : String) : URI
@@ -296,6 +311,7 @@ module CrystalLLM
             request.options.usage_tracker = usage if usage
             request.options.idempotent = false unless idempotent
             block.call(request)
+            apply_request_headers(request)
           end
         end
       end
@@ -311,6 +327,7 @@ module CrystalLLM
             prepare(request)
             request.options.raw_body = true if raw
             block.call(request)
+            apply_request_headers(request)
           end
         end
       end
@@ -324,6 +341,7 @@ module CrystalLLM
           connection.patch(url, payload) do |request|
             prepare(request)
             block.call(request)
+            apply_request_headers(request)
           end
         end
       end
@@ -337,6 +355,7 @@ module CrystalLLM
           connection.delete(url) do |request|
             prepare(request)
             block.call(request)
+            apply_request_headers(request)
           end
         end
       end
@@ -398,6 +417,14 @@ module CrystalLLM
         end
       end
 
+      # The configuration's request headers go under the caller's, which
+      # include the provider's own and `Chat#with_headers`.
+      private def apply_request_headers(request : Request) : Nil
+        @config.request_headers.each do |name, value|
+          request.headers[name] = value unless request.headers.has_key?(name)
+        end
+      end
+
       private def self.setup_logging(app : Middleware, settings : Settings) : Middleware
         filters = [
           {/[A-Za-z0-9+\/=]{100,}/, "[BASE64 DATA]"},
@@ -417,12 +444,23 @@ module CrystalLLM
           retry_if: ->(env : Env, exception : Exception) { retry_if(env, exception) })
       end
 
-      # Whether a failed request with a method that is not idempotent on its
-      # own is sent again.
+      # Whether a failed request is sent again: one whose method is
+      # idempotent on its own, or a POST that `retry_post?` clears.
       #
       # :nodoc:
       def self.retry_if(env : Env, exception : Exception?) : Bool
+        cancellation_checkpoint(env)
+        Retry::IDEMPOTENT_METHODS.includes?(env.method) || retry_post?(env, exception)
+      end
+
+      private def self.cancellation_checkpoint(env : Env) : Nil
         Support::Cancellation.check
+      rescue error : CancelledError
+        ReleaseRequest.release(env)
+        raise error
+      end
+
+      private def self.retry_post?(env : Env, exception : Exception?) : Bool
         env.method == "post" && idempotent?(env) && !stream_delivered?(env) &&
           !fall_back_instead?(env, exception)
       end

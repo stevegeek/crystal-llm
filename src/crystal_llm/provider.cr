@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/provider.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/provider.rb @ ruby_llm 2.3.0
 require "digest/sha256"
 require "json"
 require "./error"
@@ -75,7 +75,7 @@ module CrystalLLM
     struct Request
       # The operation other than chat ("embed", "paint", "transcribe",
       # "speak", "moderate", "ocr", "rerank", "judge", "animate", "cache",
-      # "tokenize"), or nil for a chat request.
+      # "tokenize", "compose"), or nil for a chat request.
       getter operation : String?
       getter tools : Hash(String, Tool)
       getter schema : Hash(String, JSON::Any)?
@@ -170,6 +170,16 @@ module CrystalLLM
       {} of String => String
     end
 
+    # The configuration's `request_headers` with `headers` over them, for
+    # requests that bypass the provider's connection.
+    #
+    # :nodoc:
+    def request_headers : Hash(String, String)
+      own = headers
+      names = own.keys.map(&.downcase)
+      @config.request_headers.reject { |name, _| names.includes?(name.downcase) }.merge(own)
+    end
+
     # Returns how many seconds the service asked us to wait before retrying
     # a rate-limited request, or nil when the response carries no timing
     # information. The retry middleware already honors the standard
@@ -209,6 +219,11 @@ module CrystalLLM
     # :nodoc:
     def same_credentials?(other : Provider) : Bool
       settings == other.settings
+    end
+
+    # :nodoc:
+    def transcription_done_event_required? : Bool
+      false
     end
 
     # :nodoc:
@@ -287,6 +302,34 @@ module CrystalLLM
     # :nodoc:
     def tool_search?(model : Model, *, protocol : String | Symbol | Nil = nil) : Bool
       preprocessing_protocol(protocol, model).tool_search?
+    end
+
+    # :nodoc:
+    def program_waiting?(messages : Array(Message), *, model : Model, protocol : String | Symbol | Nil = nil) : Bool
+      preprocessing_protocol(protocol, model).program_waiting?(messages)
+    end
+
+    # :nodoc:
+    def background_tool_calls?(model : Model, *, protocol : String | Symbol | Nil = nil) : Bool
+      preprocessing_protocol(protocol, model).background_tool_calls?
+    end
+
+    # :nodoc:
+    def server_compaction?(compaction : Protocol::Payload, *, model : Model,
+                           protocol : String | Symbol | Nil = nil) : Bool
+      preprocessing_protocol(protocol, model).server_compaction?(compaction)
+    end
+
+    # :nodoc:
+    def manual_compaction?(compaction : Protocol::Payload, *, model : Model,
+                           protocol : String | Symbol | Nil = nil) : Bool
+      resolve_protocol(protocol, model).new(self, model).manual_compaction?(compaction)
+    end
+
+    # :nodoc:
+    def closes_tool_sequence?(tool_call : ToolCall, response : Message, *, model : Model,
+                              protocol : String | Symbol | Nil = nil) : Bool
+      resolve_protocol(protocol, model).new(self, model).closes_tool_sequence?(tool_call, response)
     end
 
     # :nodoc:
@@ -588,13 +631,29 @@ module CrystalLLM
 
     # :nodoc:
     def speak(input : String, *, model : Model?, voice : String?, format : String?,
-              provider_options : Protocol::Payload = Protocol::Payload.new,
+              voice_sample = nil, provider_options : Protocol::Payload = Protocol::Payload.new,
               on_chunk : Proc(SpeechChunk, Nil)? = nil) : Speech
-      protocol = resolve_protocol(nil, model, Request.new(operation: "speak"))
-      protocol.new(self, model).speak(
+      protocol = resolve_protocol(nil, model, Request.new(operation: "speak")).new(self, model)
+      unless voice_sample.nil?
+        provider_options = Support::Utils.deep_merge(protocol.render_voice_sample(voice_sample), provider_options)
+      end
+      protocol.speak(
         input, model: model_id_for(model), voice: voice, format: format, provider_options: provider_options,
         on_chunk: on_chunk
       )
+    end
+
+    # Generates music or a sound effect. With *on_chunk* the audio is streamed.
+    #
+    # :nodoc:
+    def compose(prompt : String, *, model : Model?, duration : Float64? = nil, format : String? = nil,
+                with sources = nil, provider_options : Protocol::Payload = Protocol::Payload.new,
+                on_chunk : Proc(CompositionChunk, Nil)? = nil) : Composition
+      protocol = resolve_protocol(nil, model, Request.new(operation: "compose")).new(self, model)
+      references = Attachment.wrap(sources, config: @config)
+      protocol.reject_options("compose", duration: duration, with: (references.empty? ? nil : references))
+      protocol.compose(prompt, model: model_id_for(model), duration: duration, format: format, with: references,
+        provider_options: provider_options, on_chunk: on_chunk)
     end
 
     # Transcribes audio, streaming each TranscriptionChunk to the block.
@@ -658,12 +717,23 @@ module CrystalLLM
     end
 
     # :nodoc:
+    def search(query : String, *, limit : Int32? = nil, domains : Array(String)? = nil, recency : String? = nil,
+               provider_options : Protocol::Payload = Protocol::Payload.new) : WebSearch
+      protocol = web_protocol("web search")
+      protocol.reject_options("search", limit: limit, domains: domains, recency: recency)
+      protocol.search(query, limit: limit, domains: domains, recency: recency, provider_options: provider_options)
+    end
+
+    # :nodoc:
+    def fetch(url : String, *, provider_options : Protocol::Payload = Protocol::Payload.new) : WebPage
+      web_protocol("web page fetching").fetch(url, provider_options: provider_options)
+    end
+
+    # :nodoc:
     def upload_file(file : Protocol::FileSource, *, filename : String? = nil, purpose : String? = nil,
                     expires_in : Int? = nil, uri : String? = nil, content_type : String? = nil,
                     provider_options : Protocol::Payload = Protocol::Payload.new) : UploadedFile
-      ensure_files_supported!
-
-      protocol = protocols["files"].new(self)
+      protocol = files_protocol
       protocol.reject_options("upload", purpose: purpose, expires_in: expires_in, uri: uri)
       protocol.upload(file, filename: filename, purpose: purpose, expires_in: expires_in.try(&.to_i64), uri: uri,
         content_type: content_type, provider_options: provider_options)
@@ -695,29 +765,103 @@ module CrystalLLM
 
     # :nodoc:
     def find_file(file_id : String) : UploadedFile
-      ensure_files_supported!
-      protocols["files"].new(self).find(file_id)
+      files_protocol.find(file_id)
     end
 
     # Returns the bytes of an uploaded file, as a String holding them.
     #
     # :nodoc:
     def download_file(file_id : String) : String
-      ensure_files_supported!
-      protocols["files"].new(self).download(file_id)
+      files_protocol.download(file_id)
     end
 
     # :nodoc:
     def list_file_uris(uri : String) : Array(String)
-      ensure_files_supported!
-      protocols["files"].new(self).list_uris(uri)
+      files_protocol.list_uris(uri)
     end
 
-    # The value of each of the provider's configuration options, as text.
+    # The files the provider stores, fetched page by page.
+    #
+    # :nodoc:
+    def list_files(*, uri : String? = nil) : Iterator(UploadedFile)
+      protocol = files_protocol("file listing")
+      protocol.reject_options("list", uri: uri)
+      protocol.list(uri: uri)
+    end
+
+    # :nodoc:
+    def delete_file(file_id : String) : Nil
+      Protocol::StoredUploads.delete_file(self, files_protocol("file deletion"), file_id)
+    end
+
+    # :nodoc:
+    def create_vector_store(name : String, *,
+                            provider_options : Protocol::Payload = Protocol::Payload.new) : VectorStore
+      vector_stores_protocol.create_vector_store(name, provider_options: provider_options)
+    end
+
+    # :nodoc:
+    def find_vector_store(id : String) : VectorStore
+      vector_stores_protocol.find_vector_store(id)
+    end
+
+    # :nodoc:
+    def list_vector_stores : Array(VectorStore)
+      vector_stores_protocol.list_vector_stores
+    end
+
+    # :nodoc:
+    def delete_vector_store(id : String) : Nil
+      vector_stores_protocol.delete_vector_store(id)
+    end
+
+    # :nodoc:
+    def add_vector_store_document(store_id : String, file : Protocol::FileSource, *,
+                                  attributes : Protocol::Payload = Protocol::Payload.new) : VectorStore::Document
+      vector_stores_protocol.add_vector_store_document(store_id, file, attributes: attributes)
+    end
+
+    # :nodoc:
+    def remove_vector_store_document(store_id : String, document_id : String) : Nil
+      vector_stores_protocol.remove_vector_store_document(store_id, document_id)
+    end
+
+    # :nodoc:
+    def list_vector_store_documents(store_id : String) : Array(VectorStore::Document)
+      vector_stores_protocol.list_vector_store_documents(store_id)
+    end
+
+    # :nodoc:
+    def create_voice(sample : Protocol::FileSource, *, name : String, consent : Protocol::FileSource? = nil,
+                     language : String? = nil,
+                     provider_options : Protocol::Payload = Protocol::Payload.new) : Voice
+      voices_protocol.create_voice(sample, name: name, consent: consent, language: language,
+        provider_options: provider_options)
+    end
+
+    # :nodoc:
+    def find_voice(id : String) : Voice
+      voices_protocol.find_voice(id)
+    end
+
+    # :nodoc:
+    def list_voices : Array(Voice)
+      voices_protocol.list_voices
+    end
+
+    # :nodoc:
+    def delete_voice(id : String) : Nil
+      voices_protocol.delete_voice(id)
+    end
+
+    # The value of each of the provider's configuration options, as text, and
+    # the request headers sent beside them.
     #
     # :nodoc:
     def settings : Array(String?)
-      self.class.configuration_options.map { |option| @config.setting?(option) }
+      settings = self.class.configuration_options.map { |option| @config.setting?(option) }
+      @config.request_headers.each { |name, value| settings << name << value }
+      settings
     end
 
     # :nodoc:
@@ -754,6 +898,14 @@ module CrystalLLM
       else
         Support::JSONValue.string?(body)
       end
+    end
+
+    # Returns the kind of Error for an HTTP *status* the provider uses in its
+    # own way, or nil to use the shared status mapping.
+    #
+    # :nodoc:
+    def error_class_for(status : Int32) : Transport::ErrorMiddleware::ErrorClass?
+      nil
     end
 
     # Returns the status a response sent as a success really means, for a
@@ -955,12 +1107,13 @@ module CrystalLLM
       false
     end
 
-    # Returns whether *operation* requires an inference model. Override for
-    # endpoints that operate on an explicitly configured resource.
+    # Returns whether *operation* requires an inference model. Web search and
+    # fetch run on the provider's own endpoints. Override for other endpoints
+    # that operate on an explicitly configured resource.
     #
     # :nodoc:
     def self.model_required?(*, operation : String) : Bool
-      true
+      !{"search", "fetch"}.includes?(operation)
     end
 
     # :nodoc:
@@ -1064,10 +1217,27 @@ module CrystalLLM
       raise Error.new("#{slug} doesn't support batch requests") unless protocol.batches?
     end
 
-    private def ensure_files_supported! : Nil
-      return if files?
+    private def files_protocol(feature : String = "file uploads") : Protocol
+      registered_protocol("files", feature)
+    end
 
-      raise Error.new("#{slug} doesn't support file uploads")
+    private def vector_stores_protocol : Protocol
+      registered_protocol("vector_stores", "vector stores")
+    end
+
+    private def voices_protocol : Protocol
+      registered_protocol("voices", "custom voices")
+    end
+
+    private def web_protocol(feature : String) : Protocol
+      registered_protocol("web", feature, owner: name)
+    end
+
+    # The protocol registered under the fixed name *name*, for a *feature*
+    # only some providers have.
+    private def registered_protocol(name : String, feature : String, *, owner : String = slug) : Protocol
+      protocol = protocols[name]? || raise Error.new("#{owner} doesn't support #{feature}")
+      protocol.new(self)
     end
 
     # Returns the protocol class a request goes through: the one named
@@ -1157,7 +1327,9 @@ module CrystalLLM
     end
 
     private def account_digest(*parts) : String
-      Digest::SHA256.hexdigest(parts.join('\0'))
+      values = parts.map(&.to_s).to_a
+      @config.request_headers.map { |name, value| {name.downcase, value} }.sort.each { |pair| values.concat(pair) }
+      Digest::SHA256.hexdigest(values.join('\0'))
     end
 
     private def try_parse_json(maybe_json : JSON::Any) : JSON::Any

@@ -172,7 +172,7 @@ module CrystalLLM
       end
 
       private def retry_request?(env : Env, error : Exception) : Bool
-        IDEMPOTENT_METHODS.includes?(env.method) || @retry_if.call(env, error)
+        @retry_if.call(env, error)
       end
 
       # The seconds to wait before the next attempt, or nil when the

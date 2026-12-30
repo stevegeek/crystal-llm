@@ -1,9 +1,10 @@
-# ported from lib/ruby_llm/model.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/model.rb @ ruby_llm 2.3.0
 require "json"
 require "./model/modalities"
 require "./model/pricing_tier"
 require "./model/pricing_category"
 require "./model/pricing"
+require "./model/price_override"
 
 module CrystalLLM
   # A Model describes one entry in the model registry: the model's identity,
@@ -87,7 +88,7 @@ module CrystalLLM
       return priced[2] if priced && priced[0].same?(config) && priced[1] == revision
 
       override = configured_prices(prices)
-      pricing = override.empty? ? @pricing : Pricing.new(Pricing.overridden(@pricing_data, override))
+      pricing = override.empty? ? @pricing : Pricing.new(PriceOverride.apply(@pricing_data, override))
       @priced = {config, revision, pricing}
       pricing
     end
@@ -186,6 +187,25 @@ module CrystalLLM
       !unlisted_at.nil?
     end
 
+    # Returns the date the provider stops serving the model, as a Time at UTC
+    # midnight, or nil when the provider has announced none or the registry
+    # holds a value that is not a date.
+    #
+    #     CrystalLLM.models.find("gpt-5-mini").shutdown_date # => 2026-12-11 00:00:00 UTC
+    def shutdown_date : Time?
+      Support::Utils.to_date(metadata["shutdown_date"]?)
+    rescue ArgumentError
+      nil
+    end
+
+    # Returns whether the provider has deprecated the model, either by
+    # announcing a `shutdown_date` or through its models.dev status. A
+    # deprecated model usually keeps working until its shutdown date, but the
+    # provider decides when it stops.
+    def deprecated? : Bool
+      metadata["status"]?.try(&.as_s?) == "deprecated" || !shutdown_date.nil?
+    end
+
     # Returns the provider display name and model name combined, e.g.
     # "OpenAI - GPT-6.1 Sol".
     def label : String
@@ -235,12 +255,12 @@ module CrystalLLM
     def cost_for(tokens, *, tier : String | Symbol = "standard") : Cost
       requests = usage_entries_of(tokens)
       unless requests.empty?
-        complete = requests.all? { |entry| entry.usage_available? || !entry.tokens.reported_cost.nil? }
+        complete = requests.all?(&.usage_available?)
         return Cost.aggregate(requests.map { |entry| cost_for(entry.tokens, tier: tier).as(Cost?) }, complete: complete)
       end
 
       usage = tokens.responds_to?(:tokens) ? tokens.tokens : tokens
-      Cost.new(tokens: usage.as?(Tokens), model: self, tier: tier)
+      Cost.new(tokens: usage.as?(Tokens).try(&.without_reported_cost), model: self, tier: tier)
     end
 
     # Returns the Provider class registered for this model's provider slug, or
@@ -297,19 +317,19 @@ module CrystalLLM
       value.is_a?(Time) ? value.to_s("%Y-%m-%d") : value
     end
 
-    private def configured_prices(prices : Hash({String, String}, Hash(String, Float64))) : Hash(String, Float64)
+    private def configured_prices(prices : Hash({String, String}, Hash(String, JSON::Any))) : Hash(String, JSON::Any)
       deployed = Support::JSONValue.string?(metadata["deployed_model_id"]?) ||
                  provider_class.try(&.deployed_model_id(id, CrystalLLM.config))
-      result = {} of String => Float64
+      result = {} of String => JSON::Any
       [deployed, id].compact.each do |model_id|
-        prices_named(prices, model_id).each { |named| result.merge!(named) }
+        prices_named(prices, model_id).each { |named| result = Support::Utils.deep_merge(result, named) }
       end
       result
     end
 
-    private def prices_named(prices : Hash({String, String}, Hash(String, Float64)),
-                             model_id : String) : Array(Hash(String, Float64))
-      named = [] of Hash(String, Float64)
+    private def prices_named(prices : Hash({String, String}, Hash(String, JSON::Any)),
+                             model_id : String) : Array(Hash(String, JSON::Any))
+      named = [] of Hash(String, JSON::Any)
       prices.each do |(slug, name), value|
         named << value if slug == provider && name != model_id && names?(name, model_id)
       end

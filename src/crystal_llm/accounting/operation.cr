@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/accounting/operation.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/accounting/operation.rb @ ruby_llm 2.3.0
 module CrystalLLM
   module Accounting
     # Reads the Hash-like options of an entry point (`provider_options:`,
@@ -63,6 +63,7 @@ module CrystalLLM
                      resolved : Model? = nil)
         @category = category.try(&.to_s)
         @config = context.try(&.config) || CrystalLLM.config
+        CrystalLLM.deprecator.deprecated_model(resolved, config: @config) if resolved
         @model, @provider = if resolved
                               {resolved.as(Model?), Provider.resolve!(resolved.provider).new(@config)}
                             else

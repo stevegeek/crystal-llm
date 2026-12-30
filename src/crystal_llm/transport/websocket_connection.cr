@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/transport/websocket_connection.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/transport/websocket_connection.rb @ ruby_llm 2.3.0
 require "base64"
 require "http/web_socket"
 require "openssl"
@@ -131,7 +131,7 @@ module CrystalLLM
         self
       rescue error
         close
-        raise error
+        raise_failure(error)
       end
 
       def send_text(text : String) : Nil
@@ -215,8 +215,8 @@ module CrystalLLM
           @socket.try(&.write_timeout = @timeout)
           yield websocket
         end
-      rescue error : IO::TimeoutError
-        raise Error.new("WebSocket operation timed out", cause: error)
+      rescue error : IO::Error | OpenSSL::Error
+        raise_failure(error)
       end
 
       private def finish_writer(finished : Channel(Nil)) : Nil
@@ -258,13 +258,13 @@ module CrystalLLM
           {socket, socket}
         end
       rescue error : OpenTimeoutError
-        raise Error.new("WebSocket operation timed out", cause: error)
+        time_out(error)
       end
 
       private def secure_socket(io : IO, socket : TCPSocket, host : String, deadline : Time::Instant) : IO
         Adapter.secure(io, socket, OpenSSL::SSL::Context::Client.new, host, remaining(deadline))
       rescue error : OpenTimeoutError
-        raise Error.new("WebSocket operation timed out", cause: error)
+        time_out(error)
       end
 
       # The opening handshake: an HTTP upgrade the server must accept and
@@ -284,7 +284,8 @@ module CrystalLLM
         wire.flush
         socket.try(&.read_timeout = remaining(deadline))
         answer = HTTP::Client::Response.from_io?(wire, ignore_body: true)
-        raise Error.new("WebSocket connection ended without a close frame") unless answer
+        raise ConnectionError.new("WebSocket connection ended without a close frame") unless answer
+        raise_refused_handshake(answer)
         unless answer.status.switching_protocols?
           raise Error.new("Error during WebSocket handshake: Unexpected response code: #{answer.status_code}")
         end
@@ -292,9 +293,32 @@ module CrystalLLM
           raise Error.new("Error during WebSocket handshake: Sec-WebSocket-Accept mismatch")
         end
       rescue error : IO::TimeoutError
-        raise Error.new("WebSocket operation timed out", cause: error)
-      rescue error : IO::Error
-        raise Error.new("WebSocket connection ended without a close frame", cause: error)
+        time_out(error)
+      rescue error : IO::EOFError
+        raise ConnectionError.new("WebSocket connection ended without a close frame", cause: error)
+      end
+
+      # A server that refuses the upgrade answers with an HTTP error, which
+      # says more than a failed handshake.
+      private def raise_refused_handshake(answer : HTTP::Client::Response) : Nil
+        return if answer.status_code < 400
+
+        headers = HTTP::Headers.new
+        answer.headers["Retry-After"]?.try { |delay| headers["Retry-After"] = delay }
+        response = Response.new(status: answer.status_code, body: "", headers: headers)
+        ErrorMiddleware.parse_error(provider: nil, response: response)
+      end
+
+      private def raise_failure(error : Exception) : NoReturn
+        case error
+        when IO::TimeoutError          then time_out(error)
+        when IO::Error, OpenSSL::Error then raise ConnectionError.new(error.message, cause: error)
+        else                                raise error
+        end
+      end
+
+      private def time_out(cause : IO::TimeoutError = IO::TimeoutError.new("WebSocket operation timed out")) : NoReturn
+        raise ConnectionError.new("WebSocket operation timed out", cause: cause)
       end
 
       private def host_header : String
@@ -305,7 +329,7 @@ module CrystalLLM
 
       private def remaining(deadline : Time::Instant) : Time::Span
         left = deadline - Time.instant
-        raise Error.new("WebSocket operation timed out") unless left.positive?
+        time_out unless left.positive?
 
         left
       end
@@ -327,11 +351,11 @@ module CrystalLLM
         wire = @wire
         case failure = wire.try(&.read_error)
         when IO::TimeoutError
-          @error = Error.new("WebSocket operation timed out", cause: failure)
+          @error = ConnectionError.new("WebSocket operation timed out", cause: failure)
         when Exception
-          @error = Error.new("WebSocket connection ended without a close frame", cause: failure)
+          @error = ConnectionError.new("WebSocket connection ended without a close frame", cause: failure)
         else
-          @error = Error.new("WebSocket connection ended without a close frame") if wire && wire.ended?
+          @error = ConnectionError.new("WebSocket connection ended without a close frame") if wire && wire.ended?
         end
       end
 

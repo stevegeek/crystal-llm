@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/accounting/usage.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/accounting/usage.rb @ ruby_llm 2.3.0
 require "socket"
 require "openssl"
 
@@ -130,6 +130,7 @@ module CrystalLLM
       class Entry
         OPERATIONS = %w[
           chat embedding moderation image speech transcription ocr rerank judgment video research code_execution
+          composition search fetch
         ]
         STATUSES = %w[pending succeeded failed cancelled]
 
@@ -233,10 +234,13 @@ module CrystalLLM
           "moderation"    => "text_tokens",
           "image"         => "images",
           "speech"        => "audio_tokens",
+          "composition"   => "audio_tokens",
           "transcription" => "audio_tokens",
           "ocr"           => "text_tokens",
           "rerank"        => "embeddings",
           "judgment"      => "text_tokens",
+          "search"        => "search_units",
+          "fetch"         => "search_units",
         }
 
         TLS_HANDSHAKE_FAILURE = /\ASSL_connect|does not match the server certificate/
@@ -251,6 +255,8 @@ module CrystalLLM
           @model_info = model
           @entries = [] of Entry
           @pending = [] of Entry
+          @observed_output_details = {} of Entry => Hash(String, Int64?)
+          @observed_input_details = {} of Entry => Hash(String, Int64?)
         end
 
         def start : Entry
@@ -271,9 +277,16 @@ module CrystalLLM
           end
         end
 
-        def observe_tokens(tokens : Tokens) : Nil
+        # Keeps the usage a response reported for the current attempt, so an
+        # attempt that fails after the provider answered, such as a blocked
+        # one, still records what it billed. *input_details* and
+        # *output_details* split image tokens as `Cost.new` takes them.
+        def observe_tokens(tokens : Tokens, *, input_details = nil, output_details = nil) : Nil
           entry = @pending.last?
           return unless entry
+
+          Cost.normalize_details(input_details).try { |details| @observed_input_details[entry] = details }
+          Cost.normalize_details(output_details).try { |details| @observed_output_details[entry] = details }
 
           entry.finish(status: "pending", tokens: entry.tokens.merge(tokens))
         end
@@ -314,6 +327,15 @@ module CrystalLLM
           end
         end
 
+        # Records usage another model ran up within the current attempt, ahead
+        # of it, so the last entry still names the requested model.
+        def add(*, model : String, tokens : Tokens) : Nil
+          entry = Entry.new(operation: @operation, provider: @provider.slug, model: model,
+            owner: Usage.owner, workflow: Usage.workflow)
+          @entries.unshift(entry)
+          finish(entry, status: "succeeded", tokens: tokens, model: find_model(model))
+        end
+
         private def assign_model_info(item) : Nil
           if item.responds_to?(:model_info=) && item.responds_to?(:model)
             item.model_info = result_model(item.model)
@@ -341,9 +363,13 @@ module CrystalLLM
           return model_info if model.nil? || model == model_info.try(&.id)
           return model_info if model_info.try(&.configured_prices?)
 
-          CrystalLLM.models.find(model, provider: @provider.slug, config: @config)
+          find_model(model) || model_info
+        end
+
+        private def find_model(id : String) : Model?
+          CrystalLLM.models.find(id, provider: @provider.slug, config: @config)
         rescue ModelNotFoundError
-          @model_info
+          nil
         end
 
         # A request that never reached the provider, or that the provider
@@ -387,11 +413,16 @@ module CrystalLLM
           (400..499).includes?(status) || ((500..599).includes?(status) && !entry.same?(@answered))
         end
 
-        private def finish(entry : Entry, *, status : String, tokens : Tokens?, cost : Cost? = nil) : Nil
-          cost = (cost if cost && cost.total) || Cost.new(
+        private def finish(entry : Entry, *, status : String, tokens : Tokens?, cost : Cost? = nil,
+                           model : Model? = @model_info) : Nil
+          input_details = @observed_input_details.delete(entry)
+          output_details = @observed_output_details.delete(entry)
+          cost = (cost if cost && (cost.total || cost.detailed_tokens?)) || Cost.new(
             tokens: tokens,
-            model: @model_info,
-            category: CATEGORY_BY_OPERATION[@operation]
+            model: model,
+            category: CATEGORY_BY_OPERATION[@operation],
+            input_details: input_details,
+            output_details: output_details
           )
           entry.finish(status: status, tokens: tokens, cost: cost)
           @pending.delete(entry)

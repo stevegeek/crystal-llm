@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/attachment.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/attachment.rb @ ruby_llm 2.3.0
 require "base64"
 require "json"
 require "uri"
@@ -268,6 +268,11 @@ module CrystalLLM
     # :nodoc:
     property provider_file_store : ProviderFileStore?
 
+    # The key of the record a persistence layer keeps this attachment in.
+    #
+    # :nodoc:
+    property blob_key : String?
+
     # :nodoc:
     def provider_file_id : String?
       (source = @source).is_a?(UploadedFile) ? source.id : nil
@@ -497,19 +502,20 @@ module CrystalLLM
 
     private def media_type(mime_type : String?) : String?
       type = mime_type.to_s.split(';').first?.to_s.strip.downcase
-      type unless type.empty?
+      return if type.empty?
+
+      type == "audio/x-wav" ? "audio/wav" : type
     end
 
     private def determine_mime_type : String
       source = @source
       if source.is_a?(UploadedFile)
-        return source.mime_type || Files::MimeType.for(nil, name: source.filename)
+        return media_type(source.mime_type) || Files::MimeType.for(nil, name: source.filename)
       end
 
       mime_type = Files::MimeType.for(leading_bytes, name: @filename)
       mime_type = content_mime_type(mime_type) if mime_type == "application/octet-stream"
-      mime_type = "audio/wav" if mime_type == "audio/x-wav"
-      mime_type
+      media_type(mime_type) || mime_type
     end
 
     # An IO's bytes were examined already, so it isn't read in full for a
@@ -583,7 +589,7 @@ module CrystalLLM
 
     private def source_filename : String?
       case source = @source
-      when URI          then File.basename(source.path)
+      when URI          then File.basename(source.path).delete('/')
       when UploadedFile then source.filename.to_s
       when Path         then source.basename
       when IO           then extract_filename_from_io(source)

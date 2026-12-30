@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/embedding.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/embedding.rb @ ruby_llm 2.3.0
 module CrystalLLM
   # An Embedding is the result of turning text into numerical vectors.
   # `CrystalLLM.embed` returns one:
@@ -193,6 +193,7 @@ module CrystalLLM
                    metadata = nil,
                    owner : Accounting::Usage::Owner? = nil) : Embedding
       provider_options = Accounting::Fields.hash(provider_options)
+      attachments = Attachment.wrap(sources, config: context.try(&.config))
       report = ->(event : Support::Instrumentation::Payload, result : Embedding) do
         event["result"] = result
         event["response_model"] = result.model
@@ -206,10 +207,10 @@ module CrystalLLM
         "embedding", model, default: :default_embedding_model, category: :embeddings, provider: provider,
         assume_model_exists: assume_model_exists, context: context, owner: owner, report: report
       ).run(input: text, dimensions: dimensions, task_type: task_type, title: title,
-        attachment_count: Attachment.wrap(sources).size, provider_options: provider_options,
+        attachment_count: attachments.size, provider_options: provider_options,
         metadata: Accounting::Fields.hash?(metadata)) do |provider_instance, embedding_model|
         provider_instance.embed(text, model: embedding_model, dimensions: dimensions, task_type: task_type,
-          title: title, with: sources, provider_options: provider_options)
+          title: title, with: attachments, provider_options: provider_options)
       end
     end
 

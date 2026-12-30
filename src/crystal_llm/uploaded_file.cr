@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/uploaded_file.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/uploaded_file.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -13,7 +13,8 @@ module CrystalLLM
   #     file.byte_size # => 1234
   #
   # File ids are provider-owned. Persist `provider` alongside `id` and pass it
-  # back when finding or downloading the file later.
+  # back when finding, downloading, or deleting the file later. `all` lists the
+  # files a provider stores.
   class UploadedFile
     include Support::Inspectable
 
@@ -143,6 +144,44 @@ module CrystalLLM
     def self.download(id : String, *, provider : String | Symbol | Nil = nil,
                       context : Context? = nil) : DownloadedFile
       DownloadedFile.new(provider_for(provider, context).download_file(id))
+    end
+
+    # Returns an Iterator over the files stored with the provider, each an
+    # UploadedFile. Pages are fetched as you iterate, so taking the first few
+    # files makes only the requests those files need. When *provider* is
+    # omitted, the provider of the configured default model is used.
+    #
+    #     CrystalLLM::UploadedFile.all(provider: :anthropic).first(10).to_a
+    #     CrystalLLM::UploadedFile.all(provider: :openai).select { |file| file.purpose == "batch" }
+    #
+    # Storage-backed providers (Vertex AI and Bedrock) list the objects under
+    # *uri*, a bucket prefix such as "gs://my-bucket/in/", otherwise the objects
+    # under the configured bucket. Providers that cannot carry *uri* raise
+    # ArgumentError. Providers without a file listing raise `Error`.
+    def self.all(*, provider : String | Symbol | Nil = nil, context : Context? = nil,
+                 uri : String? = nil) : Iterator(UploadedFile)
+      provider_for(provider, context).list_files(uri: uri)
+    end
+
+    # Deletes the provider file *id*. When *provider* is omitted, the provider
+    # of the configured default model is used.
+    #
+    #     CrystalLLM::UploadedFile.delete("file_123", provider: :openai)
+    #
+    # Chats stop reusing the deleted file for their attachments and upload them
+    # again when needed. Providers without file deletion raise `Error`.
+    def self.delete(id : String, *, provider : String | Symbol | Nil = nil, context : Context? = nil) : Nil
+      provider_for(provider, context).delete_file(id)
+    end
+
+    # Deletes this file from its provider and returns self. Pass the *context*
+    # the file was uploaded with, if any.
+    #
+    #     file = CrystalLLM.upload("notes.pdf", provider: :anthropic)
+    #     file.delete
+    def delete(*, context : Context? = nil) : self
+      UploadedFile.delete(id, provider: provider, context: context)
+      self
     end
 
     private def self.provider_for(provider : String | Symbol | Nil, context : Context?) : Provider

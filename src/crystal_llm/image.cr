@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/image.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/image.rb @ ruby_llm 2.3.0
 require "base64"
 
 module CrystalLLM
@@ -269,7 +269,8 @@ module CrystalLLM
     def cost : Cost
       return crystal_llm_usage_cost unless crystal_llm_usage_entries.empty?
 
-      Cost.new(tokens: tokens, model: model_info, category: "images", input_details: input_tokens_details)
+      Cost.new(tokens: tokens, model: model_info, category: "images", input_details: input_tokens_details,
+        output_details: output_tokens_details)
     end
 
     # Returns the image's Model from its provider's registry, falling back
@@ -281,6 +282,10 @@ module CrystalLLM
 
     private def input_tokens_details : Hash(String, JSON::Any)?
       @raw_usage["input_tokens_details"]?.try(&.as_h?)
+    end
+
+    private def output_tokens_details : Hash(String, JSON::Any)?
+      @raw_usage["output_tokens_details"]?.try(&.as_h?)
     end
 
     # :nodoc:

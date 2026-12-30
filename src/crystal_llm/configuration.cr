@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/configuration.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/configuration.rb @ ruby_llm 2.3.0
 require "log"
 
 module CrystalLLM
@@ -37,7 +37,10 @@ module CrystalLLM
   #   and `broadcast_messages`.
   class Configuration
     # :nodoc:
-    SECRET_OPTION = /_(key|secret|token)\z/
+    SECRET_OPTION = /_(key|secret|token|credentials)\z/
+
+    # :nodoc:
+    SECRET_HEADER = /(?:\A|[-_])(?:key|secret|token|authorization)\z/i
 
     # Instance variables that are bookkeeping, not options.
     private INTERNAL_STATE = %w[prices revision copy]
@@ -75,7 +78,7 @@ module CrystalLLM
     # The prices set with `price`, keyed by `{provider, model}`.
     #
     # :nodoc:
-    getter prices : Hash({String, String}, Hash(String, Float64)) = {} of {String, String} => Hash(String, Float64)
+    getter prices : Hash({String, String}, Hash(String, JSON::Any)) = {} of {String, String} => Hash(String, JSON::Any)
 
     @copy : Bool = false
 
@@ -100,6 +103,9 @@ module CrystalLLM
     # The model id used by `CrystalLLM.speak` when no model is given.
     option default_speech_model : String = "gpt-4o-mini-tts-2025-12-15"
 
+    # The model id used by `CrystalLLM.compose` when no model is given.
+    option default_composition_model : String = "lyria-3.5"
+
     # The model id used by `CrystalLLM.transcribe` when no model is given.
     option default_transcription_model : String = "gpt-transcribe"
 
@@ -108,6 +114,26 @@ module CrystalLLM
 
     # The model id used by `CrystalLLM.animate` when no model is given.
     option default_video_model : String = "grok-imagine-video-1.5"
+
+    # The provider used by `CrystalLLM.search` when no provider is given.
+    # Default: nil, so `CrystalLLM.search` needs a `provider:` until you set
+    # one.
+    option default_search_provider : String? = nil
+
+    # :ditto:
+    def default_search_provider=(provider : Symbol)
+      self.default_search_provider = provider.to_s
+    end
+
+    # The provider used by `CrystalLLM.fetch` when no provider is given.
+    # Default: nil, so `CrystalLLM.fetch` needs a `provider:` until you set
+    # one.
+    option default_fetch_provider : String? = nil
+
+    # :ditto:
+    def default_fetch_provider=(provider : Symbol)
+      self.default_fetch_provider = provider.to_s
+    end
 
     # Seconds `CrystalLLM.animate` waits for a video job to finish before
     # raising an error.
@@ -238,6 +264,33 @@ module CrystalLLM
     # Proxy URL for all requests, such as "http://proxy.example.com:8080".
     option http_proxy : String? = nil
 
+    # Headers sent with every request to a provider's endpoints, such as an AI
+    # gateway's credentials, as a Hash of names to values. The provider's own
+    # headers and `Chat#with_headers` win over a header of the same name set
+    # here. A header with a blank value is left out. Fetching URL attachments
+    # and hosted media, MCP servers, and OAuth token endpoints don't get them.
+    #
+    #     CrystalLLM.context do |config|
+    #       config.openai_api_base = "https://gateway.example.com/v1/openai"
+    #       config.request_headers = {"X-Gateway-Key" => ENV["GATEWAY_KEY"]?}
+    #     end
+    @request_headers : Hash(String, String) = {} of String => String
+
+    # :ditto:
+    def request_headers : Hash(String, String)
+      @request_headers
+    end
+
+    # :ditto:
+    def request_headers=(headers : Hash | NamedTuple | Nil) : Hash(String, String)
+      kept = {} of String => String
+      headers.try &.each do |name, value|
+        kept[name.to_s] = value.to_s unless value.to_s.blank?
+      end
+      @revision += 1
+      @request_headers = kept
+    end
+
     # TLS options for all requests: a `Transport::SSLOptions`, or a NamedTuple
     # of its keys, such as `{ca_file: "/certs/internal-ca.pem"}` or
     # `{verify: false}`. The options are immutable, so a context shares them
@@ -293,6 +346,16 @@ module CrystalLLM
     # How deprecation warnings are handled: "warn", "silence", or "raise".
     option deprecation_behavior : String = "warn"
 
+    # How resolving a model the provider has deprecated is handled: "warn"
+    # logs once per model, "silence" ignores it, and "raise" raises
+    # DeprecationError, for example in CI.
+    option model_deprecation_behavior : String = "warn"
+
+    # :ditto:
+    def model_deprecation_behavior=(behavior : Symbol)
+      self.model_deprecation_behavior = behavior.to_s
+    end
+
     # Whether `Error#message` leaves out what the provider wrote. When true, a
     # provider's error reads as its HTTP status, provider, and error code
     # only, because providers often quote the request back. The text stays on
@@ -339,15 +402,39 @@ module CrystalLLM
     # price, or when the registry has none:
     #
     #     CrystalLLM.configure do |config|
-    #       config.price "gpt-5.6-luna", provider: "azure", input: 0.24, output: 1.44
+    #       config.price "gpt-5.6-luna", provider: "azure",
+    #         text_tokens: {standard: {input_per_million: 0.24, output_per_million: 1.44}}
+    #       config.price "Cohere-rerank-v4.0-fast", provider: "azure",
+    #         search_units: {standard: {input_per_million: 2000}}
     #     end
     #
-    # The prices are `input`, `output`, `cache_read`, and `cache_write` per
-    # million tokens, and `characters`, `audio_seconds`, and `search_units`
-    # per million of those units. Prices you leave out stay as the registry
-    # has them, and so do the batch and long-context rates. A model takes its
-    # prices under the id you call it by, including an id the registry does
-    # not list.
+    # The prices have the shape `Model#pricing` returns from `to_h`: a
+    # category, then a tier, then the price.
+    #
+    # `text_tokens` takes the tiers `standard`, `batch`, and `long_context`,
+    # each with `input_per_million`, `output_per_million`,
+    # `cache_read_input_per_million`, `cache_write_input_per_million`, and
+    # `reasoning_output_per_million`. Long-context rates come with
+    # `long_context_threshold`, the prompt size in tokens above which they
+    # apply, and the threshold replaces every context tier the registry lists:
+    #
+    #     config.price "gemini-3.1-pro-preview", provider: "gemini",
+    #       text_tokens: {
+    #         standard:               {input_per_million: 2, output_per_million: 12},
+    #         long_context:           {input_per_million: 4, output_per_million: 18},
+    #         long_context_threshold: 200_000,
+    #       }
+    #
+    # `images` and `audio_tokens` take `standard` with `input_per_million` and
+    # `output_per_million`. `embeddings` takes `standard` with
+    # `input_per_million`. `characters`, `audio_seconds`, and `search_units`
+    # take `standard` and `batch` with `input_per_million`.
+    #
+    # Each price replaces its own entry only. Prices you leave out stay as the
+    # registry has them. A reasoning price the registry lists at the output
+    # price follows a new output price. A model takes its prices under the id
+    # you call it by, including an id the registry does not list. An unknown
+    # key or a price that is not a number raises ArgumentError.
     #
     # `Model#pricing`, `Model#price`, and every Cost use the prices from then
     # on, and a registry refresh keeps them. They belong to the global
@@ -360,9 +447,9 @@ module CrystalLLM
       end
 
       key = {provider.to_s, model}
-      override = Model::Pricing.override(**prices)
       updated = @prices.dup
-      updated[key] = (@prices[key]? || {} of String => Float64).merge(override)
+      updated[key] = Support::Utils.deep_merge(@prices[key]? || {} of String => JSON::Any,
+        Model::PriceOverride.parse(prices))
       @prices = updated
       @revision += 1
     end
@@ -372,6 +459,7 @@ module CrystalLLM
       copy = super
       copy.mark_as_copy
       copy.copy_file_converters
+      copy.copy_request_headers
       copy
     end
 
@@ -385,19 +473,24 @@ module CrystalLLM
       @file_converters = @file_converters.dup
     end
 
-    # The values of the credential options set on this configuration, which
-    # logging replaces before writing a line.
+    protected def copy_request_headers : Nil
+      @request_headers = @request_headers.dup
+    end
+
+    # The values of the credential options and credential request headers set
+    # on this configuration, which logging replaces before writing a line.
     #
     # :nodoc:
     def secret_values : Array(String)
       values = [] of String
       {% for ivar in @type.instance_vars %}
-        {% if ivar.name.stringify =~ /_(key|secret|token)\z/ %}
+        {% if ivar.name.stringify =~ /_(key|secret|token|credentials)\z/ %}
           if (value = @{{ ivar.name }}).is_a?(String)
             values << value
           end
         {% end %}
       {% end %}
+      request_headers.each { |name, value| values << value if name.matches?(SECRET_HEADER) }
       values
     end
 
@@ -451,14 +544,15 @@ module CrystalLLM
     end
 
     # Credentials stay out of console and log output: options whose names end
-    # in `_id`, `_key`, `_secret`, `_token`, `_credential_provider`, or
-    # `_proxy` are left out.
+    # in `_id`, `_key`, `_secret`, `_token`, `_credentials`,
+    # `_credential_provider`, or `_proxy` are left out, and so are the TLS
+    # options and the request headers.
     #
     # :nodoc:
     def inspect(io : IO) : Nil
       io << "#<" << self.class.name
       {% begin %}
-        {% shown = @type.instance_vars.reject { |ivar| ivar.name.stringify =~ /(_id|_key|_secret|_token|_credential_provider|_proxy)\z/ || ivar.name.stringify == "ssl" } %}
+        {% shown = @type.instance_vars.reject { |ivar| ivar.name.stringify =~ /(_id|_key|_secret|_token|_credentials|_credential_provider|_proxy)\z/ || %w[ssl request_headers].includes?(ivar.name.stringify) } %}
         {% for ivar, index in shown %}
           io << {{ index == 0 ? " " : ", " }} << "@" << {{ ivar.name.stringify }} << "="
           @{{ ivar.name }}.inspect(io)

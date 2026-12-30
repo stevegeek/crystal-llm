@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/models.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/models.rb @ ruby_llm 2.3.0
 require "json"
 require "./models/aliases"
 require "./models/lookup"
@@ -334,6 +334,7 @@ module CrystalLLM
         model = Models.find_configured(model_id, provider: provider, config: config)
         provider_class = Provider.resolve!(model.provider)
       end
+      CrystalLLM.deprecator.deprecated_model(model, config: config)
       {model, provider_class.new(config)}
     end
 

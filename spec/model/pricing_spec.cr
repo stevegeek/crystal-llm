@@ -34,23 +34,4 @@ describe CrystalLLM::Model::Pricing do
     pricing.text_tokens.standard.should be_nil
     pricing.to_h.should eq(json_hash(%({"images": {"standard": {"input_per_million": 0}}})))
   end
-
-  describe ".overridden" do
-    it "sets the standard prices without changing the data it was given" do
-      data = json_hash(%({"text_tokens": {"standard": {"input_per_million": 3, "output_per_million": 15},
-        "batch": {"input_per_million": 1.5}}}))
-      overridden = CrystalLLM::Model::Pricing.overridden(data, {"input" => 1.0, "search_units" => 2000.0})
-
-      overridden.should eq(json_hash(%({"text_tokens": {"standard": {"input_per_million": 1.0, "output_per_million": 15},
-        "batch": {"input_per_million": 1.5}}, "search_units": {"standard": {"input_per_million": 2000.0}}})))
-      data["text_tokens"].as_h["standard"].as_h["input_per_million"].should eq(JSON::Any.new(3_i64))
-    end
-
-    it "keeps a reasoning price that differs from the output price" do
-      data = json_hash(%({"text_tokens": {"standard": {"output_per_million": 15, "reasoning_output_per_million": 20}}}))
-      overridden = CrystalLLM::Model::Pricing.overridden(data, {"output" => 4.0})
-
-      overridden["text_tokens"].as_h["standard"].as_h["reasoning_output_per_million"].should eq(JSON::Any.new(20_i64))
-    end
-  end
 end

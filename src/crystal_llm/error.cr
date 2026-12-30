@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/error.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/error.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -173,6 +173,44 @@ module CrystalLLM
   # Raised when a chat exceeds its limit of tool rounds.
   class ToolRoundLimitError < Exception; end
 
+  # Raised by `Chat#complete` when a structured answer still fails the
+  # validator given to `Chat#with_schema(validate:)` once its retries are
+  # spent. Every answer and the errors sent back stay in the conversation. Not
+  # an `Error`, which a record takes for a failed request and a job may retry.
+  #
+  #     begin
+  #       chat.ask "Generate an adult named Alice"
+  #     rescue error : CrystalLLM::OutputValidationError
+  #       error.errors              # => ["Age must be at least 18"]
+  #       error.reply.try(&.parsed) # => {"name" => "Alice", "age" => 12}
+  #     end
+  class OutputValidationError < Exception
+    # The errors the last answer failed with.
+    getter errors : Array(String)
+
+    # The last answer, the Message that failed validation.
+    getter reply : Message?
+
+    # Creates the error with *message*, the *errors* the last answer failed
+    # with, and that answer as *reply*.
+    def initialize(message : String? = nil, *, @errors : Array(String) = [] of String, @reply : Message? = nil)
+      super(message)
+    end
+  end
+
+  # Raised by `Chat#complete` when the turn has spent the limit set with
+  # `Chat#with_tool_options(cost:)`, or when its cost is unknown because a
+  # model has no price. Every tool call of the rounds that ran has its result,
+  # so another `complete` continues with a fresh count. Not an `Error`, which a
+  # record takes for a failed request and a job may retry.
+  class CostLimitError < Exception; end
+
+  # Raised inside a chat's tool call that ran past the seconds set with
+  # `Tool.timeout` or `Chat#with_tool_options(timeout:)`, for a
+  # `Tool.rescue_from` handler to answer. Without a handler, the model receives
+  # the error's message as the call's result and the chat goes on.
+  class ToolTimeoutError < Exception; end
+
   # Raised when a tool call is acted on while it is still running.
   class ToolCallRunningError < Exception; end
 
@@ -226,6 +264,12 @@ module CrystalLLM
   class UnsupportedParameterError < BadRequestError
     # The name of the rejected parameter, or nil.
     getter parameter : String?
+
+    # The request field the provider named, as a dotted path such as
+    # "reasoning.effort", which a provider option may have set.
+    #
+    # :nodoc:
+    property request_field : String? = nil
 
     def initialize(message : String? = nil, *, parameter : String? = nil, response : Transport::Response? = nil,
                    provider : String? = nil, provider_message : String? = nil,
@@ -321,7 +365,9 @@ module CrystalLLM
     end
   end
 
-  # Raised for HTTP 502, 503, and 504 responses when the provider is
+  # Raised for HTTP 408, 502, 503, and 504 responses, and for the 520 to 524 a
+  # proxy answers for a server that sent it an unexpected response, that it
+  # cannot reach, or that did not answer in time, when the provider is
   # temporarily unavailable.
   class ServiceUnavailableError < Error
     # :nodoc:
@@ -330,7 +376,11 @@ module CrystalLLM
     end
   end
 
-  # Raised when the provider could not be reached or the connection broke.
+  # Raised when a request never gets a whole answer from the provider or an MCP
+  # server: the connection is refused or drops, TLS fails, the request times
+  # out, or a stream closes before its answer ends. Provider requests are
+  # retried first, following `Configuration#max_retries`, except a stream that
+  # delivered events. The original exception, if any, is its `cause`.
   class ConnectionError < Error
     # Returns whether the connection failed because it timed out.
     #

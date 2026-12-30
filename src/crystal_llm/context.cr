@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/context.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/context.rb @ ruby_llm 2.3.0
 module CrystalLLM
   # A Context is an isolated configuration scope. It offers the same entry
   # points as the top-level CrystalLLM module but reads from its own
@@ -135,6 +135,18 @@ module CrystalLLM
       Speech.speak(input, **options, context: self, on_chunk: block)
     end
 
+    # Generates music or a sound effect using this context's configuration.
+    # Given a block, yields CompositionChunk objects and returns the complete
+    # Composition. Accepts the same arguments as `CrystalLLM.compose`.
+    def compose(prompt : String, **options) : Composition
+      Composition.compose(prompt, **options, context: self)
+    end
+
+    # :ditto:
+    def compose(prompt : String, **options, &block : CompositionChunk ->) : Composition
+      Composition.compose(prompt, **options, context: self, on_chunk: block)
+    end
+
     # Transcribes audio using this context's configuration. Accepts the same
     # arguments as `CrystalLLM.transcribe`.
     def transcribe(audio_file : Protocol::FileSource, **options) : Transcription
@@ -156,6 +168,18 @@ module CrystalLLM
     # arguments as `CrystalLLM.rerank`.
     def rerank(query : String, documents : Array(String), **options) : Rerank
       Rerank.rerank(query, documents, **options, context: self)
+    end
+
+    # Searches the web using this context's configuration. Accepts the same
+    # arguments as `CrystalLLM.search`.
+    def search(query : String, **options) : WebSearch
+      WebSearch.search(query, **options, context: self)
+    end
+
+    # Reads a web page using this context's configuration. Accepts the same
+    # arguments as `CrystalLLM.fetch`.
+    def fetch(url : String | URI, **options) : WebPage
+      WebPage.fetch(url, **options, context: self)
     end
 
     # Uploads a file to a provider using this context's configuration.

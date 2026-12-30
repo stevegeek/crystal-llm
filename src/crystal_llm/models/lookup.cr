@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/models/lookup.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/models/lookup.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class Models
     # Finds registry entries by model id, resolving aliases, provider registry
@@ -61,9 +61,16 @@ module CrystalLLM
       end
 
       private def bare_matches(model_id : String) : Array(Model)
-        resolved_id = Aliases.resolve(model_id)
-        matches = models_by_id[model_id]? || [] of Model
-        resolved_id == model_id ? matches : matches + aliased_matches(model_id, resolved_id)
+        index = models_by_id
+        exact = index[model_id]? || [] of Model
+        targets = Aliases.aliases[model_id]?
+        return exact unless targets
+
+        matches = exact.dup
+        targets.each do |provider, target|
+          index[target]?.try(&.each { |model| matches << model if model.provider == provider })
+        end
+        matches
       end
 
       # One provider's configuration problem, such as a stale deployment, must
@@ -78,13 +85,13 @@ module CrystalLLM
         end
       end
 
-      # Bare-name matches come first so they win ties; each configured
+      # Exact matches come first so they win ties; each configured
       # provider then adds what it serves under its own alias or registry id,
       # as with `provider:`.
       private def configured_candidates(model_id : String, config : Configuration,
                                         errors : Array(ConfigurationError)) : Array(Model)
         slugs = Provider.configured_providers(config).map(&.slug)
-        matches = bare_matches(model_id).select { |model| slugs.includes?(model.provider) }
+        matches = (models_by_id[model_id]? || [] of Model).select { |model| slugs.includes?(model.provider) }
         matches + slugs.compact_map do |slug|
           find_with_provider(model_id, slug, config)
         rescue ModelNotFoundError
@@ -92,12 +99,6 @@ module CrystalLLM
         rescue e : ConfigurationError
           errors << e
           nil
-        end
-      end
-
-      private def aliased_matches(model_id : String, resolved_id : String) : Array(Model)
-        (models_by_id[resolved_id]? || [] of Model).select do |model|
-          Aliases.resolve(model_id, model.provider) == resolved_id
         end
       end
 

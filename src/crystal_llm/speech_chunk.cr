@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/speech_chunk.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/speech_chunk.rb @ ruby_llm 2.3.0
 module CrystalLLM
   # A piece of generated audio, yielded by `CrystalLLM.speak` as it arrives.
   # Chunks are consecutive bytes of one recording, not separate audio files.

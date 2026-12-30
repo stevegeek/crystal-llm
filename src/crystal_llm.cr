@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm.rb @ ruby_llm 2.3.0
 #
 # CrystalLLM — a delightful Crystal interface to modern AI language models.
 #
@@ -19,6 +19,7 @@ require "./crystal_llm/support/deprecated_job_predicates"
 require "./crystal_llm/support/deprecator"
 require "./crystal_llm/support/inspectable"
 require "./crystal_llm/support/instrumentation"
+require "./crystal_llm/support/partial_json"
 require "./crystal_llm/support/process_cache"
 require "./crystal_llm/support/progress_reporter"
 require "./crystal_llm/support/utils"
@@ -30,6 +31,7 @@ require "./crystal_llm/cost"
 require "./crystal_llm/model"
 require "./crystal_llm/models"
 require "./crystal_llm/accounting/usage"
+require "./crystal_llm/accounting/billed_requests"
 require "./crystal_llm/transport/ssl_options"
 require "./crystal_llm/transport/multipart"
 require "./crystal_llm/transport/env"
@@ -75,6 +77,7 @@ require "./crystal_llm/mcp"
 require "./crystal_llm/file_store"
 require "./crystal_llm/protocol"
 require "./crystal_llm/provider"
+require "./crystal_llm/provider/local_agent"
 require "./crystal_llm/accounting/operation"
 require "./crystal_llm/fallback"
 require "./crystal_llm/chat/tool_call_ids"
@@ -94,8 +97,11 @@ require "./crystal_llm/moderation"
 require "./crystal_llm/image"
 require "./crystal_llm/video"
 require "./crystal_llm/video_job"
+require "./crystal_llm/voice"
 require "./crystal_llm/speech"
 require "./crystal_llm/speech_chunk"
+require "./crystal_llm/composition"
+require "./crystal_llm/composition_chunk"
 require "./crystal_llm/transcription"
 require "./crystal_llm/transcription/segment"
 require "./crystal_llm/transcription/wav_audio"
@@ -105,6 +111,10 @@ require "./crystal_llm/rerank"
 require "./crystal_llm/tokenization"
 require "./crystal_llm/cached_content"
 require "./crystal_llm/research_job"
+require "./crystal_llm/vector_store"
+require "./crystal_llm/web_page"
+require "./crystal_llm/web_search"
+require "./crystal_llm/refusal"
 require "./crystal_llm/score"
 require "./crystal_llm/judgment"
 require "./crystal_llm/judge"
@@ -343,6 +353,21 @@ module CrystalLLM
     Speech.speak(input, **options, on_chunk: block)
   end
 
+  # Generates music or a sound effect from a prompt and returns a
+  # Composition. Given a block, yields CompositionChunk objects as audio
+  # arrives. Arguments are forwarded to `Composition.compose`.
+  #
+  #     song = CrystalLLM.compose "An upbeat surf rock instrumental"
+  #     song.save("surf.mp3")
+  def self.compose(prompt : String, **options) : Composition
+    Composition.compose(prompt, **options)
+  end
+
+  # :ditto:
+  def self.compose(prompt : String, **options, &block : CompositionChunk ->) : Composition
+    Composition.compose(prompt, **options, on_chunk: block)
+  end
+
   # Transcribes an audio file and returns a Transcription. Arguments are
   # forwarded to `Transcription.transcribe`. Given a block, the transcript
   # streams as TranscriptionChunk objects.
@@ -395,6 +420,24 @@ module CrystalLLM
   # :ditto:
   def self.judge(input = nil, **options, &) : Judgment
     Judge.judge(input, **options) { |data| with data yield data }
+  end
+
+  # Searches the web and returns a WebSearch with ranked results and no
+  # generated answer. Arguments are forwarded to `WebSearch.search`.
+  #
+  #     search = CrystalLLM.search("Crystal 1.21 release notes", provider: :perplexity)
+  #     search.results.first.url
+  def self.search(query : String, **options) : WebSearch
+    WebSearch.search(query, **options)
+  end
+
+  # Reads a web page through a provider and returns a WebPage with its text.
+  # Arguments are forwarded to `WebPage.fetch`.
+  #
+  #     page = CrystalLLM.fetch("https://crystal-lang.org/blog/", provider: :deepseek)
+  #     page.markdown
+  def self.fetch(url : String | URI, **options) : WebPage
+    WebPage.fetch(url, **options)
   end
 
   # Uploads a file to a provider and returns an UploadedFile that can be

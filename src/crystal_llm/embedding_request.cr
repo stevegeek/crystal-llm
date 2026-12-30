@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/embedding_request.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/embedding_request.rb @ ruby_llm 2.3.0
 module CrystalLLM
   # An EmbeddingRequest is an embedding awaiting a provider-side batch.
   # `CrystalLLM.embed_later` stages one; submit an array of them with
@@ -31,8 +31,9 @@ module CrystalLLM
     property result : Embedding? = nil
 
     # :nodoc:
-    def initialize(@text : String | Array(String), *, model : String? = nil,
+    def initialize(text : String | Array(String), *, model : String? = nil,
                    provider : String | Symbol | Nil = nil, @dimensions : Int32? = nil, context : Context? = nil)
+      @text = text.is_a?(Array) ? text.dup : text
       config = context.try(&.config) || CrystalLLM.config
       model ||= config.default_embedding_model
       resolved, @provider = Models.resolve(model, provider: provider, config: config)

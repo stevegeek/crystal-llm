@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/cost.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/cost.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -134,7 +134,7 @@ module CrystalLLM
     private def self.missing_recorded_components(amounts : Amounts, tokens : Tokens?,
                                                  total : Float64?) : Array(Component)
       if tokens
-        Component.values.select do |component|
+        Component.values.reject(&.thinking?).select do |component|
           (token_count(tokens, component) || 0.0) > 0 && amounts[component].nil?
         end
       elsif total && amounts.values.any? { |amount| !amount.nil? }
@@ -176,17 +176,18 @@ module CrystalLLM
     @model : Model? = nil
     @category : String = "text_tokens"
     @input_details : Hash(String, Int64?)? = nil
+    @output_details : Hash(String, Int64?)? = nil
     @tier : String = "standard"
     @cache_write_multipliers : Hash(String, Float64)? = nil
 
     # Prices *tokens* against *model*. *category* names the pricing category
     # the operation bills under, *tier* is "standard" or "batch", and
-    # *input_details* splits image-generation input into "text_tokens" and
-    # "image_tokens".
+    # *input_details* and *output_details* split image-generation tokens into
+    # "text_tokens" and "image_tokens".
     #
     # :nodoc:
     def initialize(*, tokens : Tokens? = nil, model : Model | String | Nil = nil,
-                   category : String | Symbol = "text_tokens", input_details = nil,
+                   category : String | Symbol = "text_tokens", input_details = nil, output_details = nil,
                    tier : String | Symbol = "standard", complete : Bool = true, total : Number? = nil)
       @amounts = Amounts.new
       @missing = [] of Component
@@ -194,7 +195,8 @@ module CrystalLLM
       @tokens = tokens
       @model = normalize_model(model)
       @category = category.to_s
-      @input_details = normalize_input_details(input_details)
+      @input_details = Cost.normalize_details(input_details)
+      @output_details = Cost.normalize_details(output_details)
       @tier = tier.to_s
       Component.each { |component| @amounts[component] = amount_for(component) }
       @missing = Component.values.select { |component| missing_component?(component) }
@@ -309,19 +311,28 @@ module CrystalLLM
       @amounts[component]?
     end
 
+    # Whether the text and image halves of image tokens were priced apart.
+    #
+    # :nodoc:
+    def detailed_tokens? : Bool
+      detailed_image_input? || detailed_image_output?
+    end
+
     private def reported_total : Float64?
       @tokens.try(&.reported_cost)
     end
 
     private def missing_component?(component : Component) : Bool
-      return image_input_missing? if component.input? && detailed_image_input?
+      return image_tokens_missing?(image_input_parts) if component.input? && detailed_image_input?
+      return image_tokens_missing?(image_output_parts) if component.output? && detailed_image_output?
       return cache_write_missing? if component.cache_write? && repriced_cache_writes?
 
       (tokens_for(component) || 0.0) > 0 && price_for(component).nil?
     end
 
     private def amount_for(component : Component) : Float64?
-      return image_input_amount if component.input? && detailed_image_input?
+      return image_token_amount(image_input_parts) if component.input? && detailed_image_input?
+      return image_token_amount(image_output_parts) if component.output? && detailed_image_output?
       return cache_write_amount if component.cache_write? && repriced_cache_writes?
 
       token_count = tokens_for(component)
@@ -461,21 +472,29 @@ module CrystalLLM
     end
 
     private def detailed_image_input? : Bool
-      image_cost? && !@input_details.nil? && image_input_parts.any? { |(tokens, _)| !tokens.nil? }
+      detailed_image_tokens?(@input_details, image_input_parts)
     end
 
-    private def image_input_amount : Float64?
-      return nil if image_input_missing?
+    private def detailed_image_output? : Bool
+      detailed_image_tokens?(@output_details, image_output_parts)
+    end
 
-      image_input_parts.sum(0.0) do |(token_count, price)|
+    private def detailed_image_tokens?(details : Hash(String, Int64?)?, parts : Array({Int64?, Float64?})) : Bool
+      image_cost? && !details.nil? && parts.any? { |(tokens, _)| !tokens.nil? }
+    end
+
+    private def image_token_amount(parts : Array({Int64?, Float64?})) : Float64?
+      return nil if image_tokens_missing?(parts)
+
+      parts.sum(0.0) do |(token_count, price)|
         next 0.0 if token_count.nil? || token_count.zero? || price.nil?
 
         token_count * price / PER_MILLION
       end
     end
 
-    private def image_input_missing? : Bool
-      image_input_parts.any? do |(token_count, price)|
+    private def image_tokens_missing?(parts : Array({Int64?, Float64?})) : Bool
+      parts.any? do |(token_count, price)|
         (token_count || 0_i64) > 0 && price.nil?
       end
     end
@@ -484,20 +503,36 @@ module CrystalLLM
     # `{token count, price}`.
     private def image_input_parts : Array({Int64?, Float64?})
       [
-        {input_detail("text_tokens"), text_input_price},
-        {input_detail("image_tokens"), image_pricing.input || text_input_price},
+        {@input_details.try(&.["text_tokens"]?), text_input_price},
+        {@input_details.try(&.["image_tokens"]?), image_pricing.input || text_input_price},
       ]
     end
 
-    private def input_detail(key : String) : Int64?
-      @input_details.try(&.[key]?)
+    # The text and image halves of image-generation output, as
+    # `{token count, price}`.
+    private def image_output_parts : Array({Int64?, Float64?})
+      [
+        {@output_details.try(&.["text_tokens"]?), text_output_price},
+        {@output_details.try(&.["image_tokens"]?), image_pricing.output || text_output_price},
+      ]
     end
 
     private def thinking_priced_separately? : Bool
       reasoning_price = price_for(Component::Thinking)
       return false unless reasoning_price
 
-      text_output_price.nil? || reasoning_price != text_output_price
+      output_price = output_price_beside_thinking
+      output_price.nil? || reasoning_price != output_price
+    end
+
+    # A context tier without a thinking price leaves the standard one, which
+    # compares with the output price listed beside it.
+    private def output_price_beside_thinking : Float64?
+      if @tier == "batch" || text_pricing.tier_for(prompt_tokens).try(&.price("reasoning_output_per_million"))
+        return text_output_price
+      end
+
+      text_pricing.output
     end
 
     private def normalize_model(model : Model | String | Nil) : Model?
@@ -510,7 +545,8 @@ module CrystalLLM
       nil
     end
 
-    private def normalize_input_details(details) : Hash(String, Int64?)?
+    # :nodoc:
+    def self.normalize_details(details) : Hash(String, Int64?)?
       return nil if details.nil?
 
       normalized = {} of String => Int64?

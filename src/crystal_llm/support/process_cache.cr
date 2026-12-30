@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/support/process_cache.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/support/process_cache.rb @ ruby_llm 2.3.0
 module CrystalLLM
   module Support
     # A small process-wide cache that evicts its least recently used entry.
@@ -23,6 +23,13 @@ module CrystalLLM
         return cached unless cached.nil?
 
         store(key, yield)
+      end
+
+      def has_key?(key : K) : Bool
+        @lock.synchronize do
+          forget_inherited_entries
+          @entries.has_key?(key)
+        end
       end
 
       def clear : Nil

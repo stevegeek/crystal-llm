@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/moderation.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/moderation.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -117,7 +117,7 @@ module CrystalLLM
                       provider_options = nil,
                       metadata = nil,
                       owner : Accounting::Usage::Owner? = nil) : Moderation
-      attachments = Attachment.wrap(sources)
+      attachments = Attachment.wrap(sources, config: context.try(&.config))
       if input.nil? && attachments.empty?
         raise ArgumentError.new("must provide input text, image attachment, or both")
       end

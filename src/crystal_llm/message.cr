@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/message.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/message.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -126,7 +126,11 @@ module CrystalLLM
     # Why the model stopped: "stop", "max_tokens", "tool_calls", or
     # "content_filter". Any other reason comes through as the provider named
     # it, in lowercase, such as Anthropic's "pause_turn" or Gemini's
-    # "malformed_function_call".
+    # "malformed_function_call". Anthropic's "schema_enforcement_failed" marks
+    # a response that never matched its schema: discard it, since its content
+    # can be cut short or empty, and it carries no tool calls. The first result
+    # of a call to a Tool declared with `Tool.background` has "background" (see
+    # `background?`).
     getter finish_reason : String?
 
     # The ContentFilter verdicts the provider reported on the request and
@@ -244,13 +248,13 @@ module CrystalLLM
     end
 
     # Rebuilds a message from the Hash `to_h` returns, before or after a trip
-    # through JSON. Raises KeyError when the Hash has no "role" or "content".
+    # through JSON. Raises KeyError when the Hash has no "role".
     #
     # :nodoc:
     def self.new(data : Hash(String, JSON::Any))
       new(
         role: Support::JSONValue.string?(data["role"]) || "",
-        content: content_from(data["content"]),
+        content: content_from(data["content"]?),
         tool_calls: data["tool_calls"]?,
         attachments: data["attachments"]?,
         model: Support::JSONValue.string?(data["model"]?),
@@ -351,6 +355,14 @@ module CrystalLLM
       finish_reason == "halted"
     end
 
+    # Returns whether this is the first result of a background tool call (see
+    # `Tool.background`), the one that told the model the call was still going.
+    # It stays true once the call has finished: the result the call ends with
+    # follows in a later message. Its finish reason is "background".
+    def background? : Bool
+      finish_reason == "background"
+    end
+
     # Returns whether this is the part of a streamed reply the chat kept when
     # it was cancelled (see `Chat#cancel`), or the result that closed a tool
     # call it left unfinished. Its finish reason is "cancelled".
@@ -367,7 +379,17 @@ module CrystalLLM
     #       chat.file_store.read(path)
     #     end
     def spilled_path : String?
-      Chat::FileReferences.spilled_path(content) if tool_result?
+      Chat::FileReferences.spilled_path(Message.tool_error_text(content) || content) if tool_result?
+    end
+
+    # Returns the message of the failed tool result *content* serializes, or
+    # nil for any other content.
+    #
+    # :nodoc:
+    def self.tool_error_text(content : String?) : String?
+      JSON.parse(content).as_h?.try(&.["error"]?).try(&.as_s?) if content
+    rescue JSON::ParseException
+      nil
     end
 
     # :nodoc:
@@ -387,6 +409,13 @@ module CrystalLLM
     def with_tool_calls(tool_calls) : Message
       message = dup
       message.tool_calls = Message.coerce_tool_calls(tool_calls)
+      message
+    end
+
+    # :nodoc:
+    def with_raw_content(raw_content : JSON::Any?) : Message
+      message = dup
+      message.raw_content = raw_content
       message
     end
 
@@ -420,6 +449,37 @@ module CrystalLLM
     def tool_result? : Bool
       tool_call_id = @tool_call_id
       !tool_call_id.nil? && !tool_call_id.empty?
+    end
+
+    # Returns whether this message holds a compacted conversation, from
+    # `Chat#with_compaction` or `Chat#compact`: a summary CrystalLLM wrote, or
+    # the context the provider compacted itself. It stands in for the turns
+    # before it in later requests and isn't a reply, so an application showing
+    # the conversation to people usually leaves it out.
+    def compaction? : Bool
+      Message.compaction?(raw_content)
+    end
+
+    # The key in raw_content that marks a compaction message.
+    #
+    # :nodoc:
+    COMPACTION = "crystal_llm.compaction"
+
+    # :nodoc:
+    def self.compaction?(raw_content : JSON::Any?) : Bool
+      raw_content.try(&.as_h?).try(&.has_key?(COMPACTION)) || false
+    end
+
+    # Whether *raw_content* holds the compaction marker and nothing else: the
+    # row a persistence layer makes for a summary before it arrives. Until the
+    # summary is stored it is a placeholder, never an answer or a summary.
+    #
+    # :nodoc:
+    def self.compaction_placeholder?(raw_content : JSON::Any?) : Bool
+      fields = raw_content.try(&.as_h?)
+      return false unless fields && fields.size == 1
+
+      fields[COMPACTION]?.try(&.as_h?).try(&.empty?) || false
     end
 
     # :nodoc:
@@ -602,7 +662,8 @@ module CrystalLLM
     # Returns the response's Model from its provider's registry, falling back
     # to the requested model when the response ID is unknown. Restored
     # messages use the last successful attempt's provider and model. Messages
-    # without request context look up `model`, or return nil if unknown.
+    # without request context look up `model` at their `provider`, or return
+    # nil if unknown.
     def model_info : Model?
       @model_info.try { |model_info| return model_info }
 
@@ -610,9 +671,9 @@ module CrystalLLM
       @model_info = if entry && (entry_model = entry.model)
                       CrystalLLM.models.find(entry_model, provider: entry.provider)
                     elsif model = @model
-                      CrystalLLM.models.find(model)
+                      CrystalLLM.models.find(model, provider: provider)
                     end
-    rescue ModelNotFoundError
+    rescue ModelNotFoundError | ConfigurationError
       nil
     end
 
@@ -761,8 +822,8 @@ module CrystalLLM
       end
     end
 
-    private def self.content_from(value : JSON::Any) : String?
-      case raw = value.raw
+    private def self.content_from(value : JSON::Any?) : String?
+      case raw = value.try(&.raw)
       when Nil, String
         raw
       else
@@ -776,7 +837,7 @@ module CrystalLLM
     end
 
     private def answer_text : String?
-      slug = last_successful_entry.try(&.provider) if raw_content || phase
+      slug = provider if raw_content || phase
       (slug && Provider.resolve(slug).try(&.answer_text(self))) || content
     end
 

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/model/pricing.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/model/pricing.rb @ ruby_llm 2.3.0
 require "json"
 require "./pricing_category"
 
@@ -16,74 +16,6 @@ module CrystalLLM
     class Pricing
       # The pricing categories a model may define.
       CATEGORIES = %w[text_tokens images audio_tokens embeddings characters audio_seconds search_units]
-
-      # The prices `Configuration#price` accepts, as `{category, attribute}`.
-      private OVERRIDES = {
-        "input"         => {"text_tokens", "input_per_million"},
-        "output"        => {"text_tokens", "output_per_million"},
-        "cache_read"    => {"text_tokens", "cache_read_input_per_million"},
-        "cache_write"   => {"text_tokens", "cache_write_input_per_million"},
-        "characters"    => {"characters", "input_per_million"},
-        "audio_seconds" => {"audio_seconds", "input_per_million"},
-        "search_units"  => {"search_units", "input_per_million"},
-      }
-
-      # Validates the prices given to `Configuration#price`.
-      #
-      # :nodoc:
-      def self.override(**prices) : Hash(String, Float64)
-        names = prices.keys.map(&.to_s).to_a
-        unknown = names - OVERRIDES.keys
-        if !unknown.empty? || names.empty?
-          problem = unknown.empty? ? "No price given" : "Unknown price: #{unknown.join(", ")}"
-          raise ArgumentError.new("#{problem}. Valid prices: #{OVERRIDES.keys.join(", ")}")
-        end
-
-        result = {} of String => Float64
-        prices.each do |kind, price|
-          unless price.is_a?(Number)
-            raise ArgumentError.new("The #{kind} price must be a number, got #{price.inspect}")
-          end
-          result[kind.to_s] = price.to_f64
-        end
-        result
-      end
-
-      # Returns a copy of the pricing *data* with the configured *prices* in
-      # place of the standard ones. A reasoning price that equals the output
-      # price follows the new output price.
-      #
-      # :nodoc:
-      def self.overridden(data : Hash(String, JSON::Any), prices : Hash(String, Float64)) : Hash(String, JSON::Any)
-        data = Support::Utils.deep_dup(data)
-        standard = data["text_tokens"]?.try(&.as_h?).try(&.["standard"]?).try(&.as_h?)
-        thinking = Support::JSONValue.float?(standard.try(&.["reasoning_output_per_million"]?))
-        output = Support::JSONValue.float?(standard.try(&.["output_per_million"]?))
-        follows = prices.has_key?("output") && !thinking.nil? && thinking == output
-
-        prices.each do |kind, price|
-          category, attribute = OVERRIDES[kind]
-          standard_tier(data, category)[attribute] = JSON::Any.new(price)
-        end
-        if follows
-          standard_tier(data, "text_tokens")["reasoning_output_per_million"] = JSON::Any.new(prices["output"])
-        end
-        data
-      end
-
-      private def self.standard_tier(data : Hash(String, JSON::Any), category : String) : Hash(String, JSON::Any)
-        category_data = data[category]?.try(&.as_h?)
-        unless category_data
-          category_data = {} of String => JSON::Any
-          data[category] = JSON::Any.new(category_data)
-        end
-        standard = category_data["standard"]?.try(&.as_h?)
-        unless standard
-          standard = {} of String => JSON::Any
-          category_data["standard"] = JSON::Any.new(standard)
-        end
-        standard
-      end
 
       # :nodoc:
       def initialize(data : Hash(String, JSON::Any) = {} of String => JSON::Any)

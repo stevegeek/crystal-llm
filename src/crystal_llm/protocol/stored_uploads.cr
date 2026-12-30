@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocol/stored_uploads.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocol/stored_uploads.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class Protocol
     # Reuses the provider file an attachment's store recorded in an earlier
@@ -9,8 +9,47 @@ module CrystalLLM
     class StoredUploads
       FILES = Support::ProcessCache({String, String, String}, UploadedFile).new(limit: 1024)
 
+      # The files known to be deleted, so a chat that still holds one uploads
+      # its attachment again.
+      DELETED = Support::ProcessCache({String, String?, String}, Bool).new(limit: 1024)
+
+      # The application's cross-process record of uploads, such as a
+      # persistence layer's provider files table, told when a provider file is
+      # deleted.
+      abstract class Records
+        abstract def forget(id : String, *, provider : String, account : String) : Nil
+      end
+
+      class_property records : Records? = nil
+
       def self.files : Support::ProcessCache({String, String, String}, UploadedFile)
         FILES
+      end
+
+      # Forgets the upload once the provider deleted it, or reports it no
+      # longer has it.
+      def self.delete_file(provider : Provider, protocol : Protocol, file_id : String) : Nil
+        id = protocol.parse_file_id(file_id)
+        begin
+          protocol.delete(file_id)
+        rescue error : Error
+          forget_file(provider, id) if protocol.missing_file?(error)
+          raise error
+        end
+        forget_file(provider, id)
+      end
+
+      def self.forget_file(provider : Provider, id : String) : Nil
+        account = provider.account_identity
+        DELETED.fetch({provider.slug, account, id}) { true }
+        return unless account
+
+        FILES.delete({provider.slug, account, id})
+        records.try(&.forget(id, provider: provider.slug, account: account))
+      end
+
+      def self.deleted?(provider : Provider, id : String) : Bool
+        DELETED.has_key?({provider.slug, provider.account_identity, id})
       end
 
       @account : String?
