@@ -471,12 +471,14 @@ describe CrystalLLM::Protocols::Gemini::LongDecode do
     end
   end
 
-  # Upstream cancels from a Chat hook; here the progress recorder raises the
-  # error Chat's cancellation raises.
+  # What Chat's recorder does once a chat is cancelled.
   it "does not request another hop after cancellation without streaming" do
     with_hops([reply(hop("Partial", reason: "CONTINUATION", token: "next"))]) do |provider, requests|
       partials = [] of CrystalLLM::Message
-      recorder = ->(message : CrystalLLM::Message) { partials << message; raise CrystalLLM::CancelledError.new }
+      recorder = CrystalLLM::Protocol::ProgressRecorder.new do |message|
+        partials << message
+        raise CrystalLLM::CancelledError.new
+      end
 
       expect_raises(CrystalLLM::CancelledError) do
         provider.complete([user("Think")], tools: GeminiSpec.tools, temperature: nil, model: model,
@@ -485,6 +487,21 @@ describe CrystalLLM::Protocols::Gemini::LongDecode do
 
       requests.size.should eq(1)
       partials.last.continuation.should eq(JSON::Any.new("next"))
+    end
+  end
+
+  it "does not request another hop after a chat is cancelled" do
+    GeminiSpec.with_base([reply(hop("Partial", reason: "CONTINUATION", token: "next"))]) do |base, requests|
+      config = GeminiSpec.config("#{base}/v1beta")
+      config.max_retries = 0
+      CrystalLLM::Provider.register(:gemini, CrystalLLM::Providers::Gemini)
+      chat = CrystalLLM::Context.new(config).chat(model: MODEL_ID, provider: "gemini")
+      chat.before_message { chat.cancel; nil }
+
+      expect_raises(CrystalLLM::CancelledError) { chat.ask("Think") }
+
+      requests.size.should eq(1)
+      chat.messages.last.continuation.should eq(JSON::Any.new("next"))
     end
   end
 

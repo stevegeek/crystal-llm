@@ -312,6 +312,10 @@ code.
   declared after the union was resolved is a compile error in `Hash`
   (`@entries` again). `Chat`, which applications subclass, therefore has an
   unused subclass in `chat.cr`.
+- **A `->` literal that always raises, passed as a recorder.** Its type is
+  `Proc(Message, NoReturn)`, and passed through several methods that take
+  `Proc(Message, Nil)?` it was never called in larger builds, with no error.
+  Build it with the alias (`ProgressRecorder.new do |message|`).
 - **Calling `new` through a variable that can hold any Error class.** The
   call is checked against every subclass, and `MCP::TaskError.new` needs a
   task. Loop over such a list with a macro.

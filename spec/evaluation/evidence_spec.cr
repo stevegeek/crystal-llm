@@ -49,7 +49,7 @@ end
 
 private def with_summarized_chat(&) : Nil
   replies = [FakeLLM.message("Answer 6", input: 1_200, output: 5),
-             FakeLLM.stream([{delta: {content: "The summary."}}, {finish_reason: "stop", usage: {input: 300, output: 40}}])]
+             FakeLLM.chunks("The summary.", input: 300, output: 40)]
   ChatSpec.with_server(replies) do
     chat = ChatSpec.chat.with_compaction(at: 1_000)
     6.times do |turn|
