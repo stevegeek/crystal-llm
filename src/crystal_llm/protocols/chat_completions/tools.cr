@@ -1,5 +1,6 @@
-# ported from lib/ruby_llm/protocols/chat_completions/tools.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/chat_completions/tools.rb @ ruby_llm 2.3.0
 require "json"
+require "uuid"
 
 module CrystalLLM
   module Protocols
@@ -82,11 +83,18 @@ module CrystalLLM
           return nil if list.nil? || list.empty?
 
           calls = list.map do |call|
+            call = with_call_id(call) unless stream_keys
             key = Support::JSONValue.presence(call["index"]?) || Support::JSONValue.presence(call["id"]?)
             {tool_call_key(key), parse_tool_call(call, parse_arguments: parse_arguments, response: response,
               finish_reason: finish_reason)}
           end
           stream_keys ? calls.to_h : ToolCall.index(calls.map(&.last), by: "provider_call_id")
+        end
+
+        def with_call_id(call : JSON::Any) : JSON::Any
+          return call unless Support::JSONValue.string?(call["id"]?).to_s.empty?
+
+          JSON::Any.new(call.as_h.merge({"id" => JSON::Any.new(UUID.random.to_s)}))
         end
 
         def parse_tool_call(call : JSON::Any, *, parse_arguments : Bool, response : Transport::Response?,

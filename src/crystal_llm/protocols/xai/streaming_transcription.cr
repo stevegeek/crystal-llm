@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/xai/streaming_transcription.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/xai/streaming_transcription.rb @ ruby_llm 2.3.0
 require "json"
 require "uri"
 
@@ -27,11 +27,11 @@ module CrystalLLM
           segments = [] of Protocol::Payload
           completed = [] of JSON::Any
           @usage_tracker.try(&.start)
-          Transport::WebsocketConnection.open(url, headers: @provider.headers, config: @config) do |socket|
+          Transport::WebsocketConnection.open(url, headers: @provider.request_headers, config: @config) do |socket|
             receive_streamed_transcription(socket, audio, segments, completed, &block)
           end
           unless completed.size == audio.channels
-            raise Error.new("xAI transcription ended before its final transcript")
+            raise ConnectionError.new("xAI transcription ended before its final transcript")
           end
 
           language = case payload
@@ -83,9 +83,14 @@ module CrystalLLM
             channel = Support::JSONValue.dig?(event, "channel_index")
             completed << event unless completed.any? { |item| Support::JSONValue.dig?(item, "channel_index") == channel }
           when "error"
-            message = Support::JSONValue.string?(truthy_value(Support::JSONValue.dig?(event, "message")))
-            raise Error.new(message || "xAI transcription failed")
+            raise_transcription_error(Support::JSONValue.string?(Support::JSONValue.dig?(event, "message")))
           end
+        end
+
+        def raise_transcription_error(message : String?) : NoReturn
+          raise Error.new("xAI transcription failed", provider: @provider.slug) unless message
+
+          raise Error.new(provider_message: message, provider: @provider.slug, redact: @config.redact_error_messages)
         end
 
         def streaming_transcription_url(payload : Protocol::Body, *,
@@ -133,12 +138,21 @@ module CrystalLLM
             return
           end
 
-          segment = parse_transcription_segment(event)
-          return if segments.any? { |previous| duplicate_transcription_segment?(previous, segment) }
+          segment = new_transcription_segment(event, segments)
+          return unless segment
 
+          text = Support::JSONValue.string?(segment["text"]).to_s
           delta = segments.empty? ? text : " #{text}"
           segments << segment
           yield TranscriptionChunk.new(type: TranscriptionChunk::SEGMENT, delta: delta, segment: segment, raw: event)
+        end
+
+        def new_transcription_segment(event : JSON::Any, segments : Array(Protocol::Payload)) : Protocol::Payload?
+          segment = parse_transcription_segment(event)
+          return if segments.any? { |previous| duplicate_transcription_segment?(previous, segment) }
+          return segment unless Support::JSONValue.truthy?(Support::JSONValue.dig?(event, "speech_final"))
+
+          unlocked_transcription_segment(segment, segments)
         end
 
         def parse_transcription_segment(event : JSON::Any) : Protocol::Payload
@@ -163,13 +177,42 @@ module CrystalLLM
           same_text && (segment["start"]?.nil? || same_time)
         end
 
+        # The final of an utterance restates the chunks of it locked before.
+        def unlocked_transcription_segment(segment : Protocol::Payload,
+                                           segments : Array(Protocol::Payload)) : Protocol::Payload?
+          words = json_list(segment["words"]?)
+          return segment if words.empty?
+
+          locked = segments.select { |previous| within_utterance?(previous, segment) }
+            .flat_map { |previous| json_list(previous["words"]?) }
+          return segment if locked.empty?
+
+          locked_until = transcription_seconds(locked.last["end"]?)
+          unlocked = words.select { |word| transcription_seconds(word["start"]?) >= locked_until }
+          return if unlocked.empty?
+
+          segment.merge(json(text: unlocked.join(' ') { |word| Support::JSONValue.string?(word["text"]?) },
+            start: unlocked.first["start"]?, words: unlocked))
+        end
+
+        def within_utterance?(previous : Protocol::Payload, utterance : Protocol::Payload) : Bool
+          previous["channel"]? == utterance["channel"]? &&
+            transcription_seconds(previous["start"]?) >= transcription_seconds(utterance["start"]?)
+        end
+
+        private def transcription_seconds(value : JSON::Any?) : Float64
+          Support::JSONValue.float?(value) || 0.0
+        end
+
         def build_streamed_transcription(segments : Array(Protocol::Payload), completed : Array(JSON::Any), *,
                                          model : String?, language : String?) : CrystalLLM::Transcription
+          duration = completed.compact_map { |event| Support::JSONValue.float?(Support::JSONValue.dig?(event, "duration")) }.max?
+
           CrystalLLM::Transcription.new(
             text: segments.join(" ") { |segment| Support::JSONValue.string?(segment["text"]) },
             model: model,
             language: language || segments.compact_map { |segment| Support::JSONValue.string?(segment["language"]?) }.last?,
-            duration: completed.compact_map { |event| Support::JSONValue.float?(Support::JSONValue.dig?(event, "duration")) }.max?,
+            duration: duration, audio_seconds: duration,
             segments: segments,
             words: segments.flat_map { |segment| segment["words"]?.try(&.as_a?) || [] of JSON::Any }
           )

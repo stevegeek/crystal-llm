@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/chat_completions/chat.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/chat_completions/chat.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -55,7 +55,7 @@ module CrystalLLM
           param = error["param"]?.try(&.as_s?)
           return if param.nil? || param.empty?
 
-          wire_parameters.fetch(param, param)
+          param
         rescue JSON::ParseException
           nil
         end
@@ -117,7 +117,7 @@ module CrystalLLM
         end
 
         def parse_completion_body(data : JSON::Any, *, raw : Message::Raw?) : Message?
-          raise_stream_error(data.to_json, data, nil) if Support::JSONValue.dig?(data, "error", "message")
+          raise_stream_error(data.to_json, data, nil) if Support::JSONValue.truthy?(data.as_h?.try(&.["error"]?))
 
           fields = data.as_h? || {} of String => JSON::Any
           message_data = Support::JSONValue.dig?(data, "choices", 0, "message").try(&.as_h?)
@@ -129,7 +129,7 @@ module CrystalLLM
           thinking_signature = parse_thinking_signature(message_data)
           answer, thinking_text, offset = parse_think_tags(content, thinking_text)
 
-          finish_reason = normalize_finish_reason(Support::JSONValue.dig?(data, "choices", 0, "finish_reason"))
+          finish_reason = parse_finish_reason(data)
 
           # A protocol that reports usage in another shape parses its own
           # completions, so only this shape arrives here.
@@ -169,6 +169,10 @@ module CrystalLLM
           return nil if text.nil?
 
           finish_reasons.fetch(text) { text.downcase }
+        end
+
+        private def parse_finish_reason(data : JSON::Any) : String?
+          normalize_finish_reason(Support::JSONValue.dig?(data, "choices", 0, "finish_reason"))
         end
 
         # OpenAI strict mode rejects an object whose properties are not all

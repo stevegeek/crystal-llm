@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/gpustack.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/gpustack.rb @ ruby_llm 2.3.0
 require "uri"
 require "../protocols/chat_completions"
 require "../protocols/gpustack/responses"
@@ -37,6 +37,11 @@ module CrystalLLM
 
       protocol :chat_completions, GPUStack::ChatCompletions
       protocol :responses, Protocols::GPUStack::Responses
+
+      # :nodoc:
+      def transcription_done_event_required? : Bool
+        true
+      end
 
       def api_base : String
         configured_api_base("gpustack_api_base", example: "http://HOST/v1",

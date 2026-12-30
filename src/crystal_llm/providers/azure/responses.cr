@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/azure/responses.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/azure/responses.rb @ ruby_llm 2.3.0
 require "json"
 require "../../protocols/responses"
 require "./audio"
@@ -20,6 +20,8 @@ module CrystalLLM
         include Providers::Azure::Moderation
         include Protocols::Responses::Compaction
 
+        private OUTPUT_ONLY_TYPES = %w[remote_function_call remote_function_call_output]
+
         def completion_url : String
           "#{@provider.as(Providers::Azure).azure_openai_v1_base}/responses"
         end
@@ -30,6 +32,18 @@ module CrystalLLM
 
         def web_search_sources? : Bool
           true
+        end
+
+        # Like OpenAI, Azure returns encrypted reasoning from every stateless
+        # request without being asked.
+        def encrypted_reasoning_on_request? : Bool
+          false
+        end
+
+        # Foundry can return remote function steps, but Azure's Responses
+        # endpoint rejects both kinds of item as input on the next turn.
+        def render_conversation(messages : Array(Message), *, caching : Caching = nil) : Array(JSON::Any)
+          super.reject { |item| OUTPUT_ONLY_TYPES.includes?(Protocols::Responses::Chat.item_type(item)) }
         end
 
         private def provider_file_upload_options(attachment : Attachment) : Payload

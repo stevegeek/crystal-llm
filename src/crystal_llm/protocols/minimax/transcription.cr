@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/minimax/transcription.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/minimax/transcription.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -107,20 +107,26 @@ module CrystalLLM
                                  &block : TranscriptionChunk ->) : CrystalLLM::Transcription
           text = ""
           duration : Float64? = nil
+          finished = false
           request = payload.dup
           case request
           in Payload                    then request["stream"] = JSON::Any.new("true")
           in Transport::Multipart::Form then request["stream"] = "true"
           end
-          stream_events(transcription_url, request, headers) do |event|
+          response = stream_events(transcription_url, request, headers) do |event|
             delta = event["delta"]?.try { |value| value.as_s? || (value.raw.nil? ? "" : value.to_s) } || ""
             text += delta
             duration = Support::JSONValue.float?(event["duration"]?) || duration
             block.call(transcription_chunk("delta", delta: delta, raw: event)) unless delta.empty?
             if Support::JSONValue.truthy?(event["finish"]?)
+              finished = true
               block.call(transcription_chunk("done", text: text, raw: event))
             end
           end
+          unless finished
+            raise ConnectionError.new("MiniMax transcription ended before its final event", response: response)
+          end
+
           CrystalLLM::Transcription.new(text: text, model: model, language: language, duration: duration,
             audio_seconds: duration)
         end

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/minimax.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/minimax.rb @ ruby_llm 2.3.0
 require "json"
 require "../protocols/anthropic"
 require "../protocols/responses"
@@ -32,9 +32,10 @@ module CrystalLLM
       }
 
       def protocol_for(model : Model?, request : Request) : Protocol.class
-        return fetch_protocol("responses") if web_search_route?(request)
+        return super unless web_search?(request)
+        return super if messages_only_request?(request) || messages_only_media?(model, request.messages)
 
-        super
+        fetch_protocol("responses")
       end
 
       def api_base : String
@@ -55,12 +56,18 @@ module CrystalLLM
       end
 
       def error_status(response : Transport::Response) : Int32?
-        code = failure_code(response)
-        FAILURE_STATUSES.fetch(code, 400) if code
+        body = response.body
+        failure_status(parse_error_body(response)) if (body.as_s? || body.to_json).includes?("base_resp")
+      end
+
+      # :nodoc:
+      def failure_status(body : JSON::Any?) : Int32?
+        code = Support::JSONValue.integer?(Support::JSONValue.dig?(body, "base_resp", "status_code"))
+        FAILURE_STATUSES.fetch(code, 400) unless code.nil? || code.zero?
       end
 
       def parse_error(response : Transport::Response) : String?
-        return super unless failure_code(response)
+        return super unless error_status(response)
 
         Support::JSONValue.string?(Support::JSONValue.dig?(parse_error_body(response), "base_resp", "status_msg"))
       end
@@ -84,31 +91,21 @@ module CrystalLLM
         super
       end
 
-      # Only Responses cites web pages, but it ignores an attached PDF, so a
-      # chat that holds one stays on Messages, which reads it. Messages also
-      # raises on what MiniMax cannot carry and honours a thinking budget or
-      # off switch, all of which Responses would drop.
-      private def web_search_route?(request : Request) : Bool
-        return false unless request.provider_tools.any? { |entry| entry["name"]?.try(&.as_s?) == "web_search" }
-        return false if messages_only_request?(request)
+      private def web_search?(request : Request) : Bool
+        request.provider_tools.any? { |entry| entry["name"]?.try(&.as_s?) == "web_search" }
+      end
 
-        request.messages.none? { |message| message.attachments.any?(&.pdf?) }
+      private def messages_only_media?(model : Model?, messages : Array(Message)) : Bool
+        m4_video = model.try(&.id).to_s.downcase == "minimax-m4"
+        messages.any? do |message|
+          message.attachments.any? { |file| file.pdf? || (file.video? && !m4_video) }
+        end
       end
 
       private def messages_only_request?(request : Request) : Bool
         thinking = request.thinking
         !request.schema.nil? || request.tool_prefs.try(&.["calls"]?).try(&.as_s?) == "one" ||
           (!thinking.nil? && thinking.effort.nil?)
-      end
-
-      private def failure_code(response : Transport::Response) : Int64?
-        body = response.body
-        text = body.as_s? || body.to_json
-        return unless text.includes?("base_resp")
-
-        parsed = parse_error_body(response)
-        code = Support::JSONValue.integer?(Support::JSONValue.dig?(parsed, "base_resp", "status_code")) if parsed.try(&.as_h?)
-        code unless code.nil? || code.zero?
       end
     end
   end

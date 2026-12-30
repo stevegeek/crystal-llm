@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/meta/transcription.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/meta/transcription.rb @ ruby_llm 2.3.0
 require "json"
 require "./transcription/stream"
 
@@ -65,7 +65,7 @@ module CrystalLLM
 
         def stream_transcription(payload : Protocol::Body, *, model : String?,
                                  &block : TranscriptionChunk ->) : CrystalLLM::Transcription
-          stream = Protocols::Meta::Transcription::Stream.new(model: model) { |chunk| block.call(chunk) }
+          stream = Protocols::Meta::Transcription::Stream.new(model: model, provider: @provider.slug, config: @config) { |chunk| block.call(chunk) }
           url = transcription_url
           stream_events(url, payload, STREAM_HEADERS) { |event| stream.process(event) }
           stream.finish

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/chat_completions/transcription.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/chat_completions/transcription.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -12,6 +12,8 @@ module CrystalLLM
           "transcript.text.segment" => CrystalLLM::TranscriptionChunk::SEGMENT,
           "transcript.text.done"    => CrystalLLM::TranscriptionChunk::DONE,
         }
+
+        LANGUAGE_LIST_MODEL = /\Agpt-transcribe(-\d{4}-\d{2}-\d{2})?\z/
 
         def transcription_url : String
           "audio/transcriptions"
@@ -44,15 +46,23 @@ module CrystalLLM
                                          temperature : Float64? = nil) : Body
           upload_form(
             provider_options,
+            **render_transcription_language(language, model: model),
             model: model,
             file: file_part,
-            language: language,
             response_format: format || default_response_format(model),
             prompt: prompt,
             temperature: temperature,
             known_speaker_names: speaker_names,
             known_speaker_references: encode_speaker_references(speaker_references)
           )
+        end
+
+        # gpt-transcribe takes a list of languages, the other models one.
+        private def render_transcription_language(language : String?, *,
+                                                  model : String?) : NamedTuple(language: String?, languages: Array(String)?)
+          return {language: language, languages: nil} unless model.to_s.matches?(LANGUAGE_LIST_MODEL)
+
+          {language: nil, languages: language.try { |name| [name] }}
         end
 
         # OpenAI streams transcriptions as server-sent events carrying text
@@ -67,11 +77,13 @@ module CrystalLLM
           in Transport::Multipart::Form then request["stream"] = "true"
           end
 
-          stream_events(transcription_url, request) do |data|
+          response = stream_events(transcription_url, request) do |data|
             chunk = build_transcription_chunk(data)
+            @stream_finished ||= chunk.done?
             chunks << chunk
             block.call chunk
           end
+          require_finished_stream(response, !chunks.empty?) if @provider.transcription_done_event_required?
 
           build_streamed_transcription(chunks, model: model)
         end

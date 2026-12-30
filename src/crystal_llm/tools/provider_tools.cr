@@ -96,6 +96,15 @@ module CrystalLLM
         entries
       end
 
+      # Returns *options* with the portable `stores` list under *key*, the
+      # name the protocol's file search tool gives store ids.
+      def store_ids(options : Hash(String, JSON::Any)?, key : String) : Hash(String, JSON::Any)
+        options = options ? options.dup : {} of String => JSON::Any
+        stores = Support::JSONValue.presence(options.delete("stores"))
+        options[key] = stores.as_a? ? stores : JSON::Any.new([stores]) if stores
+        options
+      end
+
       # Normalizes what an Agent's provider_tools block returns: a Hash of
       # aliases and their options, like the macro's keywords, or a list.
       def entries(value : Hash(String, JSON::Any)) : Array(Entry)

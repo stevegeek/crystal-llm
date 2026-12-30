@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/perplexity/models.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/perplexity/models.rb @ ruby_llm 2.3.0
 require "json"
 require "../../protocols/perplexity/agent"
 
@@ -23,7 +23,14 @@ module CrystalLLM
           pplx-embed-v1-0.6b
           pplx-embed-v1-4b
         ]
-        STATIC_MODEL_IDS  = SEARCH_MODEL_IDS + PRESET_MODEL_IDS + EMBEDDING_MODEL_IDS
+        DECISION_MODEL_IDS = %w[
+          pplx-decider-latest
+          pplx-decider-v1.3
+          pplx-decider-flash-latest
+          pplx-decider-flash-v1.3
+          guardian-1-decider
+        ]
+        STATIC_MODEL_IDS  = SEARCH_MODEL_IDS + PRESET_MODEL_IDS + EMBEDDING_MODEL_IDS + DECISION_MODEL_IDS
         PRESET_MODEL_DATA = PRESET_MODEL_IDS.to_h do |id|
           {id, StaticModel.new(capabilities: %w[streaming structured_output citations function_calling])}
         end
@@ -46,7 +53,7 @@ module CrystalLLM
           ),
           "pplx-embed-v1-0.6b" => StaticModel.new(context_window: 32_768, input_price: 0.004),
           "pplx-embed-v1-4b"   => StaticModel.new(context_window: 32_768, input_price: 0.03),
-        })
+        }).merge(DECISION_MODEL_IDS.to_h { |id| {id, StaticModel.new(capabilities: %w[vision judgment])} })
 
         def models_url : String
           "v1/models"
@@ -60,7 +67,8 @@ module CrystalLLM
         end
 
         # The models endpoint lists the multi-model catalog but not the search
-        # models, presets, or embedding models, so those ride along statically.
+        # models, presets, embedding models, or decision models, so those ride
+        # along statically.
         def parse_list_models_response(response : Transport::Response, slug : String) : Array(Model)
           listed = json_list(Support::JSONValue.dig?(response.body, "data")).map do |model_data|
             id = Support::JSONValue.string?(Support::JSONValue.dig?(model_data, "id")).to_s
@@ -90,7 +98,9 @@ module CrystalLLM
         end
 
         def modalities_for(id : String) : Model::Modalities?
-          Model::Modalities.new(input: %w[text], output: %w[embeddings]) if EMBEDDING_MODEL_IDS.includes?(id)
+          return Model::Modalities.new(input: %w[text], output: %w[embeddings]) if EMBEDDING_MODEL_IDS.includes?(id)
+
+          Model::Modalities.new(input: %w[text image], output: %w[judgment]) if DECISION_MODEL_IDS.includes?(id)
         end
 
         def endpoint_pricing(pricing : JSON::Any?) : Hash(String, JSON::Any)?

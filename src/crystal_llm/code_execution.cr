@@ -60,6 +60,9 @@ module CrystalLLM
     # :nodoc:
     USAGE_COUNTER = "code_execution_seconds"
 
+    # :nodoc:
+    TIMEOUT_ERROR = "The code ran past its time limit and was stopped"
+
     private ESCALATION_NAME = /\A[a-z][a-z0-9_]*\z/
     private PROGRESS_LINE   =  200
     private MAX_CHECK_ERROR = 2000
@@ -915,7 +918,7 @@ module CrystalLLM
     end
 
     private def run_error(result : Sandbox::Result) : String?
-      return "The code ran past its time limit and was stopped" if result.timed_out?
+      return TIMEOUT_ERROR if result.timed_out?
 
       result.limit_exceeded.try { |limit| LIMIT_ERRORS[limit]? }
     end

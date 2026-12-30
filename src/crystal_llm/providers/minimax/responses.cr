@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/minimax/responses.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/minimax/responses.rb @ ruby_llm 2.3.0
 require "json"
 require "../../protocols/responses"
 
@@ -21,6 +21,16 @@ module CrystalLLM
             url = citation.url
             WebSource.new(url: url, title: citation.title) if url
           end
+        end
+
+        private MESSAGES_SEARCH_BLOCKS = %w[server_tool_use web_search_tool_result]
+
+        def supported_attachment?(attachment : Attachment) : Bool
+          return super unless attachment.video?
+          return true unless attachment.provider_file?
+
+          source = attachment.source
+          source.is_a?(UploadedFile) && source.provider == "minimax"
         end
 
         def completion_url : String
@@ -48,6 +58,26 @@ module CrystalLLM
         def offset_citations(citations : Array(Citation), offset : Int, content : String?,
                              markers : CitationMarkers = CitationMarkers.new) : Array(Citation)
           citations
+        end
+
+        def render_assistant_items(message : Message) : Array(JSON::Any)
+          message = message.without_native_content if messages_search?(message.raw_content)
+          super(message)
+        end
+
+        def render_attachment(attachment : Attachment) : Protocols::ChatCompletions::Media::Part
+          return super unless attachment.video? && supported_attachment?(attachment)
+
+          url = attachment.provider_file? ? "mm_file://#{attachment.provider_file_id}" : attachment.url_or_data_uri
+          json(type: "input_video", video_url: url)
+        end
+
+        # A web search turn answered on Messages keeps that route's blocks,
+        # which a Responses request cannot carry.
+        private def messages_search?(content : JSON::Any?) : Bool
+          (content.try(&.as_a?) || [] of JSON::Any).any? do |block|
+            MESSAGES_SEARCH_BLOCKS.includes?(Protocols::Responses::Chat.item_type(block))
+          end
         end
 
         private def provider_file_references? : Bool

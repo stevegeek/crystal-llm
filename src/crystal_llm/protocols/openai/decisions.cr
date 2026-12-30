@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/openai/decisions.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/openai/decisions.rb @ ruby_llm 2.3.0
 require "json"
 require "../responses"
 
@@ -38,7 +38,7 @@ module CrystalLLM
           # The provider billed this attempt even if its answers don't parse.
           @usage_tracker.try(&.observe_tokens(tokens))
           named = body["answers"].as_a.to_h { |answer| {answer["name"].as_s, answer} }
-          answers = {} of String => Probability | Choice | Score
+          answers = {} of String => Judgment::Answer
           questions.each_value { |question| answers[question.name] = parse_answer(named[question.name], question) }
           Judgment.new(answers: answers, model: body["model"].as_s, raw: response, model_info: @model, tokens: tokens)
         rescue error : KeyError | TypeCastError | IndexError
@@ -118,7 +118,9 @@ module CrystalLLM
           criteria.as_a
         end
 
-        private def parse_answer(answer : JSON::Any, question : Judge::Question) : Probability | Choice | Score
+        private def parse_answer(answer : JSON::Any, question : Judge::Question) : Judgment::Answer
+          return Refusal.new if answer["type"]?.try(&.as_s?) == "refusal"
+
           case question.type
           when "probability" then Probability.new(probability: number(answer["probability"]))
           when "choice"      then parse_choice(answer, question)
@@ -138,6 +140,7 @@ module CrystalLLM
 
             probabilities[value] = number(entry["probability"])
           end
+          probabilities = options.to_h { |name| {name, probabilities[name]} }
           Choice.new(choice: choice, probabilities: probabilities, confidence: number(answer["confidence"]))
         end
 
@@ -152,6 +155,7 @@ module CrystalLLM
 
             probabilities[index] = number(entry["probability"])
           end
+          probabilities = levels.each_index.to_h { |index| {index, probabilities[index]} }
           Score.new(score: number(answer["score"]), levels: levels, probabilities: probabilities,
             confidence: number(answer["confidence"]))
         end

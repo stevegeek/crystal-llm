@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/system_one/responses.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/system_one/responses.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -9,12 +9,10 @@ module CrystalLLM
         def parse_judgment_response(response : Transport::Response, *,
                                     questions : Hash(String, Judge::Question)) : Judgment
           body = response.body
-          usage = body.as_h["usage"]?.try(&.as_h?) || {} of String => JSON::Any
-          tokens = Tokens.new(input: Support::JSONValue.integer?(usage["input_tokens"]?),
-            output: Support::JSONValue.integer?(usage["output_tokens"]?), reported_cost: reported_cost(usage))
+          tokens = parse_judgment_tokens(body.as_h["usage"]?.try(&.as_h?) || {} of String => JSON::Any)
           # The provider billed this attempt even if its answers don't parse.
           @usage_tracker.try(&.observe_tokens(tokens))
-          answers = {} of String => Probability | Choice | Score
+          answers = {} of String => Judgment::Answer
           questions.each_value do |question|
             answers[question.name] = parse_answer(fetch(fetch(body, "answers"), question.name), question)
           end
@@ -25,11 +23,25 @@ module CrystalLLM
             response: response, redact: @config.redact_error_messages)
         end
 
+        private def parse_judgment_tokens(usage : Hash(String, JSON::Any)) : Tokens
+          input = Support::JSONValue.integer?(usage["input_tokens"]?)
+          cached = cache_read_tokens(usage)
+          Tokens.new(input: cached && input ? input - cached : input,
+            output: Support::JSONValue.integer?(usage["output_tokens"]?), cache_read: cached,
+            reported_cost: reported_cost(usage))
+        end
+
         private def reported_cost(usage : Hash(String, JSON::Any)) : Float64?
           nil
         end
 
-        private def parse_answer(answer : JSON::Any, question : Judge::Question) : Probability | Choice | Score
+        private def cache_read_tokens(usage : Hash(String, JSON::Any)) : Int64?
+          nil
+        end
+
+        private def parse_answer(answer : JSON::Any, question : Judge::Question) : Judgment::Answer
+          return Refusal.new if answer.as_h?.try(&.["type"]?).try(&.as_s?) == "refusal"
+
           case question.type
           when "probability" then Probability.new(probability: number(fetch(answer, "noul")))
           when "choice"      then parse_choice(answer, question)

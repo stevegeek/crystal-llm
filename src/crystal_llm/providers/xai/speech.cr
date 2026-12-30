@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/xai/speech.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/xai/speech.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -29,7 +29,8 @@ module CrystalLLM
             data: response.body_bytes,
             model: model,
             voice: voice || "eve",
-            format: format || "mp3"
+            format: format || "mp3",
+            characters: @speech_characters
           )
         end
 

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/chat_completions/streaming.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/chat_completions/streaming.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -35,8 +35,7 @@ module CrystalLLM
           content_source = truthy_value(delta["content"]?) || truthy_value(delta["refusal"]?) ||
                            Support::JSONValue.dig?(data, "choices", 0, "message", "content")
           content, thinking_from_blocks = parse_content_and_thinking(content_source)
-          thinking_text = thinking_from_blocks ||
-                          (truthy_value(delta["reasoning_content"]?) || truthy_value(delta["reasoning"]?)).try(&.as_s?)
+          thinking_text = thinking_from_blocks || parse_thinking_text(delta)
           citations = parse_chunk_citations(delta, data)
           if @think_tags
             content, thinking_text, citations = split_chunk_think_tags(content, thinking_text, citations)
@@ -47,7 +46,8 @@ module CrystalLLM
             model: Support::JSONValue.string?(data["model"]?),
             content: content,
             citations: citations,
-            thinking: Thinking.build(text: thinking_text, signature: delta["reasoning_signature"]?.try(&.as_s?)),
+            thinking: Thinking.build(text: thinking_text, signature: parse_thinking_signature(delta)),
+            raw_reasoning: accumulate_raw_reasoning(delta),
             tool_calls: parse_tool_calls(delta["tool_calls"]?, parse_arguments: false, stream_keys: true),
             input_tokens: input_tokens(usage),
             output_tokens: output_tokens(usage),
@@ -56,9 +56,15 @@ module CrystalLLM
             thinking_tokens: thinking_tokens(usage),
             server_tool_use: server_tool_use(usage),
             reported_cost: reported_cost(usage),
-            finish_reason: normalize_finish_reason(Support::JSONValue.dig?(data, "choices", 0, "finish_reason")),
+            finish_reason: parse_finish_reason(JSON::Any.new(data)),
             content_filters: ContentFilters.parse_content_filters(data)
           )
+        end
+
+        # The reasoning streamed so far in the provider's own shape, for a
+        # dialect that replays it.
+        private def accumulate_raw_reasoning(delta : Hash(String, JSON::Any)) : JSON::Any?
+          nil
         end
 
         def stream_remainder : Chunk?

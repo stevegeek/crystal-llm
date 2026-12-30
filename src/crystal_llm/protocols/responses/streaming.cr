@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/responses/streaming.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/responses/streaming.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -26,6 +26,10 @@ module CrystalLLM
           @reasoning_output_index = nil
           @text_output_index = nil
           super(payload, additional_headers) { |chunk| block.call(chunk) }
+        end
+
+        def stream_finished?(data : Hash(String, JSON::Any), chunk : Chunk) : Bool
+          {"response.completed", "response.incomplete"}.includes?(data["type"]?.try(&.as_s?))
         end
 
         def build_chunk(data : Hash(String, JSON::Any)) : Chunk
@@ -171,15 +175,33 @@ module CrystalLLM
             **parse_usage(response.as_h?.try(&.["usage"]?)),
             reported_cost: usage_reported_cost(response.as_h?.try(&.["usage"]?)),
             model: Support::JSONValue.string?(response.as_h?.try(&.["model"]?)),
-            tool_calls: parse_tool_approvals(output, finish_reason: finish_reason),
+            tool_calls: parse_final_tool_calls(output, finish_reason: finish_reason),
             finish_reason: finish_reason,
             content_filters: ChatCompletions::ContentFilters.parse_content_filters(response),
-            citations: parse_citations(response, output, nil),
+            citations: parse_citations(response, output, streamed_parts: streamed_citation_parts),
             server_tool_calls: server_tool_calls,
             raw_content: keep_raw_output?(output, server_tool_calls) ? JSON::Any.new(output) : nil,
             phase: parse_phase(output),
             server_tool_use: parse_server_tool_use(response)
           )
+        end
+
+        def parse_final_tool_calls(output : Array(JSON::Any), *,
+                                   finish_reason : String?) : Hash(ToolCall::Collection::Key, ToolCall)
+          calls = parse_tool_approvals(output, finish_reason: finish_reason).values + parse_computer_calls(output) +
+                  parse_shell_calls(output) + parse_patch_calls(output)
+          ToolCall.index(calls, by: "provider_call_id")
+        end
+
+        def streamed_citation_parts : Chat::StreamedParts
+          offset = 0_i64
+          parts = Chat::StreamedParts.new
+          citation_content_lengths.to_a.sort_by!(&.[0]).each do |(position, length)|
+            markers = @citation_markers.try(&.[position]?) || CitationMarkers.new
+            parts[position] = {offset, length, markers}
+            offset += length
+          end
+          parts
         end
 
         # Raises the error a failed response reports.

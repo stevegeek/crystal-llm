@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/minimax/videos.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/minimax/videos.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -51,11 +51,11 @@ module CrystalLLM
           task = Support::JSONValue.dig?(response.body, "task").try(&.as_h?)
           raise Error.new("MiniMax did not return a video task", response: response) unless task
 
-          case Support::JSONValue.string?(task["status"]?)
+          case status = Support::JSONValue.string?(task["status"]?)
           when "succeeded"
             VideoJob::State.new(status: "completed", raw: response.body)
-          when "failed"
-            error = Support::JSONValue.string?(Support::JSONValue.dig?(task, "error", "message")) || "failed"
+          when "failed", "cancelled"
+            error = Support::JSONValue.string?(Support::JSONValue.dig?(task, "error", "message")) || status
             VideoJob::State.new(status: "failed", error: error, raw: response.body)
           else
             VideoJob::State.new(status: "pending", raw: response.body)
