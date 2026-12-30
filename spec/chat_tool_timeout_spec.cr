@@ -10,7 +10,9 @@ require "./spec_helper"
 require "./support/chat_helpers"
 
 module ChatToolTimeoutSpec
-  class_getter finished = [] of String
+  # The slow tools that ended, in the running example: a fiber an earlier one
+  # left behind still adds to that example's list.
+  class_property finished = [] of String
 
   # Sleeps, stopping when the call is cancelled.
   class Slow < CrystalLLM::Tool
@@ -18,14 +20,17 @@ module ChatToolTimeoutSpec
       "lookup"
     end
 
+    @finished : Array(String)
+
     def initialize(@seconds : Float64 = 5.0)
+      @finished = ChatToolTimeoutSpec.finished
     end
 
     def execute
       CrystalLLM::Support::Cancellation.pause(@seconds)
       "found"
     ensure
-      ChatToolTimeoutSpec.finished << name
+      @finished << name
     end
   end
 
@@ -191,7 +196,7 @@ module ChatToolTimeoutSpec
 end
 
 describe CrystalLLM::Chat do
-  before_each { ChatToolTimeoutSpec.finished.clear }
+  before_each { ChatToolTimeoutSpec.finished = [] of String }
 
   describe "Tool.timeout" do
     it "is unset by default" do
