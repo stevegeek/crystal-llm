@@ -265,7 +265,7 @@ describe CrystalLLM::Protocols::VertexAI::EmbeddingPrediction do
         global.vertexai_project_id = config.vertexai_project_id
         global.vertexai_location = config.vertexai_location
         global.vertexai_api_base = config.vertexai_api_base
-        global.vertexai_service_account_key = config.vertexai_service_account_key
+        global.vertexai_credentials = config.vertexai_credentials
         global.vertexai_batch_gcs_uri = config.vertexai_batch_gcs_uri
       end
       staged = [CrystalLLM.embed_later("Ruby", model: MODEL, provider: :vertexai, dimensions: 256),

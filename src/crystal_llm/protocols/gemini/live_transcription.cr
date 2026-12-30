@@ -106,7 +106,7 @@ module CrystalLLM
           ready = Channel(Bool).new(1)
           url = transcription_websocket_url
           begin
-            Transport::WebsocketConnection.open(url, headers: @provider.headers, config: @config) do |socket|
+            Transport::WebsocketConnection.open(url, headers: @provider.request_headers, config: @config) do |socket|
               socket.send_text(setup.to_json)
               write = ->(connection : Transport::WebsocketConnection) do
                 send_transcription_audio(connection, audio) if ready.receive?
@@ -124,7 +124,7 @@ module CrystalLLM
             ready.close
           end
           unless events.any? { |event| generation_complete?(event) }
-            raise Error.new("Google Live transcription ended before generation completed")
+            raise ConnectionError.new("Google Live transcription ended before generation completed")
           end
 
           events
@@ -147,8 +147,7 @@ module CrystalLLM
         def process_transcription_event(event : JSON::Any,
                                         on_chunk : Proc(CrystalLLM::TranscriptionChunk, Nil)? = nil) : Nil
           if Support::JSONValue.truthy?(Support::JSONValue.dig?(event, "error"))
-            message = Support::JSONValue.string?(Support::JSONValue.dig?(event, "error", "message"))
-            raise Error.new(message || "Google Live transcription failed")
+            raise_transcription_error(Support::JSONValue.string?(Support::JSONValue.dig?(event, "error", "message")))
           end
           return unless on_chunk
 
@@ -176,6 +175,12 @@ module CrystalLLM
             input_tokens: Support::JSONValue.integer?(Support::JSONValue.dig?(usage, "promptTokenCount")),
             output_tokens: Support::JSONValue.integer?(Support::JSONValue.dig?(usage, "candidatesTokenCount"))
           )
+        end
+
+        def raise_transcription_error(message : String?) : NoReturn
+          raise Error.new("Google Live transcription failed", provider: @provider.slug) unless message
+
+          raise Error.new(provider_message: message, provider: @provider.slug, redact: @config.redact_error_messages)
         end
 
         private def generation_complete?(event : JSON::Any) : Bool

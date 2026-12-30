@@ -20,7 +20,7 @@ module CrystalLLM
             metadata : JSON::Any? = nil
             tracker.start
             audio = attachment.first.content
-            Transport::WebsocketConnection.open(url, headers: @provider.headers, config: @config) do |socket|
+            Transport::WebsocketConnection.open(url, headers: @provider.request_headers, config: @config) do |socket|
               write = ->(connection : Transport::WebsocketConnection) do
                 send_transcription_audio(connection, audio)
               end
@@ -32,14 +32,12 @@ module CrystalLLM
                 when "Metadata"
                   metadata = event
                 when "Error"
-                  description = Support::JSONValue.presence(Support::JSONValue.dig?(event, "description")) ||
-                                Support::JSONValue.presence(Support::JSONValue.dig?(event, "message"))
-                  raise Error.new(Support::JSONValue.string?(description) || "Deepgram transcription failed")
+                  raise_transcription_error(event)
                 end
               end
             end
             completion = metadata
-            raise Error.new("Deepgram transcription ended before its completion metadata") unless completion
+            raise ConnectionError.new("Deepgram transcription ended before its completion metadata") unless completion
 
             result = build_live_transcription(segments, completion, model: model, language: language)
             block.call(TranscriptionChunk.new(type: TranscriptionChunk::DONE, text: result.text, raw: completion))
@@ -95,14 +93,25 @@ module CrystalLLM
 
         def build_live_transcription(segments : Array(Payload), metadata : JSON::Any, *, model : String?,
                                      language : String?) : CrystalLLM::Transcription
+          duration = Support::JSONValue.float?(Support::JSONValue.dig?(metadata, "duration"))
           CrystalLLM::Transcription.new(
             text: segments.join(" ") { |segment| segment["text"].as_s },
             model: model,
             language: language,
-            duration: Support::JSONValue.float?(Support::JSONValue.dig?(metadata, "duration")),
+            duration: duration,
+            audio_seconds: duration,
             segments: segments,
             words: segments.flat_map { |segment| segment["words"]?.try(&.as_a?) || [] of JSON::Any }
           )
+        end
+
+        def raise_transcription_error(event : JSON::Any) : NoReturn
+          message = Support::JSONValue.string?(
+            Support::JSONValue.presence(Support::JSONValue.dig?(event, "description")) ||
+            Support::JSONValue.presence(Support::JSONValue.dig?(event, "message")))
+          raise Error.new("Deepgram transcription failed", provider: @provider.slug) unless message
+
+          raise Error.new(provider_message: message, provider: @provider.slug, redact: @config.redact_error_messages)
         end
       end
     end

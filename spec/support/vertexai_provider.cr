@@ -67,7 +67,7 @@ module VertexSpec
     config.vertexai_project_id = "test-project"
     config.vertexai_location = location
     config.vertexai_api_base = "#{base}/v1beta1"
-    config.vertexai_service_account_key = service_account_key("#{base}/token")
+    config.vertexai_credentials = service_account_key("#{base}/token")
     config.vertexai_batch_gcs_uri = "gs://crystal-llm-batches/test"
     config.max_retries = 1
     config.retry_interval = 0.0

@@ -21,19 +21,20 @@ module CrystalLLM
 
         @interaction_steps : Hash(Int64, Hash(String, JSON::Any))? = nil
         @interaction_response : Hash(String, JSON::Any)? = nil
-        @interaction_done = false
 
         def stream_response(payload : Hash(String, JSON::Any),
                             additional_headers : Hash(String, String) = {} of String => String,
                             &block : Chunk ->) : Message
           @interaction_steps = {} of Int64 => Hash(String, JSON::Any)
           @interaction_response = {} of String => JSON::Any
-          @interaction_done = false
+          @stream_finished = false
+          received = false
           url = completion_url
-          response = stream_events(url, payload, additional_headers) { |data| block.call(build_chunk(data)) }
-          unless @interaction_done
-            raise Error.new("Gemini interaction stream ended before completion", response: response)
+          response = stream_events(url, payload, additional_headers) do |data|
+            received = true
+            block.call(build_chunk(data))
           end
+          require_finished_stream(response, received)
 
           parse_completion_body(JSON::Any.new(streamed_interaction), raw: response).not_nil!
         end
@@ -43,7 +44,7 @@ module CrystalLLM
           when "interaction.created"
             interaction_response.merge!(data["interaction"].as_h)
           when "interaction.completed"
-            @interaction_done = true
+            @stream_finished = true
             interaction_response.merge!(data["interaction"].as_h)
             return final_interaction_chunk
           when "error"
@@ -64,11 +65,11 @@ module CrystalLLM
             text = interaction_field(delta, "text")
             append_interaction_text(step, Support::JSONValue.string?(text))
             return Chunk.new(role: "assistant", content: text.try(&.as_s?))
-          when "text_annotation"
+          when "text_annotation_delta"
             append_interaction_text(step, "")
             part = interaction_step_content(step).last.as_h
             notes = part["annotations"]?.try(&.as_a?) || [] of JSON::Any
-            notes << (delta.as_h["annotation"]? || JSON::Any.new(nil))
+            notes.concat(delta["annotations"].as_a)
             part["annotations"] = JSON::Any.new(notes)
           when "thought_summary"
             summary = step["summary"]?.try(&.as_a?) || [] of JSON::Any

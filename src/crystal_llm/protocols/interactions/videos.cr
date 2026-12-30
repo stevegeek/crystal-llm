@@ -22,7 +22,7 @@ module CrystalLLM
         private FINISHED_WITHOUT_VIDEO = %w[failed cancelled incomplete budget_exceeded]
 
         def video_url : String
-          "interactions"
+          completion_url
         end
 
         def render_video_payload(prompt : String?, *, model : String?,
@@ -65,7 +65,7 @@ module CrystalLLM
         end
 
         def video_job_url(job : VideoJob) : String
-          return "interactions/#{job.id}" if job.id.matches?(JOB_ID)
+          return "#{video_url}/#{job.id}" if job.id.matches?(JOB_ID)
 
           raise ArgumentError.new("#{job.id.inspect} is not a video interaction id")
         end

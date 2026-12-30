@@ -65,6 +65,19 @@ module CrystalLLM
         private def transcription_duration(usage : Hash(String, JSON::Any)) : Float64?
           Support::JSONValue.float?(usage["prompt_audio_seconds"]?) || super
         end
+
+        # Mistral bills transcription by audio length.
+        private def billed_audio_seconds(usage : Hash(String, JSON::Any), duration : Float64? = nil) : Float64?
+          Support::JSONValue.float?(usage["prompt_audio_seconds"]?) || super
+        end
+
+        # Mistral does not charge for the token counts it reports next to
+        # the billed audio length, so they stay out of Tokens.
+        private def transcription_tokens(usage : Hash(String, JSON::Any))
+          return super unless truthy_value(usage["prompt_audio_seconds"]?)
+
+          {input_tokens: nil.as(Int64?), output_tokens: nil.as(Int64?)}
+        end
       end
     end
   end

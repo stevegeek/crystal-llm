@@ -14,19 +14,20 @@ module CrystalLLM
           @conversation_response : Hash(String, JSON::Any) = {
             "object" => JSON::Any.new("conversation.response"),
           }
-          @conversation_done : Bool = false
 
           def stream_response(payload : Hash(String, JSON::Any),
                               additional_headers : Hash(String, String) = {} of String => String,
                               &block : Chunk ->) : Message
             @conversation_output = {} of Int64 => Hash(String, JSON::Any)
             @conversation_response = {"object" => JSON::Any.new("conversation.response")}
-            @conversation_done = false
+            @stream_finished = false
+            received = false
             url = completion_url
-            response = stream_events(url, payload, additional_headers) { |data| block.call(build_chunk(data)) }
-            unless @conversation_done
-              raise Error.new("Mistral conversation stream ended before completion", response: response)
+            response = stream_events(url, payload, additional_headers) do |data|
+              received = true
+              block.call(build_chunk(data))
             end
+            require_finished_stream(response, received)
 
             parse_completion_body(JSON::Any.new(streamed_conversation_response), raw: response).not_nil!
           end
@@ -34,18 +35,29 @@ module CrystalLLM
           def build_chunk(data : Hash(String, JSON::Any)) : Chunk
             case data["type"]?.try(&.as_s?)
             when "conversation.response.done"
-              @conversation_done = true
+              @stream_finished = true
               @conversation_response["usage"] = data["usage"]? || JSON::Any.new(nil)
               return final_conversation_chunk
             when "conversation.response.error"
-              message = truthy_value(data["message"]?) || Support::JSONValue.dig?(data, "error", "message")
-              raise Error.new(message.try { |text| conversation_text(text) } || "Mistral conversation failed")
+              raise_conversation_error(data)
             when "message.output.delta"
               return conversation_text_chunk(data)
             when "function.call.delta", "tool.execution.started", "tool.execution.delta", "tool.execution.done"
               accumulate_conversation_entry(data)
             end
             Chunk.new(role: "assistant", content: nil)
+          end
+
+          private def raise_conversation_error(data : Hash(String, JSON::Any)) : NoReturn
+            code = data["code"]? || JSON::Any.new(nil)
+            message = truthy_value(data["message"]?)
+            raise Error.new("Mistral conversation failed", provider: @provider.slug) unless message
+
+            body = json_value({error: {code: code, message: message}})
+            status = code.as_i64?
+            raise_stream_error(body.to_json, body, nil) if status && status.in?(400..599)
+            raise Error.new(provider_message: conversation_text(message), provider: @provider.slug,
+              redact: @config.redact_error_messages)
           end
 
           private def streamed_conversation_response : Hash(String, JSON::Any)

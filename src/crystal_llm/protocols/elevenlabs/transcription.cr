@@ -42,7 +42,7 @@ module CrystalLLM
 
           if speaker_names
             payload["diarize"] = true
-            payload["num_speakers"] = speaker_names.size
+            payload["num_speakers"] = speaker_names.size unless speaker_names.empty?
           end
 
           provider_options.each { |name, value| payload[name] = Transport::Multipart.from_json(value) }

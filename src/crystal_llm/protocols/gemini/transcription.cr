@@ -16,6 +16,10 @@ module CrystalLLM
       module Transcription
         DEFAULT_PROMPT = "Transcribe the provided audio and respond with only the transcript text."
 
+        # What `parse_usage` returns, ready to splat into
+        # `CrystalLLM::Transcription.new`.
+        alias Usage = NamedTuple(input_tokens: Int64?, output_tokens: Int64?, cache_read_tokens: Int64?)
+
         def rejected_options(operation : String) : Array(String)
           operation == "transcribe" ? %w[speaker_names speaker_references] : super
         end
@@ -41,13 +45,12 @@ module CrystalLLM
           data = response.body
           text = parse_text(data)
           raise_if_transcription_blocked(data, text, response)
-          input_tokens, output_tokens = parse_usage(data)
+          usage = parse_usage(data)
 
           CrystalLLM::Transcription.new(
+            **usage,
             text: text,
-            model: model,
-            input_tokens: input_tokens,
-            output_tokens: output_tokens
+            model: model
           )
         end
 
@@ -98,8 +101,9 @@ module CrystalLLM
           return unless dig(data, "candidates", 0).nil? ||
                         normalize_finish_reason(reason) == "content_filter"
 
-          input_tokens, output_tokens = parse_usage(data)
-          @usage_tracker.try(&.observe_tokens(Tokens.new(input: input_tokens, output: output_tokens)))
+          usage = parse_usage(data)
+          @usage_tracker.try(&.observe_tokens(Tokens.new(input: usage[:input_tokens], output: usage[:output_tokens],
+            cache_read: usage[:cache_read_tokens])))
           raise ContentFilterError.new(["Gemini blocked the transcription", reason].compact.join(": "),
             response: response)
         end
@@ -114,12 +118,15 @@ module CrystalLLM
           texts.join unless texts.empty?
         end
 
-        # The input and the output tokens.
-        private def parse_usage(data : JSON::Any) : {Int64?, Int64?}
+        private def parse_usage(data : JSON::Any) : Usage
           metadata = truthy_value(dig(data, "usageMetadata"))
-          return {nil, nil} unless metadata
+          return {input_tokens: nil, output_tokens: nil, cache_read_tokens: nil} unless metadata
 
-          {Support::JSONValue.integer?(dig(metadata, "promptTokenCount")), sum_output_tokens(metadata)}
+          {
+            input_tokens:      input_tokens(data),
+            output_tokens:     sum_output_tokens(metadata),
+            cache_read_tokens: Support::JSONValue.integer?(dig(metadata, "cachedContentTokenCount")),
+          }
         end
 
         private def sum_output_tokens(metadata : JSON::Any) : Int64

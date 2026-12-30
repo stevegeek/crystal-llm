@@ -23,22 +23,12 @@ module CrystalLLM
           private def parse_vertex_batch_result(line : JSON::Any, fallback_index : Int32) : CrystalLLM::Batch::Result?
             index = vertex_batch_result_index(line, fallback_index)
 
-            if body = Support::JSONValue.dig?(line, "response")
+            if body = vertex_batch_response(line)
               CrystalLLM::Batch::Result.new(index: index, result: parse_completion_body(body, raw: body.as_h?))
             else
               CrystalLLM::Batch::Result.new(index: index,
                 failure_status: batch_failure(index.to_s, vertex_batch_status_message(line)))
             end
-          end
-
-          # Gemini prediction rows carry status as a plain string, empty on
-          # success and the error text on failure.
-          private def vertex_batch_status_message(line : JSON::Any) : String?
-            status = Support::JSONValue.dig?(line, "status")
-            message = status.try(&.as_h?) ? Support::JSONValue.dig?(status, "message") : status
-            text = Support::JSONValue.string?(message)
-
-            text.nil? || text.empty? ? batch_error_message(line) : text
           end
         end
       end

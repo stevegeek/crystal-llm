@@ -28,6 +28,11 @@ module CrystalLLM
       end
 
       # :nodoc:
+      def transcription_done_event_required? : Bool
+        true
+      end
+
+      # :nodoc:
       def count_tokens(messages : Array(Message), *, model : Model, tools : Hash(String, Tool) = {} of String => Tool,
                        tool_prefs : Protocol::Payload? = nil, thinking : Thinking::Config? = nil,
                        schema : Protocol::Payload? = nil, citations : Bool = false, caching : Protocol::Caching = nil,

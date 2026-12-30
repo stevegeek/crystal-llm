@@ -7,12 +7,13 @@ require "../protocols/anthropic"
 require "../protocols/chat_completions"
 require "./anthropic"
 require "./mistral"
+require "./meta"
 
 # The options `register` defines at runtime upstream are declared here.
 class CrystalLLM::Configuration
   nilable_string_option vertexai_project_id
   nilable_string_option vertexai_location
-  nilable_string_option vertexai_service_account_key
+  nilable_string_option vertexai_credentials
   nilable_string_option vertexai_api_base
   nilable_string_option vertexai_batch_gcs_uri
   nilable_string_option vertexai_ranking_api_base
@@ -58,7 +59,9 @@ require "./vertexai/gemini"
 require "./vertexai/gemini/batches"
 require "./vertexai/anthropic"
 require "./vertexai/anthropic/batches"
+require "./vertexai/interactions"
 require "./vertexai/mistral"
+require "./vertexai/meta"
 require "./vertexai/chat_completions"
 require "./vertexai/chat_completions/batches"
 require "./vertexai/embed_content"
@@ -72,7 +75,9 @@ module CrystalLLM
 
       protocol :gemini, VertexAI::Gemini, batches: VertexAI::Gemini::Batches
       protocol :anthropic, VertexAI::Anthropic, batches: VertexAI::Anthropic::Batches
+      protocol :interactions, VertexAI::Interactions
       protocol :mistral, VertexAI::Mistral
+      protocol :meta, VertexAI::Meta
       protocol :chat_completions, VertexAI::ChatCompletions, batches: VertexAI::ChatCompletions::Batches
       protocol :embed_content, VertexAI::EmbedContent
       protocol :embedding_prediction, Protocols::VertexAI::EmbeddingPrediction
@@ -151,6 +156,7 @@ module CrystalLLM
         when .includes?('/')           then fetch_protocol("chat_completions")
         when /\Aclaude/                then fetch_protocol("anthropic")
         when VertexAI::Mistral::MODELS then fetch_protocol("mistral")
+        when VertexAI::Meta::MODELS    then fetch_protocol("meta")
         else                                super
         end
       end
@@ -270,7 +276,7 @@ module CrystalLLM
         %w[
           vertexai_project_id
           vertexai_location
-          vertexai_service_account_key
+          vertexai_credentials
           vertexai_api_base
           vertexai_batch_gcs_uri
           vertexai_ranking_api_base
@@ -313,6 +319,7 @@ module CrystalLLM
         when .includes?('/')           then "chat_completions"
         when /\Aclaude/                then "anthropic"
         when VertexAI::Mistral::MODELS then "mistral"
+        when VertexAI::Meta::MODELS    then "meta"
         else                                "gemini"
         end
       end

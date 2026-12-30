@@ -562,7 +562,7 @@ describe CrystalLLM::Providers::VertexAI do
       handler = ->(context : HTTP::Server::Context, _request : TransportSpec::Request) { VertexSpec.reply(context, "{}") }
       VertexSpec.with_base(handler) do |base, _|
         config = VertexSpec.config(base)
-        config.vertexai_service_account_key = VertexSpec.service_account_key("#{base}/refused")
+        config.vertexai_credentials = VertexSpec.service_account_key("#{base}/refused")
 
         expect_raises(CrystalLLM::UnauthorizedError, /Invalid Google Cloud credentials for Vertex AI/) do
           VertexSpec.provider(config).headers

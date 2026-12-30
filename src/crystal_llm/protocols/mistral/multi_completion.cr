@@ -46,13 +46,14 @@ module CrystalLLM
           @multi_messages = {} of Int64 => Hash(String, JSON::Any)
           @multi_usage = {} of String => JSON::Any
           @multi_finish_reason = nil
+          received = false
           url = completion_url
           response = stream_events(url, payload, additional_headers) do |data|
+            received = true
             block.call(build_multi_chunk(data))
           end
-          unless @multi_finish_reason
-            raise Error.new("Mistral tool stream ended before completion", response: response)
-          end
+          @stream_finished = !@multi_finish_reason.nil?
+          require_finished_stream(response, received)
 
           message = parse_completion_body(JSON::Any.new(multi_response), raw: response).not_nil!
           block.call(Chunk.new(role: "assistant", content: nil, tokens: message.tokens, model: message.model,
@@ -192,7 +193,14 @@ module CrystalLLM
             content, thinking = parse_content_and_thinking(delta["content"]?)
           end
           Chunk.new(role: "assistant", content: content, thinking: Thinking.build(text: thinking),
-            model: Support::JSONValue.string?(data["model"]?))
+            model: Support::JSONValue.string?(data["model"]?), tokens: multi_tokens(data))
+        end
+
+        private def multi_tokens(data : Hash(String, JSON::Any)) : Tokens?
+          return unless truthy_value(data["usage"]?)
+
+          usage = multi_usage
+          Tokens.new(input: input_tokens(usage), output: output_tokens(usage), cache_read: cache_read_tokens(usage))
         end
 
         private def append_multi_content(entry : Hash(String, JSON::Any), content : JSON::Any?) : Nil

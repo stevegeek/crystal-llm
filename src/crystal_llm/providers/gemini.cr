@@ -25,6 +25,7 @@ module CrystalLLM
       protocol :decisions, Protocols::Gemini::Decisions
       protocol :live_transcription, Protocols::Gemini::LiveTranscription
       protocol :files, Protocols::Gemini::Files
+      protocol :research, Protocols::Interactions::Research
 
       def protocol_for(model : Model?, request : Request) : Protocol.class
         operation = request.operation

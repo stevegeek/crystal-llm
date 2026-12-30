@@ -8,6 +8,10 @@ module CrystalLLM
       # Speech dialect for the Mistral API, which requires a voice from its own
       # catalog and returns JSON with base64 audio instead of raw bytes.
       module Speech
+        def render_voice_sample(sample) : Protocol::Payload
+          json(ref_audio: Attachment.wrap(sample, config: @config).first.encoded)
+        end
+
         def stream_speech(payload : Protocol::Body, *, model : String?, voice : String?, format : String?,
                           &block : SpeechChunk ->) : CrystalLLM::Speech
           audio = IO::Memory.new
@@ -18,7 +22,7 @@ module CrystalLLM
           in Transport::Multipart::Form then request["stream"] = true
           end
 
-          stream_events(speech_url(model: model), request) do |event|
+          response = stream_events(speech_url(model: model), request) do |event|
             case event["type"]?.try(&.as_s?)
             when "speech.audio.delta"
               data = Base64.decode(event["audio_data"].as_s)
@@ -29,7 +33,9 @@ module CrystalLLM
             end
           end
           finished = final
-          raise Error.new("Mistral speech stream ended before its completion event") unless finished
+          unless finished
+            raise ConnectionError.new("Mistral speech stream ended before its completion event", response: response)
+          end
 
           usage = finished["usage"]?.try(&.as_h?) || {} of String => JSON::Any
           CrystalLLM::Speech.new(data: audio.to_slice, model: model, voice: voice, format: format || "mp3",

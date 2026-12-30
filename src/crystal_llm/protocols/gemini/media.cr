@@ -25,9 +25,13 @@ module CrystalLLM
 
         SUPPORTED_TYPES  = %w[image audio video pdf text]
         RESOLUTION_TYPES = %w[image video pdf]
+        EXCEL_MIME_TYPES = %w[
+          application/vnd.ms-excel
+          application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+        ]
 
         def supported_attachment?(attachment : Attachment) : Bool
-          SUPPORTED_TYPES.includes?(attachment.type)
+          SUPPORTED_TYPES.includes?(attachment.type) || EXCEL_MIME_TYPES.includes?(attachment.mime_type)
         end
 
         def render_content(content : String?, attachments : Array(Attachment) = [] of Attachment) : Array(Part)
@@ -142,10 +146,10 @@ module CrystalLLM
         uri = Support::JSONValue.string?(Support::JSONValue.dig?(file_data, "fileUri"))
         return unless uri
 
+        mime_type = Support::JSONValue.string?(Support::JSONValue.dig?(file_data, "mimeType"))
         filename = Support::JSONValue.string?(Support::JSONValue.dig?(file_data, "filename")) ||
-                   Media.attachment_filename(Support::JSONValue.string?(Support::JSONValue.dig?(file_data, "mimeType")),
-                     index)
-        Attachment.new(uri, filename: filename)
+                   Media.attachment_filename(mime_type, index)
+        Attachment.new(uri, filename: filename, mime_type: mime_type, config: @config)
       end
 
       # Ruby's `value || other`: nil for a missing key, JSON null, and false.

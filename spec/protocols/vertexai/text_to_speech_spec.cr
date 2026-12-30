@@ -32,7 +32,7 @@ private def with_speech(body : String = synthesized, status : Int32 = 200, locat
     context = CrystalLLM.context do |config|
       config.vertexai_project_id = "speech-project"
       config.vertexai_location = location
-      config.vertexai_service_account_key = vertex.vertexai_service_account_key
+      config.vertexai_credentials = vertex.vertexai_credentials
       config.instrumenter = instrumenter
       config.max_retries = 0
     end

@@ -40,15 +40,12 @@ module CrystalLLM
 
           private def parse_vertex_batch_result(line : JSON::Any, fallback_index : Int32) : CrystalLLM::Batch::Result?
             index = vertex_batch_result_index(line, fallback_index)
-            response = Support::JSONValue.dig?(line, "response")
-            body = response.try(&.as_h?) ? (Support::JSONValue.dig?(response, "body") || response) : response
 
-            if body
-              CrystalLLM::Batch::Result.new(index: index, result: parse_completion_body(body, raw: body.as_h?))
+            if body = vertex_batch_response(line)
+              parsed_batch_result(index, index.to_s, body) { parse_completion_body(body, raw: body.as_h?) }
             else
-              message = Support::JSONValue.string?(Support::JSONValue.dig?(line, "status", "message")) ||
-                        batch_error_message(line)
-              CrystalLLM::Batch::Result.new(index: index, failure_status: batch_failure(index.to_s, message))
+              CrystalLLM::Batch::Result.new(index: index,
+                failure_status: batch_failure(index.to_s, vertex_batch_status_message(line)))
             end
           end
         end

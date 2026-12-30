@@ -27,9 +27,12 @@ module CrystalLLM
           "wav"   => {"encoding" => "linear16", "container" => "wav"},
         }
 
+        @speech_characters : Int32? = nil
+
         def speak(input : String, *, model : String?, voice : String?, format : String?,
                   provider_options : Payload = Payload.new,
                   on_chunk : Proc(SpeechChunk, Nil)? = nil) : CrystalLLM::Speech
+          @speech_characters = input.size
           track_usage("speech") do |tracker|
             spoken_model = speech_model_for(model, voice)
             payload = render_speech_payload(input, model: spoken_model, voice: voice, format: format)
@@ -67,7 +70,8 @@ module CrystalLLM
             data: response.body_bytes,
             model: model,
             voice: voice,
-            format: format_for(format)
+            format: format_for(format),
+            characters: @speech_characters
           )
         end
 

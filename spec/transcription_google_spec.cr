@@ -43,7 +43,7 @@ private def configure_vertex(base : String, token_base : String = base) : Nil
   config.vertexai_project_id = "test-project"
   config.vertexai_location = "global"
   config.vertexai_api_base = "#{base}/v1beta1"
-  config.vertexai_service_account_key = VertexSpec.service_account_key("#{token_base}/token")
+  config.vertexai_credentials = VertexSpec.service_account_key("#{token_base}/token")
 end
 
 # Serves cassette *name* with *provider* configured for it.

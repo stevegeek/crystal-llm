@@ -118,7 +118,7 @@ module ChatProviderToolsSpec
       config.vertexai_project_id = "test-project"
       config.vertexai_location = "us-central1"
       config.vertexai_api_base = "#{base}/v1beta1"
-      config.vertexai_service_account_key = VertexSpec.service_account_key("#{base}/token")
+      config.vertexai_credentials = VertexSpec.service_account_key("#{base}/token")
       yield
       requests.size.should eq(recorded.size)
     end

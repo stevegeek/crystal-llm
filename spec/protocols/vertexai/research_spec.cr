@@ -39,7 +39,7 @@ private def with_research(router : VertexSpec::Router, &block : CrystalLLM::Cont
       config.vertexai_project_id = vertex.vertexai_project_id
       config.vertexai_location = vertex.vertexai_location
       config.vertexai_api_base = vertex.vertexai_api_base
-      config.vertexai_service_account_key = vertex.vertexai_service_account_key
+      config.vertexai_credentials = vertex.vertexai_credentials
       config.max_retries = 2
       config.retry_interval = 0.5
       config.retry_max_interval = 0.5

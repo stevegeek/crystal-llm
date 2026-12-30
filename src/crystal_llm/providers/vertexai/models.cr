@@ -135,10 +135,11 @@ module CrystalLLM
 
         # Among the managed models, which publishers we route by bare name, and
         # for Google (whose catalog is a grab-bag of vision, media, and AutoML
-        # products) which of those names are chat or embedding models.
+        # products) which of those names are chat, embedding, or Lyria music
+        # models.
         private def served_directly?(publisher : String, name : String) : Bool
           case publisher
-          when "google"    then name.matches?(/\Agemini|embedding/)
+          when "google"    then name.matches?(/\Agemini|embedding|\Alyria/)
           when "anthropic" then true
           when "mistralai" then VertexAI::Mistral::MODELS.matches?(name)
           else                  false
@@ -206,6 +207,7 @@ module CrystalLLM
             name: model_id,
             provider: @provider.slug,
             family: determine_model_family(model_id),
+            modalities: model_id.starts_with?("lyria") ? music_modalities(model_id) : nil,
             capabilities: extract_capabilities(Support::JSONValue.string?(dig(model_data, "name"))),
             metadata: metadata
           )
@@ -229,12 +231,25 @@ module CrystalLLM
           when /^gemini-2\.\d+/  then "gemini-2"
           when /^gemini-1\.\d+/  then "gemini-1.5"
           when /^text-embedding/ then "text-embedding"
+          when /^lyria/          then "lyria"
           when /bison/           then "palm"
           else                        "gemini"
           end
         end
 
+        # Lyria 2 turns a prompt into audio; Lyria 3 also reads images and
+        # writes its lyrics or a description beside the audio.
+        private def music_modalities(model_id : String) : Model::Modalities
+          if model_id == "lyria-002"
+            Model::Modalities.new(input: %w[text], output: %w[audio])
+          else
+            Model::Modalities.new(input: %w[text image], output: %w[text audio])
+          end
+        end
+
         private def extract_capabilities(name : String?) : Array(String)
+          return [] of String if name.to_s.split('/').last.starts_with?("lyria")
+
           name.to_s.matches?(/ocr|embedding/) ? %w[streaming] : %w[streaming function_calling]
         end
       end

@@ -84,8 +84,8 @@ module CrystalLLM
           display == "omitted" ? "none" : "auto"
         end
 
-        # Gemini checks signatures only in the current turn, which starts at
-        # the last user message.
+        # Gemini requires a signature on the first call of each step in the
+        # current turn, which starts at the last user message.
         private def render_interaction_input(messages : Array(Message)) : Array(JSON::Any)
           calls = {} of String? => ToolCall
           messages.each { |message| message.tool_calls.each { |call| calls[call.id] = call } }
@@ -106,7 +106,7 @@ module CrystalLLM
             steps = Support::JSONValue.dig?(raw_content, "response", "steps").try(&.as_a?) || [] of JSON::Any
             steps = Protocol::ReplayedArguments.blank(steps, message, id: "id", arguments: "arguments",
               empty: JSON::Any.new({} of String => JSON::Any))
-            render_interaction_history(steps)
+            render_interaction_history(steps, current: current)
           elsif message.tool_result?
             [render_interaction_result(message, calls)]
           else
@@ -122,19 +122,35 @@ module CrystalLLM
           )))
         end
 
-        private def render_interaction_history(steps : Array(JSON::Any)) : Array(JSON::Any)
+        private def render_interaction_history(steps : Array(JSON::Any), *, current : Bool) : Array(JSON::Any)
           answered = interaction_answered_calls(steps)
-          steps.map do |step|
+          steps.compact_map do |step|
             fields = step.as_h?
             next step unless fields
 
-            id = fields["id"]?.try(&.as_s?) || fields["call_id"]?.try(&.as_s?)
-            if interaction_step_type(step).to_s.starts_with?("mcp_server_") || (id && answered.includes?(id))
+            if interaction_step_type(step) == "model_output"
+              render_interaction_output(fields)
+            elsif replayed_unsigned?(step, answered, current: current)
               JSON::Any.new(fields.reject("signature"))
             else
               step
             end
           end
+        end
+
+        private def replayed_unsigned?(step : JSON::Any, answered : Array(String), *, current : Bool) : Bool
+          type = interaction_step_type(step).to_s
+          id = interaction_field(step, "id").try(&.as_s?) || interaction_field(step, "call_id").try(&.as_s?)
+          type.starts_with?("mcp_server_") || (!id.nil? && answered.includes?(id)) ||
+            (@unsigned_thoughts && type == "thought" && !current)
+        end
+
+        private def render_interaction_output(step : Hash(String, JSON::Any)) : JSON::Any?
+          content = (step["content"]?.try(&.as_a?) || [] of JSON::Any).reject do |part|
+            interaction_step_type(part) == "text" &&
+              Support::JSONValue.string?(interaction_field(part, "text")).to_s.empty?
+          end
+          JSON::Any.new(step.merge({"content" => JSON::Any.new(content)})) unless content.empty?
         end
 
         private def render_interaction_message(message : Message, *, current : Bool) : Array(JSON::Any)

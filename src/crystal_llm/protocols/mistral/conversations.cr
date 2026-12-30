@@ -33,7 +33,10 @@ module CrystalLLM
           aliases["web_search"] = Support::JSONValue.object(tool: {type: "web_search"})
           aliases["web_fetch"] = Support::JSONValue.object(tool: {type: "web_search"})
           aliases["code_execution"] = Support::JSONValue.object(tool: {type: "code_interpreter"})
-          aliases["file_search"] = Support::JSONValue.object(tool: {type: "document_library"})
+          aliases["file_search"] = ->(options : Hash(String, JSON::Any)) do
+            stores = CrystalLLM::Tools::ProviderTools.store_ids(options, "library_ids")
+            Support::JSONValue.object(tool: {"type" => JSON::Any.new("document_library")}.merge(stores))
+          end
           aliases["image_generation"] = Support::JSONValue.object(tool: {type: "image_generation"})
           aliases["mcp"] = Support::JSONValue.object(tool: {type: "connector"})
           aliases

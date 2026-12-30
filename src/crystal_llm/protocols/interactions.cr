@@ -37,14 +37,46 @@ module CrystalLLM
         aliases["web_search"] = Support::JSONValue.object(tool: {type: "google_search"})
         aliases["web_fetch"] = Support::JSONValue.object(tool: {type: "url_context"})
         aliases["code_execution"] = Support::JSONValue.object(tool: {type: "code_execution"})
-        aliases["file_search"] = Support::JSONValue.object(tool: {type: "file_search"})
+        aliases["file_search"] = ->(options : Hash(String, JSON::Any)) do
+          stores = CrystalLLM::Tools::ProviderTools.store_ids(options, "file_search_store_names")
+          Support::JSONValue.object(tool: {"type" => JSON::Any.new("file_search")}.merge(stores))
+        end
         aliases["google_maps"] = Support::JSONValue.object(tool: {type: "google_maps"})
         aliases
       end
 
+      # Whether to leave the signatures of earlier thoughts out of the
+      # requests, because Gemini refused one.
+      @unsigned_thoughts = false
+
       def server_tool_aliases : CrystalLLM::Tools::ProviderTools::Aliases?
         SERVER_TOOL_ALIASES
+      end
+
+      # Gemini refuses the signature of an earlier turn's thought once it
+      # has gone stale. A request it refuses for that, before streaming
+      # anything, runs once more without those signatures.
+      def complete(messages : Array(Message), **options) : Message
+        streamed = false
+        handler = options[:on_chunk]?
+        on_chunk = handler && ->(chunk : Chunk) do
+          streamed = true
+          handler.call(chunk)
+          nil
+        end
+        begin
+          super(messages, **options.merge(on_chunk: on_chunk))
+        rescue error : BadRequestError
+          if streamed || @unsigned_thoughts || !error.provider_message.to_s.includes?("Invalid thought signature")
+            raise error
+          end
+
+          @unsigned_thoughts = true
+          super(messages, **options)
+        end
       end
     end
   end
 end
+
+require "./interactions/research"

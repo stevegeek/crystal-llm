@@ -29,7 +29,7 @@ module CrystalLLM
         end
 
         def transcription_url(model : String?) : String
-          "interactions"
+          completion_url
         end
 
         def render_transcription_payload(attachment : Attachment, *, model : String?, language : String?,

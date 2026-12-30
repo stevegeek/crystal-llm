@@ -13,6 +13,9 @@ module CrystalLLM
       #   read. `@model` is a `Model?` here, so the id is kept in
       #   `@image_model_id`, and `image_model_id` reads whichever is set, as
       #   `model_id(@model)` does upstream.
+      # - A response of the wrong shape reads as one without an image, so
+      #   nothing rescues ruby_llm's NoMethodError and TypeError; the error is
+      #   the same.
       module Images
         IMAGE_SIZES      = %w[512 512P 512PX 1K 2K 4K]
         ASPECT_RATIO     = /\A\d+:\d+\z/
@@ -44,7 +47,7 @@ module CrystalLLM
 
         def parse_image_responses(response : Transport::Response, *, model : String?) : Array(Image)
           data = response.body
-          return parse_gemini_image_responses(data, model: model) if gemini_image_model?(model)
+          return parse_gemini_image_responses(response, model: model) if gemini_image_model?(model)
 
           parse_imagen_responses(data, model: model)
         end
@@ -132,15 +135,10 @@ module CrystalLLM
           end
         end
 
-        private def parse_gemini_image_responses(data : JSON::Any, *, model : String?) : Array(Image)
+        private def parse_gemini_image_responses(response : Transport::Response, *, model : String?) : Array(Image)
+          data = response.body
           parts = gemini_image_parts(data)
-          if parts.empty?
-            usage = gemini_image_usage(data)
-            @usage_tracker.try(&.observe_tokens(Tokens.new(
-              input: Support::JSONValue.integer?(usage["input_tokens"]?),
-              output: Support::JSONValue.integer?(usage["output_tokens"]?))))
-            raise Error.new("Unexpected response format from Gemini image generation API")
-          end
+          raise_missing_image(response) if parts.empty?
 
           parts.map_with_index do |image_data, index|
             Image.new(
@@ -150,6 +148,52 @@ module CrystalLLM
               usage: index.zero? ? gemini_image_usage(data) : {} of String => JSON::Any
             )
           end
+        end
+
+        private def raise_missing_image(response : Transport::Response) : NoReturn
+          data = response.body
+          usage = gemini_image_usage(data)
+          tokens = Tokens.new(
+            input: Support::JSONValue.integer?(usage["input_tokens"]?),
+            output: Support::JSONValue.integer?(usage["output_tokens"]?))
+          details = usage["output_tokens_details"]?.try(&.as_h?)
+          @usage_tracker.try(&.observe_tokens(tokens, output_details: details))
+
+          reasons = json_list(dig(data, "candidates")).compact_map do |candidate|
+            Support::JSONValue.string?(dig(candidate, "finishReason"))
+          end
+          block = image_block_reason(data, reasons)
+          reason = block || reasons.first?
+          text = gemini_image_text(data)
+          message = missing_image_message(block, reason, text)
+          redact = @config.redact_error_messages
+          if block
+            raise ContentFilterError.new(message, response: response, error_code: reason, provider_message: text,
+              redact: redact)
+          end
+
+          raise Error.new(message, response: response, error_code: reason, provider_message: text, redact: redact)
+        end
+
+        private def missing_image_message(block : String?, reason : String?, text : String?) : String
+          return "Unexpected response format from Gemini image generation API" unless reason || text
+
+          message = block ? "Gemini blocked image generation" : "Gemini returned no image"
+          reason && reason.matches?(Error::ERROR_CODE) ? "#{message} (#{reason})" : message
+        end
+
+        private def image_block_reason(data : JSON::Any, reasons : Array(String)) : String?
+          Support::JSONValue.string?(truthy_value(dig(data, "promptFeedback", "blockReason"))) ||
+            reasons.find { |reason| normalize_finish_reason(reason) == "content_filter" }
+        end
+
+        private def gemini_image_text(data : JSON::Any) : String?
+          texts = json_list(dig(data, "candidates")).flat_map do |candidate|
+            parts = json_list(dig(candidate, "content", "parts"))
+            parts.reject { |part| truthy_value(dig(part, "thought")) }
+              .compact_map { |part| Support::JSONValue.string?(dig(part, "text")) }
+          end
+          texts.join.presence
         end
 
         private def gemini_image_parts(data : JSON::Any) : Array(JSON::Any)
@@ -172,8 +216,26 @@ module CrystalLLM
           compact(json(
             input_tokens: input_tokens(data),
             output_tokens: calculate_output_tokens(data),
-            cache_read_tokens: dig(data, "usageMetadata", "cachedContentTokenCount")
+            cache_read_tokens: dig(data, "usageMetadata", "cachedContentTokenCount"),
+            output_tokens_details: gemini_image_output_token_details(data)
           ))
+        end
+
+        private def gemini_image_output_token_details(data : JSON::Any | Hash(String, JSON::Any)) : Hash(String, Int64)?
+          usage = dig(data, "usageMetadata")
+          details = json_list(dig(usage, "candidatesTokensDetails"))
+          return if details.empty?
+
+          counts = Hash(String, Int64).new(0_i64)
+          details.each do |detail|
+            counts[Support::JSONValue.string?(dig(detail, "modality")).to_s] +=
+              Support::JSONValue.integer?(dig(detail, "tokenCount")) || 0_i64
+          end
+          candidates = Support::JSONValue.integer?(dig(usage, "candidatesTokenCount")) || 0_i64
+          thoughts = Support::JSONValue.integer?(dig(usage, "thoughtsTokenCount")) || 0_i64
+          unclassified_text = {candidates - counts.values.sum, 0_i64}.max
+
+          {"text_tokens" => counts["TEXT"] + unclassified_text + thoughts, "image_tokens" => counts["IMAGE"]}
         end
 
         private def image_attachments(sources : Array(Attachment)?) : Array(Attachment)

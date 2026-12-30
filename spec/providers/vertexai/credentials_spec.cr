@@ -18,7 +18,7 @@ private alias GoogleAuth = CrystalLLM::Providers::VertexAI::GoogleAuth
 
 private def config(key : String?, token_timeout : Float64? = nil) : CrystalLLM::Configuration
   config = CrystalLLM::Configuration.new
-  config.vertexai_service_account_key = key
+  config.vertexai_credentials = key
   config.vertexai_token_timeout = token_timeout
   config
 end

@@ -45,7 +45,7 @@ module CrystalLLM
                                   &block : TranscriptionChunk ->) : Array(JSON::Any)
           transcripts = [] of JSON::Any
           commits = Channel(Bool).new({expected_commits, 1}.max)
-          Transport::WebsocketConnection.open(url, headers: @provider.headers, config: @config) do |socket|
+          Transport::WebsocketConnection.open(url, headers: @provider.request_headers, config: @config) do |socket|
             write = ->(connection : Transport::WebsocketConnection) do
               send_transcription_audio(connection, audio, commits)
             end
@@ -65,7 +65,7 @@ module CrystalLLM
             end
           end
           unless transcripts.size == expected_commits && !transcripts.empty?
-            raise Error.new("ElevenLabs transcription ended before its committed transcript")
+            raise ConnectionError.new("ElevenLabs transcription ended before its committed transcript")
           end
 
           transcripts
@@ -77,6 +77,7 @@ module CrystalLLM
             text: transcripts.map { |item| item["text"].as_s }.reject(&.empty?).join(" "),
             model: model,
             duration: audio.duration,
+            audio_seconds: audio.duration,
             language: transcripts.last?.try { |item| Support::JSONValue.string?(item["language_code"]?) },
             words: transcripts.flat_map { |item| item["words"]?.try(&.as_a?) || [] of JSON::Any }
           )
@@ -165,7 +166,10 @@ module CrystalLLM
             return event
           else
             error = Support::JSONValue.dig?(event, "error")
-            raise Error.new(Support::JSONValue.string?(error)) if Support::JSONValue.truthy?(error)
+            if Support::JSONValue.truthy?(error)
+              raise Error.new(provider_message: Support::JSONValue.string?(error), provider: @provider.slug,
+                redact: @config.redact_error_messages)
+            end
           end
           nil
         end

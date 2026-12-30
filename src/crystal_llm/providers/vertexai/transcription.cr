@@ -55,9 +55,8 @@ module CrystalLLM
           end.join
           raise_if_transcription_blocked(data, text, response)
           words = segments.flat_map { |segment| segment["words"]?.try(&.as_a?) || [] of JSON::Any }
-          input_tokens, output_tokens = parse_usage(data)
-          CrystalLLM::Transcription.new(text: text, model: model, segments: segments.empty? ? nil : segments,
-            words: words.empty? ? nil : words, input_tokens: input_tokens, output_tokens: output_tokens)
+          CrystalLLM::Transcription.new(**parse_usage(data), text: text, model: model, segments: segments.empty? ? nil : segments,
+            words: words.empty? ? nil : words)
         end
 
         private def parse_transcription_segment(part : JSON::Any) : Hash(String, JSON::Any)?

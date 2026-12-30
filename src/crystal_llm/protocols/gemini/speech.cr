@@ -8,6 +8,7 @@ module CrystalLLM
       # Speech generation methods for the Gemini API implementation.
       module Speech
         DEFAULT_VOICE = "Kore"
+        CUSTOM_VOICE  = /\Avoice(?:key)?_/
 
         def speech_url(*, model : String?) : String
           "models/#{model}:generateContent"
@@ -23,12 +24,18 @@ module CrystalLLM
             contents: [{role: "user", parts: [{text: input}]}],
             generationConfig: {
               responseModalities: ["AUDIO"],
-              speechConfig:       {voiceConfig: {prebuiltVoiceConfig: {voiceName: voice || DEFAULT_VOICE}}},
+              speechConfig:       {voiceConfig: render_voice_config(voice)},
             },
             model: model
           )
 
           Support::Utils.deep_merge(payload, provider_options)
+        end
+
+        def render_voice_config(voice : String?) : Payload
+          return json(voice: voice) if voice && voice.matches?(CUSTOM_VOICE)
+
+          json(prebuiltVoiceConfig: {voiceName: voice || DEFAULT_VOICE})
         end
 
         def parse_speech_response(response : Transport::Response, *, model : String?, voice : String?,

@@ -162,6 +162,27 @@ module CrystalLLM
           raise NotImplementedError.new("#{self.class} must implement #parse_vertex_batch_result")
         end
 
+        private def vertex_batch_response(line : JSON::Any) : JSON::Any?
+          response = Support::JSONValue.dig?(line, "response")
+          response = Support::JSONValue.dig?(response, "body") || response if response.try(&.as_h?)
+          empty = case raw = response.try(&.raw)
+                  when Hash, Array, String then raw.empty?
+                  else                          raw.nil?
+                  end
+          response unless empty
+        end
+
+        # Prediction rows carry status as a plain string, empty on success
+        # and the error text on failure, or as an error with a message.
+        private def vertex_batch_status_message(line : JSON::Any) : String?
+          status = Support::JSONValue.dig?(line, "status")
+          message = status.try(&.as_h?) ? Support::JSONValue.dig?(status, "message") : status
+
+          text = Support::JSONValue.string?(message)
+
+          text.nil? || text.empty? ? batch_error_message(line) : text
+        end
+
         private def vertex_output_uri(job : JSON::Any) : String?
           Support::JSONValue.string?(Support::JSONValue.dig?(job, "outputInfo", "gcsOutputDirectory")) ||
             Support::JSONValue.string?(Support::JSONValue.dig?(job, "outputConfig", "gcsDestination", "outputUriPrefix"))

@@ -238,7 +238,7 @@ module CrystalLLM
         end
 
         private def provider_file_attachable?(attachment : Attachment) : Bool
-          attachment.image? || attachment.video? || attachment.audio? || attachment.pdf? || attachment.text?
+          Media.supported_attachment?(attachment)
         end
 
         private def render_system_instruction(messages : Array(Message)) : JSON::Any?
