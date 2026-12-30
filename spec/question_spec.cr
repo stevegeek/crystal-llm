@@ -26,7 +26,7 @@ private class RecordingChat
     @calls << "decline #{question.id} #{note.to_json}"
   end
 
-  def approve(question : CrystalLLM::Question, *, remember : Bool)
+  def approve(question : CrystalLLM::Question, *, remember : Bool, arguments : Hash(String, JSON::Any)?)
     @calls << "approve #{question.id} #{remember}"
   end
 end

@@ -1,6 +1,7 @@
 # ported from lib/ruby_llm/chat.rb @ ruby_llm 2.2.3
 require "json"
 require "./chat/agent_run"
+require "./chat/code_tools"
 require "./chat/context_budget"
 require "./chat/file_references"
 require "./chat/message_queue"
@@ -55,6 +56,7 @@ module CrystalLLM
     include Support::DeprecatedEnumerable(Message)
     include Message::Conversation
     include Question::Conversation
+    include CodeTools
     include ToolSearch
     include ToolSequences
     include AgentRun
@@ -739,7 +741,13 @@ module CrystalLLM
     # at a time: passing `remember: true` for it raises ArgumentError, and
     # the approval never applies to another call. Raises ArgumentError for
     # a Question that is not an approval.
-    def approve(question : Question | ToolCall | String, *, remember : Bool = false) : self
+    def approve(question : Question | ToolCall | String, *, remember : Bool = false,
+                arguments : Hash(String, JSON::Any)? = nil) : self
+      if nested = program_approval(question)
+        return approve_program_call(question, nested, remember: remember, arguments: arguments)
+      end
+
+      raise ArgumentError.new("Only a call made from code takes other arguments") if arguments
       call = Question.decided_call(question, "answer")
       raise ArgumentError.new("This approval has no tool call.") if call.nil?
 
@@ -1456,6 +1464,17 @@ module CrystalLLM
     # by their path there, or a Proc called before each run that returns
     # them.
     #
+    # *tools*: the tools code may call. `true` gives it every tool from
+    # `with_tools` or `with_mcp` except those that require approval or run
+    # in the background, or an Array of Tool classes, instances, and names,
+    # which may name those too. The model calls these tools only from code,
+    # often called code mode. The code runs in the sandbox, in Ruby, Python,
+    # or JavaScript, and the tools in the application, so it works with any
+    # model that calls tools.
+    #
+    # *native*: `true` to run the code that calls *tools* on the provider's
+    # servers instead, with Anthropic and OpenAI.
+    #
     # Accepts keywords or an options Hash. Pass `false` to disable it.
     # Passing nil raises ArgumentError. Returns `self`.
     #
@@ -1463,11 +1482,13 @@ module CrystalLLM
     #     chat.with_code_execution(gems: %w[prawn], python: %w[pandas matplotlib])
     #     chat.with_code_execution(sandbox: ReadOnlySandbox, escalate_to: [WorkspaceSandbox, OnlineSandbox])
     #     chat.with_code_execution(mounts: {"templates" => "app/templates/reports"})
+    #     chat.with_code_execution(tools: [Inventory, Demand])
+    #     chat.with_code_execution(tools: true, native: true)
     #     chat.with_code_execution(false)
     #
-    # Raises ConfigurationError when no sandbox is configured. Code never
-    # runs outside a sandbox. To run code on the provider's servers
-    # instead, use `with_provider_tools(:code_execution)`.
+    # Raises ConfigurationError when no sandbox is configured. Code the
+    # model runs with `run_code` never runs outside a sandbox. To run code on
+    # the provider's servers instead, use `with_provider_tools(:code_execution)`.
     #
     # Divergence from ruby_llm: `code_execution` returns the options as a
     # `CodeExecution::Options`, which `with_code_execution` also takes.
@@ -1494,6 +1515,8 @@ module CrystalLLM
         config: -> { @config },
         package_cache_dir: @config.package_cache_dir,
         approval: ->(tool_call : ToolCall) { escalation_approved?(tool_call) },
+        gated: -> { served_skill_loaded? },
+        code_tools: -> { program_tools },
         escalate_to: options.escalate_to || CodeExecution::Escalations.new,
         mounts: options.mounts || CodeExecution::Mounts.new,
         languages: options.languages,
@@ -1925,7 +1948,7 @@ module CrystalLLM
             preprocessed_messages(request_messages),
             model: @model,
             tools: request_tools,
-            tool_prefs: @tool_prefs,
+            tool_prefs: request_tool_prefs,
             thinking: resolved_thinking,
             schema: @schema,
             citations: @citations,
@@ -2106,7 +2129,7 @@ module CrystalLLM
           with_mcp_outages(preprocessed_messages),
           tools: request_tools,
           provider_tools: @provider_tools,
-          tool_prefs: @tool_prefs,
+          tool_prefs: request_tool_prefs,
           temperature: @temperature,
           max_output_tokens: @max_output_tokens,
           model: @model,
@@ -3075,7 +3098,7 @@ module CrystalLLM
             sent_messages,
             tools: request_tools,
             provider_tools: @provider_tools,
-            tool_prefs: @tool_prefs,
+            tool_prefs: request_tool_prefs,
             temperature: @temperature,
             max_output_tokens: @max_output_tokens,
             model: @model,
@@ -3624,6 +3647,8 @@ module CrystalLLM
     private def with_decline_notes(result : Tool::Content | Tool::Halt, input : Hash(String, JSON::Any)?) : Tool::Content | Tool::Halt
       requests = input.try(&.["requests"]?).try(&.as_a?) || [] of JSON::Any
       notes = requests.compact_map do |request|
+        next if request["call"]?
+
         note = Support::JSONValue.presence(Support::JSONValue.dig?(request, "response", "note"))
         "The user declined: #{note_text(note)}" if note
       end
@@ -3666,7 +3691,7 @@ module CrystalLLM
 
     private def unanswered?(state : Hash(String, JSON::Any)?) : Bool
       requests = state.try(&.["requests"]?).try(&.as_a?) || [] of JSON::Any
-      requests.any? { |request| request["response"]?.try(&.raw).nil? }
+      requests.any? { |request| request["response"]?.try(&.raw).nil? && !decided_in_program?(request.as_h) }
     end
 
     private def close_unstarted_tool_calls : Nil
@@ -3683,10 +3708,17 @@ module CrystalLLM
     end
 
     private def tool_call_input(tool_call : ToolCall) : Hash(String, JSON::Any)?
+      return tool_call.input if tool_call.is_a?(CodeExecution::ProgramCall)
+
       @tool_call_state.input(tool_call)
     end
 
     private def record_tool_call_input(tool_call : ToolCall, input : Hash(String, JSON::Any)?) : Nil
+      if tool_call.is_a?(CodeExecution::ProgramCall)
+        tool_call.input = input
+        return
+      end
+
       @tool_call_state.record_input(tool_call, input)
     end
 
@@ -3712,21 +3744,22 @@ module CrystalLLM
       [id, id.rpartition('/').first].any? { |tool_call_id| !find_tool_call(tool_call_id).nil? }
     end
 
-    private def record_answer(question : Question, response : Hash(String, JSON::Any)) : Nil
-      tool_call = question.tool_call
-      return unless tool_call
+    private def record_answer(question : Question, response : Hash(String, JSON::Any)) : Bool
+      tool_call = question.recorded_call
+      return false unless tool_call
 
-      @tool_call_state.settle(tool_call) { |input| question.answered_input(input, response) }
+      recorded = false
+      @tool_call_state.settle(tool_call) do |input|
+        question.answered_input(input, response).tap { |answered| recorded = answered != input }
+      end
+      recorded
     end
 
     # Records *response* to *question* and returns whether it did. An
     # approval is approved or denied only while no decision came first, so
     # of two people deciding at once, the first one's decision stands.
     private def settle_question(question : Question, response : Hash(String, JSON::Any)) : Bool
-      unless question.approval?
-        record_answer(question, response)
-        return true
-      end
+      return record_answer(question, response) if !question.approval? || question.nested?
 
       tool_call = question.tool_call
       return false unless tool_call
@@ -3844,15 +3877,15 @@ module CrystalLLM
         state = tool_call_input(tool_call)
         next unless state && state.has_key?("task")
 
-        cancel_task(task_for(tool_call, state))
+        cancel_task(tool_call, state)
         record_tool_call_input(tool_call, nil)
       end
     end
 
-    private def cancel_task(task : Task) : Nil
-      task.cancel
+    private def cancel_task(tool_call : ToolCall, state : Hash(String, JSON::Any)) : Nil
+      task_for(tool_call, state).cancel
     rescue error : Error | ConfigurationError | IO::Error
-      CrystalLLM.logger.debug { "CrystalLLM could not cancel the task of tool call #{task.tool_call.try(&.id)}: #{error.message}" }
+      CrystalLLM.logger.debug { "CrystalLLM could not cancel the task of tool call #{tool_call.id}: #{error.message}" }
     end
 
     private def apply_tool_concurrency(value : Bool | String | Symbol | Nil) : Nil

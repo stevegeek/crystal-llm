@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/code_execution/input_names.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/code_execution/input_names.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class CodeExecution < Tool
     # Names the conversation's files under `attachments/` in the order they

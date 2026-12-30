@@ -1,0 +1,16 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.anthropic.com/v1/messages",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"claude-haiku-4-5-20251001\",\"id\":\"msg_011CiJiMiMLZYL6WTsRhKYcK\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_01T7G9m2zhtQ8G8958mg6SwU\",\"name\":\"run_code\",\"input\":{\"code\":\"\\n# Compute the sum of squares from 1 to 100\\nsum_of_squares = (1..100).map { |n| n * n }.sum\\n\\n# Create CSV with n and square for 1 to 10\\ncsv_content = \\\"n,square\\\\n\\\"\\n(1..10).each do |n|\\n  csv_content += \\\"#{n},#{n * n}\\\\n\\\"\\nend\\n\\n# Write to squares.csv\\nFile.write(\\\"squares.csv\\\", csv_content)\\n\\nputs \\\"Sum of squares from 1 to 100: #{sum_of_squares}\\\"\\nputs \\\"\\\\nCSV file created:\\\"\\nputs csv_content\\n\"},\"caller\":{\"type\":\"direct\"}}],\"container\":null,\"stop_reason\":\"tool_use\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":698,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":203,\"service_tier\":\"standard\",\"inference_geo\":\"not_available\",\"speed\":\"standard\"},\"diagnostics\":null}"
+  },
+  {
+    "method": "post",
+    "uri": "https://api.anthropic.com/v1/messages",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"claude-haiku-4-5-20251001\",\"id\":\"msg_011CiJiMw9nFRGqh3N3kmuiA\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Perfect! The sum of the squares of 1 to 100 is **338,350**.\\n\\nI've also created the `squares.csv` file with the columns `n` and `square` for n from 1 to 10, which you can see in the output above.\"}],\"container\":null,\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":1073,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":65,\"service_tier\":\"standard\",\"inference_geo\":\"not_available\",\"speed\":\"standard\"},\"diagnostics\":null}"
+  }
+]

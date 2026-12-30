@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/code_execution/ruby_installation_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/code_execution/ruby_installation_spec.rb @ ruby_llm 2.3.0
 # ruby_llm stubs RbConfig::CONFIG, RUBY_VERSION, and the installation's
 # `bundled_gems` and `bundled_gems_constant`. Here the settings come from a
 # RubyInstallation::Info: the one the `ruby` on the PATH reports, or a copy

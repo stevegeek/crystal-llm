@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_code_execution_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_code_execution_spec.rb @ ruby_llm 2.3.0
 # ruby_llm chats on OpenAI and stubs `provider.complete`; here chats run on
 # the scripted provider (`ChatSpec.script`). Stubs become subclasses: a
 # FakeSandbox that never treats a command as a language check, a ledger
@@ -8,13 +8,14 @@
 # `send` through methods this spec adds to Chat, and the limits ruby_llm
 # stubs as constants through `CodeExecution.max_files`, `.max_output`, and
 # `.max_model_text`.
-# Not ported:
-# - "adds no entry for a sandbox class without a name": every Crystal class
-#   has a name.
-# - "running code locally" (live, against OpenAI and Anthropic).
+# "running code locally", live upstream, runs on the recorded responses
+# (`RecordedChat`) and a real sandbox, and is pending where none can start.
+# Not ported: "adds no entry for a sandbox class without a name", since
+# every Crystal class has a name.
 
 require "./spec_helper"
 require "./support/code_execution_helpers"
+require "./support/recorded_chat"
 
 module ChatCodeExecutionSpec
   # A sandbox that runs every command as code, language checks included.
@@ -48,6 +49,16 @@ module ChatCodeExecutionSpec
   end
 
   class LetGoSandbox < FakeSandbox
+  end
+
+  # A result with only what a sandbox must report.
+  class PlainResult
+    include CrystalLLM::Sandbox::Result
+
+    getter stdout : String = "hi"
+    getter stderr : String = ""
+    getter exit_code : Int32? = 0
+    getter? timed_out : Bool = false
   end
 
   class CodeSandbox < CrystalLLM::MXC::Sandbox
@@ -459,6 +470,7 @@ describe CrystalLLM::Chat do
       chat.with_code_execution(npm: %w[pptxgenjs])
 
       chat.code_execution.as(CrystalLLM::CodeExecution::Options).languages.should eq(%w[ruby javascript shell])
+      CE.tool(chat).description.not_nil!.should contain("JavaScript has these npm packages: pptxgenjs.")
       chat.with_code_execution(node_modules: "/opt/app/node_modules", python: %w[pandas])
         .code_execution.as(CrystalLLM::CodeExecution::Options).languages.should eq(%w[ruby python javascript shell])
     end
@@ -724,6 +736,14 @@ describe CrystalLLM::Chat do
       sandbox.code_runs.last.timeout.should eq(120)
     end
 
+    it "reports a run whose sandbox result names no blocked hosts" do
+      sandbox = FakeSandbox.new(handler: CE.handler { S::PlainResult.new })
+      tool = CE.tool(CE.chat(sandbox).with_code_execution)
+
+      CE.report(tool.call(language: "shell", code: "echo hi"))
+        .should eq(JSON.parse(%({"exit_code": 0, "stdout": "hi", "stderr": ""})))
+    end
+
     it "emits code_execution.crystal_llm for each run" do
       recorder = CE::Recorder.new
       sandbox = FakeSandbox.new(handler: CE.handler do |run|
@@ -838,6 +858,42 @@ describe CrystalLLM::Chat do
       expect_raises(ArgumentError, /not a path inside/) { tool.call(language: "ruby", code: "x") }
     end
 
+    it "refuses mounts that share a path or sit inside one another, before linking any" do
+      CE.with_directory do |outer|
+        CE.with_directory do |inner|
+          chat = CE.chat(FakeSandbox.new)
+          [{"docs" => outer, "docs/api" => inner}, {"docs/api" => inner, "docs" => outer},
+           {"docs" => outer, "docs/" => inner}].each do |mounts|
+            expect_raises(ArgumentError, /overlap/) { chat.with_code_execution(mounts: mounts) }
+          end
+
+          chat.with_code_execution(mounts: -> { {"docs" => outer, "docs/api" => inner} })
+          expect_raises(ArgumentError, %r{"docs" and "docs/api" overlap}) { CE.run_code(chat) }
+          Dir.children(outer).should be_empty
+        end
+      end
+    end
+
+    it "mounts sibling paths that only share a folder or a prefix" do
+      CE.with_directory do |first|
+        CE.with_directory do |second|
+          names = ["docs", "docs_v2", "docs\n2026", "shared/a", "shared/b"]
+          directories = [first, second, first, first, second]
+          links = [] of String
+          sandbox = FakeSandbox.new(handler: CE.handler do |run|
+            links = names.map { |path| File.readlink(File.join(run.directory.not_nil!, path)) }
+            FakeSandbox.result
+          end)
+          mounts = names.zip(directories).to_h
+          CE.chat(FakeSandbox.new).with_code_execution(mounts: mounts)
+
+          CrystalLLM::CodeExecution.new(sandbox: sandbox, mounts: -> { mounts }).call(language: "ruby", code: "x")
+
+          links.should eq(directories)
+        end
+      end
+    end
+
     it "runs JavaScript with node and finds the npm packages next to the script" do
       CE.with_directory do |project|
         node_modules = File.join(project, "node_modules")
@@ -857,6 +913,25 @@ describe CrystalLLM::Chat do
         tool.parameters_schema.not_nil!["properties"]["language"]["enum"]
           .should eq(JSON.parse(%(["ruby", "javascript", "shell"])))
       end
+    end
+
+    it "takes only the program when one language is allowed, and runs it in that language" do
+      sandbox = FakeSandbox.new
+      tool = CE.tool(CE.chat(sandbox).with_code_execution(languages: ["shell"]))
+
+      tool.call(code: "echo hi")
+
+      schema = tool.parameters_schema.not_nil!
+      schema["properties"].as_h.keys.should eq(%w[code])
+      schema["required"].should eq(JSON.parse(%(["code"])))
+      File.basename(sandbox.code_runs.last.command.last).should eq("main.sh")
+    end
+
+    it "asks for the language when several are allowed and the call names none" do
+      tool = CE.tool(CE.chat(FakeSandbox.new).with_code_execution(languages: %w[ruby shell]))
+
+      CE.error(tool.call(code: "puts 1")).should eq("Say which language the code is in: ruby, shell")
+      tool.parameters_schema.not_nil!["required"].as_a.map(&.as_s).should eq(%w[language code])
     end
 
     it "refuses a language it was not given" do
@@ -945,6 +1020,14 @@ describe CrystalLLM::Chat do
       end
     end
 
+    it "names 50 of the files it leaves out and counts the rest" do
+      files = (10...82).to_h { |number| {"#{number}.txt", "x"} }
+
+      skipped = CE.report(CE.run_code(CE.chat(CE.writing(files)).with_code_execution))["skipped_files"].as_a
+
+      {skipped.size, skipped.first, skipped.last}.should eq({51, "20.txt (more than 10 files)", "12 more files"})
+    end
+
     it "copies the conversation files in read-only" do
       seen = {} of String => String
       sandbox = FakeSandbox.new(handler: CE.handler do |run|
@@ -961,6 +1044,27 @@ describe CrystalLLM::Chat do
 
       seen.keys.should eq(%w[data.csv ruby.png])
       seen["data.csv"].should eq("1,2")
+    end
+
+    it "copies in a page attached by its root URL" do
+      page = ->(context : HTTP::Server::Context, _count : Int32) do
+        context.response.content_type = "text/html"
+        context.response.print("<html>")
+        nil
+      end
+      TransportSpec.with_server(page) do |base, _requests|
+        seen = nil
+        sandbox = FakeSandbox.new(handler: CE.handler do |run|
+          seen = File.read(File.join(run.directory.not_nil!, "attachments", "file"))
+          FakeSandbox.result
+        end)
+        chat = CE.chat(sandbox).with_code_execution
+        chat.add_message(role: :user, content: "Read it", attachments: [CrystalLLM::Attachment.new("#{base}/")])
+
+        CE.run_code(chat)
+
+        seen.should eq("<html>")
+      end
     end
 
     it "copies returned files in at the paths they were written to" do
@@ -1028,6 +1132,19 @@ describe CrystalLLM::Chat do
       tool.description.not_nil!.should contain("Each process may use 120 seconds of CPU time and 2048 MB of memory.")
     end
 
+    it "describes a limit of one second and of processes" do
+      limited = FakeSandbox.new(limits: {"cpu_time" => 1_i64, "processes" => 4_i64} of String => CrystalLLM::MXC::Sandbox::Limit)
+      tool = CE.tool(CE.chat(FakeSandbox.new).with_code_execution(sandbox: limited))
+
+      tool.description.not_nil!.should contain("Each process may use 1 second of CPU time and 4 processes at once.")
+    end
+
+    it "runs code without a chat calling it" do
+      tool = CE.tool(CE.chat(FakeSandbox.new).with_code_execution)
+
+      CE.report(tool.execute(code: "1", language: "ruby"))["exit_code"].should eq(0)
+    end
+
     it "reports blocked hosts" do
       sandbox = FakeSandbox.new(handler: CE.handler { FakeSandbox.result(exit_code: 1, blocked: ["evil.example:443"]) })
       result = CE.run_code(CE.chat(sandbox).with_code_execution, "x")
@@ -1045,6 +1162,35 @@ describe CrystalLLM::Chat do
 
         output["stdout"].should eq("abcde\n[100 characters omitted]\nvwxyz")
         output["stderr"].should eq("�")
+      end
+    end
+  end
+
+  describe "output as the code printed it" do
+    it "keeps &, < and > in the output as the code printed them" do
+      sandbox = FakeSandbox.new(handler: CE.handler { FakeSandbox.result(stdout: "<b>Tom & Jerry</b>") })
+
+      CE.text(CE.run_code(CE.chat(sandbox).with_code_execution)).should contain(%("stdout":"<b>Tom & Jerry</b>"))
+    end
+  end
+
+  describe "running code locally" do
+    {"openai" => "gpt-5.6-luna", "anthropic" => "claude-haiku-4-5"}.each do |provider, model|
+      it "#{provider}/#{model} runs code and returns the file it writes" do
+        SandboxBackend.require!
+        S.ruby!
+        name = "chat_running_code_locally_#{provider}_#{model.gsub('.', '_')}_runs_code_and_returns_the_file_it_writes"
+        RecordedChat.with_provider(provider, name) do |_requests|
+          chat = CrystalLLM.context { |config| config.sandbox = CrystalLLM::MXC::Sandbox }
+            .chat(model: model, provider: provider).with_code_execution(languages: ["ruby"])
+          response = chat.ask("Use run_code once to compute the sum of the squares of 1 to 100, and write " \
+                              "squares.csv with the columns n and square for n from 1 to 10. Then tell me the sum.")
+          result = chat.messages.find!(&.tool_result?)
+
+          response.content.to_s.should match(/338,?350/)
+          result.attachments.map(&.filename).should contain("squares.csv")
+          result.attachments.find! { |file| file.filename == "squares.csv" }.content.to_s.should contain("10,100")
+        end
       end
     end
   end

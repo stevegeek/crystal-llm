@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/code_execution/packages.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/code_execution/packages.rb @ ruby_llm 2.3.0
 require "digest/sha256"
 require "file_utils"
 require "json"
@@ -34,6 +34,11 @@ module CrystalLLM
         "python"     => %w[pypi.org files.pythonhosted.org],
         "javascript" => %w[registry.npmjs.org],
       }
+
+      # Where the resolver configuration is. The specs point it elsewhere.
+      #
+      # :nodoc:
+      class_property resolver_config_path : String = RESOLVER_CONFIG
 
       alias SandboxSource = Proc(Sandbox::Runner) | Sandbox::Runner
 
@@ -115,9 +120,10 @@ module CrystalLLM
       end
 
       def resolver_config(network : Sandbox::Network?) : Array(String)
-        return [] of String unless network && File.exists?(RESOLVER_CONFIG)
+        config = self.class.resolver_config_path
+        return [] of String unless network && File.exists?(config)
 
-        [RESOLVER_CONFIG, File.realpath(RESOLVER_CONFIG)].uniq
+        [File.realpath(config)]
       end
 
       def env(home : String, tmp : String = home) : Hash(String, String)

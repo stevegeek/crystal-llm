@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/code_execution/workspace.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/code_execution/workspace.rb @ ruby_llm 2.3.0
 require "file_utils"
 
 module CrystalLLM
@@ -28,7 +28,8 @@ module CrystalLLM
       ATTACHMENTS = "attachments"
       IGNORED     = %w[__pycache__]
 
-      private OPEN_FLAGS = LibC::O_RDONLY | LibC::O_NOFOLLOW | LibC::O_CLOEXEC
+      # :nodoc:
+      OPEN_FLAGS = LibC::O_RDONLY | LibC::O_NOFOLLOW | LibC::O_CLOEXEC
 
       # The runs in a store's folder and what they placed there.
       private class StoreRuns
@@ -51,6 +52,10 @@ module CrystalLLM
       getter tmp : String
       getter inputs : String
       getter source : String
+      # Where a program that calls the chat's tools writes its requests.
+      getter requests : String
+      # Where it finds the replies: inside `source`, which it can only read.
+      getter replies : String
       getter unmounted : Array(String)
 
       @store_root : String? = nil
@@ -104,6 +109,27 @@ module CrystalLLM
         "#{name.scrub} (name is not valid UTF-8)"
       end
 
+      # Returns the files in *store* that a run in its folder created or
+      # changed since *before*, as `{named, unnamed}`, and passes each one
+      # whose name is valid UTF-8 to *written*. A run *stopped* part way,
+      # such as by the tool's timeout, has still changed them, so every file
+      # is passed on even when one call fails; the first failure is raised
+      # after, unless the run was stopped with an error of its own.
+      def self.changes(store : FileStore, before : Hash(String, {Int64, Time?}), stopped : Bool,
+                       written : Proc(StoredFile, Nil)) : {Array(StoredFile), Array(StoredFile)}
+        changed = store.list.reject { |file| before[file.path]? == {file.byte_size, file.updated_at} }
+        named, unnamed = changed.partition(&.path.valid_encoding?)
+        failure = nil
+        named.each do |file|
+          written.call(file)
+        rescue error : Exception
+          failure ||= error
+        end
+        raise failure if failure && !stopped
+
+        {named, unnamed}
+      end
+
       # Returns the extension of *name*, as Ruby's File.extname gives it: the
       # last dot and what follows it in the base name, or "" for a name
       # without one or one that only starts with dots.
@@ -145,7 +171,9 @@ module CrystalLLM
         @home = File.join(root, "home")
         @tmp = File.join(root, "tmp")
         @source = File.join(root, "source")
-        [@directory, @inputs, @home, @tmp, @source].each { |path| FileUtils.mkdir_p(path) }
+        @requests = File.join(root, "requests")
+        @replies = File.join(@source, "replies")
+        [@directory, @inputs, @home, @tmp, @replies, @requests].each { |path| FileUtils.mkdir_p(path) }
         @attachments = File.join(@directory, ATTACHMENTS)
         File.symlink(@inputs, @attachments) if attachments
         @unmounted = [] of String

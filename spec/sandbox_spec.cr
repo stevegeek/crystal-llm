@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/sandbox_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/sandbox_spec.rb @ ruby_llm 2.3.0
 #
 # Not ported: the mxc version checks ("asks for mxc 0.4.1 or later ...",
 # "builds an MXC::Sandbox with mxc 0.4.1 or later", "builds the runner

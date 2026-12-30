@@ -1,0 +1,23 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.anthropic.com/v1/messages",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"claude-sonnet-5\",\"id\":\"msg_011CiJjAmioab5FZMRRteJK3\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"server_tool_use\",\"id\":\"srvtoolu_01UUxaHPi7zuQ3z1TbbDNrv7\",\"name\":\"code_execution\",\"input\":{\"code\":\"\\nimport json, asyncio\\n\\nasync def main():\\n    r1 = await get_inventory({\\\"sku\\\": \\\"sku_123\\\"})\\n    r2 = await get_inventory({\\\"sku\\\": \\\"sku_456\\\"})\\n    d1 = json.loads(r1)\\n    d2 = json.loads(r2)\\n    total = d1[\\\"available_units\\\"] + d2[\\\"available_units\\\"]\\n    print(total)\\n\\nawait main()\\n\"},\"caller\":{\"type\":\"direct\"}},{\"type\":\"tool_use\",\"id\":\"toolu_0143ydGyANTdfPmgBSdoLvMg\",\"name\":\"get_inventory\",\"input\":{\"sku\":\"sku_123\"},\"caller\":{\"type\":\"code_execution_20260120\",\"tool_id\":\"srvtoolu_01UUxaHPi7zuQ3z1TbbDNrv7\"}}],\"container\":{\"id\":\"container_01V3dj9Jn46kb3hbMhanPBF4\",\"expires_at\":\"2026-12-23T13:26:55.656892Z\"},\"stop_reason\":\"tool_use\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":4518,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":168,\"output_tokens_details\":{\"thinking_tokens\":0},\"service_tier\":\"standard\",\"inference_geo\":\"<GOOGLE_CLOUD_LOCATION>\",\"speed\":\"standard\",\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0}},\"diagnostics\":null}"
+  },
+  {
+    "method": "post",
+    "uri": "https://api.anthropic.com/v1/messages",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"claude-sonnet-5\",\"id\":\"msg_011CiJjB2CwoAmn6YSQSsEsg\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_01Dpo8XL4JD9JDBGRqPKTSgD\",\"name\":\"get_inventory\",\"input\":{\"sku\":\"sku_456\"},\"caller\":{\"type\":\"code_execution_20260120\",\"tool_id\":\"srvtoolu_01UUxaHPi7zuQ3z1TbbDNrv7\"}}],\"container\":{\"id\":\"container_01V3dj9Jn46kb3hbMhanPBF4\",\"expires_at\":\"2026-12-23T13:26:56.798383Z\"},\"stop_reason\":\"tool_use\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":0,\"output_tokens\":0,\"inference_geo\":\"<GOOGLE_CLOUD_LOCATION>\",\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0}},\"diagnostics\":null}"
+  },
+  {
+    "method": "post",
+    "uri": "https://api.anthropic.com/v1/messages",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"claude-sonnet-5\",\"id\":\"msg_011CiJjBT1wThbSZCD9XWjwt\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"code_execution_tool_result\",\"tool_use_id\":\"srvtoolu_01UUxaHPi7zuQ3z1TbbDNrv7\",\"content\":{\"type\":\"code_execution_result\",\"stdout\":\"59\\n\",\"stderr\":\"\",\"return_code\":0,\"content\":[],\"abort_reason\":null}},{\"type\":\"text\",\"text\":\"59\"}],\"container\":{\"id\":\"container_01V3dj9Jn46kb3hbMhanPBF4\",\"expires_at\":\"2026-12-23T14:22:03.442829Z\"},\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":4703,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":3,\"output_tokens_details\":{\"thinking_tokens\":0},\"service_tier\":\"standard\",\"inference_geo\":\"<GOOGLE_CLOUD_LOCATION>\",\"speed\":\"standard\",\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0}},\"diagnostics\":null}"
+  }
+]
