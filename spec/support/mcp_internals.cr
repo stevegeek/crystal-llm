@@ -56,3 +56,50 @@ class CrystalLLM::MCP::Listener
     end
   end
 end
+
+class CrystalLLM::MCP::Stdio
+  # Starts the server's process, without a request.
+  def spec_start : Process
+    start.process
+  end
+
+  def spec_process? : Process?
+    @run.try(&.process)
+  end
+
+  def spec_alive? : Bool
+    @run.try(&.alive?) || false
+  end
+
+  def spec_stdin : IO::FileDescriptor
+    @run.not_nil!.stdin
+  end
+
+  def spec_subscriptions : Int32
+    @subscriptions.size
+  end
+
+  def spec_command : {String, Array(String)}
+    spawn_command
+  end
+
+  def spec_executable_path(path : String) : String
+    executable_path(path)
+  end
+
+  # Writes *piece* to the server, which does not read it, until its pipe
+  # takes no more of it.
+  def spec_fill(piece : String) : Nil
+    stdin = spec_stdin
+    stdin.write_timeout = 0.1.seconds
+    loop { stdin.write(piece.to_slice) }
+  rescue IO::TimeoutError
+    nil
+  end
+
+  # Fills the pipe to the last byte.
+  def spec_fill : Nil
+    spec_fill("x" * 4096)
+    spec_fill("x")
+  end
+end
