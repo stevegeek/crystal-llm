@@ -35,6 +35,14 @@ describe CrystalLLM::Files::MimeType do
   end
 
   describe ".for" do
+    it "knows source files by their extension as text" do
+      %w[lib/fib.py app.rb main.go config.yml run.sh query.sql].each do |name|
+        type = CrystalLLM::Files::MimeType.for("x = 1\n".to_slice, name)
+
+        CrystalLLM::Files::MimeType.text?(type).should be_true, "#{name} is #{type}"
+      end
+    end
+
     it "sniffs common formats by magic bytes" do
       png = Bytes[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00]
       CrystalLLM::Files::MimeType.for(png).should eq("image/png")
