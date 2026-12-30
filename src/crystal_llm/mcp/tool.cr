@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/mcp/tool.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/mcp/tool.rb @ ruby_llm 2.3.0
 require "json"
 require "../tool"
 require "./apps"
@@ -145,6 +145,11 @@ module CrystalLLM
         return super unless @mcp.rescue_handler_for(exception)
 
         Tool.result(@mcp.rescue_with_handler(exception))
+      end
+
+      # :nodoc:
+      def rescues?(exception : Exception) : Bool
+        @mcp.rescues?(exception) || super
       end
 
       private def model_schema(schema : Hash(String, JSON::Any)) : Hash(String, JSON::Any)?

@@ -1456,7 +1456,7 @@ module CrystalLLM
         file_store: -> { file_store },
         attached_files: -> { @file_references.try(&.attached_files(messages)) || [] of StoredFile },
         written: written,
-        skills: -> { skills.to_h { |skill| {Skill::Loader.mount_path(skill), skill.path} } },
+        skills: -> { skills.compact_map { |skill| skill.path.try { |path| {Skill::Loader.mount_path(skill), path} } }.to_h },
         chat: self,
         config: -> { @config },
         package_cache_dir: @config.package_cache_dir,
@@ -3468,8 +3468,12 @@ module CrystalLLM
       halted = result.is_a?(Tool::Halt)
       result = result.content if result.is_a?(Tool::Halt)
       content, attachments = split_tool_result(result)
+      # The header of a served skill stays whole: it is what gates run_code.
+      header = @skill_loader.try(&.served_header(tool_call, content))
+      content = content.lchop(header) if header
       content = @file_references.try(&.spill(tool_for(tool_call), tool_call, content)) || content
       content = context_budget_for_model.try(&.cap(content)) || content
+      content = "#{header}#{content}" if header
       mcp_result = result.is_a?(MCP::Result) && result.ui_uri ? result : nil
       message = add_message(role: :tool, content: content, attachments: attachments, tool_call_id: tool_call.id,
         provider_call_id: tool_call.provider_call_id, mcp_result: mcp_result, finish_reason: halted ? "halted" : nil)
@@ -3552,6 +3556,9 @@ module CrystalLLM
       with_decline_notes(result, input)
     rescue error : InputRequiredError
       pause_tool_call(tool_call, error.to_h)
+    rescue error : MCP::TaskError
+      pause_tool_call(tool_call, error.to_h) if error.ends?(input)
+      raise error
     end
 
     # The one place a tool's `Tool.rescue_from` handlers run, so they cover

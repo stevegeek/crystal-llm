@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/mcp.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/mcp.rb @ ruby_llm 2.3.0
 require "json"
 require "uuid"
 require "./support/inspectable"
@@ -16,6 +16,11 @@ require "./mcp/prompt"
 require "./mcp/resource"
 require "./mcp/resource_template"
 require "./mcp/param_headers"
+require "./mcp/event"
+require "./mcp/event_page"
+require "./mcp/event_subscription"
+require "./mcp/event_type"
+require "./mcp/event_delivery"
 require "./mcp/transport"
 require "./mcp/client"
 require "./mcp/http"
@@ -24,6 +29,7 @@ require "./mcp/listener"
 require "./mcp/oauth"
 require "./mcp/task"
 require "./mcp/tool"
+require "./mcp/skill"
 require "./mcp/outages"
 require "./mcp/collection"
 
@@ -700,7 +706,8 @@ module CrystalLLM
     end
 
     # Sets how many seconds a request to the server may take. Defaults to the
-    # configured `request_timeout`.
+    # configured `request_timeout`. Over HTTP, each message the server sends
+    # while it works, such as progress, starts the time again.
     #
     #     timeout 30
     def self.timeout(seconds : Number) : Float64
@@ -1065,14 +1072,19 @@ module CrystalLLM
     #
     #     extension "com.example/audit", level: "full"
     #
-    # CrystalLLM implements two extensions you declare by name. With `:apps`,
+    # CrystalLLM implements four extensions you declare by name. With `:apps`,
     # MCP Apps, tools come with a UI your app renders next to their results,
     # and tools that only a UI may call stay out of chats; see
     # `MCP::Tool#visibility`. With `:tasks`, a server may run a long tool call
-    # in the background; see MCP::Task.
+    # in the background; see MCP::Task. With `:events`, a server tells your
+    # app what happens on it; see MCP::EventType. With `:skills`, the server
+    # knows your app reads its skills; see MCP::Skill. `#skills` works without
+    # it on servers that serve skills to every client.
     #
     #     extension :apps
     #     extension :tasks
+    #     extension :events
+    #     extension :skills
     #
     # Raises ArgumentError for a name without a vendor prefix, or a Symbol
     # CrystalLLM does not know.
@@ -1334,6 +1346,10 @@ module CrystalLLM
         {Apps::EXTENSION, {"mimeTypes" => JSON::Any.new([JSON::Any.new(Apps::MIME_TYPE)])}}
       when :tasks
         {"io.modelcontextprotocol/tasks", {} of String => JSON::Any}
+      when :events
+        {EventType::EXTENSION, {} of String => JSON::Any}
+      when :skills
+        {MCP::Skill::EXTENSION, {} of String => JSON::Any}
       else
         raise ArgumentError.new("Unknown MCP extension: #{name}")
       end
@@ -1358,6 +1374,7 @@ module CrystalLLM
     @server_tools : Array(Hash(String, JSON::Any))? = nil
     @tool_changes : Int32 = 0
     @client : Client? = nil
+    @event_types : Array(EventType)? = nil
     @listener : Listener? = nil
     @oauth : OAuth? = nil
     @challenge : OAuth::Challenge? = nil
@@ -1496,6 +1513,47 @@ module CrystalLLM
       Prompt.new(self, data, messages: messages)
     end
 
+    # Returns the skills the server lists, as MCP::Skill objects ready for
+    # `Chat#with_skills`, or an empty Array for a server without skills. Only
+    # the listing is fetched: each skill's files are read when the model loads
+    # them. A server may leave skills out of its listing; `#skill` finds those
+    # by URI.
+    #
+    #     chat.with_mcp(handbook).with_skills(handbook.skills)
+    #
+    # Raises InvalidSkillError when an entry breaks the Skills extension or
+    # the Agent Skills specification.
+    def skills : Array(MCP::Skill)
+      MCP::Skill.listed(self, client)
+    end
+
+    # Returns the MCP::Skill whose `SKILL.md` is at *uri*, as the server
+    # serves it now, whether or not it lists it.
+    #
+    #     handbook.skill("skill://acme/billing/refunds/SKILL.md")
+    #
+    # Raises MCP::Error when the server serves no skill there or no skills at
+    # all, and InvalidSkillError when the entry is invalid.
+    def skill(uri : String) : MCP::Skill
+      MCP::Skill.fetched(self, client, uri)
+    end
+
+    # Returns the kinds of events the server announces, as MCP::EventType
+    # objects, or an empty Array for a server without events.
+    def event_types : Array(EventType)
+      @event_types ||= EventType.offered(client)
+    end
+
+    # Returns the MCP::EventType *name* with the *arguments* that say which
+    # events you want, ready to poll or subscribe to.
+    #
+    #     linear.event_type("issue.created", team: "ENG").poll
+    #
+    # Raises MCP::Error when the server does not list the event type.
+    def event_type(name : String | Symbol, **arguments) : EventType
+      EventType.named(event_types, name, self.name).with(Support::JSONValue.object(**arguments))
+    end
+
     # Asks the server to complete the first of *values* for *reference*, with
     # the rest as context.
     #
@@ -1610,8 +1668,9 @@ module CrystalLLM
       Support::JSONValue.string?(server_info["version"]?)
     end
 
-    # Returns whether the owner has authorized this server. Only for servers
-    # declared with `oauth`.
+    # Returns whether the owner has authorized this server. False when a
+    # nonrenewable token expires or a refresh finds the grant revoked. Only
+    # for servers declared with `oauth`.
     def authorized? : Bool
       oauth_client.authorized?
     end
@@ -1664,31 +1723,61 @@ module CrystalLLM
     # so `after_change` callbacks run as changes happen and `#tools` follows
     # the server's list. Pass *resources*, as URIs or MCP::Resource objects,
     # to hear when their content changes, and *tasks*, as MCP::Task objects
-    # or their IDs, to hear when their status changes; a later call replaces
-    # them. Returns `self` once the server confirms.
+    # or their IDs, to hear when their status changes. Returns `self` once the
+    # server confirms. An OAuth listener follows token refreshes, but never
+    # reconnects under a new sign-in. Call `#listen` again to subscribe with
+    # the new account.
     #
     #     handbook = Handbook.new.listen(resources: ["handbook://policies"])
     #     reports.listen(tasks: chat.pending_tasks)
     #
-    # Without *resources* or *tasks*, does nothing for a server that announces
-    # no changes. Raises CrystalLLM::ConnectionError when a server over HTTP
+    # *concurrency* says where it listens: "fibers" (or `true`), the default,
+    # in a fiber of its own. `false` listens in your fiber, and returns `self`
+    # only when the server ends the subscription for good. Call `#close` in
+    # the block to stop sooner. It waits for the server's confirmation as long
+    # as the connection does.
+    #
+    #     reports.listen(tasks: [task], concurrency: false) { |change| reports.close if done?(change) }
+    #
+    # A block receives each change after the `after_change` callbacks ran, in
+    # the listener's fiber or the caller's, and an exception it raises is
+    # logged.
+    #
+    #     handbook.listen(resources: ["handbook://policies"]) do |change|
+    #       cache.delete("handbook/policies") if change.is_a?(CrystalLLM::MCP::Resource)
+    #     end
+    #
+    # One MCP has one listener: a later call replaces what an earlier one
+    # listened to, its *concurrency* and its block, and a call without
+    # *resources* or *tasks* for a server that announces no changes stops
+    # listening. Raises CrystalLLM::ConnectionError when a server over HTTP
     # cannot be reached, and MCP::Error when the server does not send updates
-    # for the resources or tasks.
-    def listen(*, resources = [] of String, tasks = [] of String) : self
-      uris = resources.map { |resource| resource.is_a?(Resource) ? resource.uri.to_s : resource.to_s }
-      ids = tasks.map { |task| task.is_a?(Task) ? task.id.to_s : task.to_s }
-      watched = listener.start(listened_changes(uris, ids)) || {} of String => JSON::Any
-      missing = (uris - Support::JSONValue.strings(watched["resourceSubscriptions"]?)) +
-                (ids - Support::JSONValue.strings(watched["taskIds"]?))
-      return self if missing.empty?
+    # for the resources or tasks or before a listen with `false` returns.
+    #
+    # Divergence: the block is captured, so Ruby's `break` out of it does not
+    # compile; `#close` in it does the same.
+    def listen(*, resources = [] of String, tasks = [] of String, concurrency : Bool | String | Symbol = "fibers",
+               &block : Change ->) : self
+      listen_for(resources, tasks, concurrency, block)
+    end
 
-      listener.stop
-      raise Error.new("#{name} does not send updates for #{missing.join(", ")}")
+    # :ditto:
+    def listen(*, resources = [] of String, tasks = [] of String, concurrency : Bool | String | Symbol = "fibers") : self
+      listen_for(resources, tasks, concurrency, nil)
+    end
+
+    private def listen_for(resources, tasks, concurrency : Bool | String | Symbol, heard : Proc(Change, Nil)?) : self
+      mode = Listener.concurrency(concurrency)
+      options = client.request_options
+      changes = Listener.filter(client.server(options)["capabilities"]?, resources, tasks)
+      mode ? listener.start(changes, options, heard: heard) : listener.listen(changes, options, heard: heard)
+      self
     end
 
     # Closes the connection, stopping a stdio server's process and ending the
     # session of a server that keeps one, and stops listening. The next
-    # request reconnects.
+    # request reconnects. Close an MCP that listens with `concurrency: false`
+    # from the block; elsewhere it raises MCP::Error.
     def close : Nil
       @listener.try(&.stop)
       @client.try(&.close)
@@ -1957,54 +2046,49 @@ module CrystalLLM
       tools
     end
 
-    private def changed(notification : Hash(String, JSON::Any)) : Nil
+    private def changed(notification : Hash(String, JSON::Any), heard : Proc(Change, Nil)? = nil) : Nil
       case Support::JSONValue.string?(notification["method"]?)
       when Client::ACKNOWLEDGED
         forget_tools
       when "notifications/tools/list_changed"
         forget_tools
-        announce("tools")
-      when "notifications/prompts/list_changed"   then announce("prompts")
-      when "notifications/resources/list_changed" then announce("resources")
+        announce("tools", heard)
+      when "notifications/prompts/list_changed"   then announce("prompts", heard)
+      when "notifications/resources/list_changed" then announce("resources", heard)
       when "notifications/resources/updated"
         uri = Support::JSONValue.dig?(notification, "params", "uri") || JSON::Any.new(nil)
-        announce(Resource.new(self, {"uri" => uri}))
+        announce(Resource.new(self, {"uri" => uri}), heard)
       when "notifications/tasks"
         params = Support::JSONValue.hash?(notification["params"]?) || {} of String => JSON::Any
-        announce(Task.new(self, params.reject("_meta")))
+        announce(Task.new(self, params.reject("_meta")), heard)
       end
     end
 
-    private def announce(change : Change) : Nil
+    private def announce(change : Change, heard : Proc(Change, Nil)?) : Nil
       settings.after_change.each(&.call(self, change))
+    ensure
+      heard.try(&.call(change))
     end
 
     private def listener : Listener
       @listener ||= Listener.new(client, name: name, timeout: settings.timeout || config.request_timeout.to_f64,
-        resumed: ->(listened : Hash(String, JSON::Any)) { caught_up(listened) }) { |notification| changed(notification) }
+        resumed: ->(listened : Hash(String, JSON::Any)) { caught_up(listened, heard) }) do |notification|
+        changed(notification, heard)
+      end
     end
 
-    private def caught_up(listened : Hash(String, JSON::Any)) : Nil
+    private def heard : Proc(Change, Nil)?
+      @listener.try(&.heard)
+    end
+
+    private def caught_up(listened : Hash(String, JSON::Any), heard : Proc(Change, Nil)?) : Nil
       %w[tools prompts resources].each do |list|
-        announce(list) if Support::JSONValue.truthy?(listened["#{list}ListChanged"]?)
+        announce(list, heard) if Support::JSONValue.truthy?(listened["#{list}ListChanged"]?)
       end
       Support::JSONValue.strings(listened["resourceSubscriptions"]?).each do |uri|
-        announce(Resource.new(self, {"uri" => JSON::Any.new(uri)}))
+        announce(Resource.new(self, {"uri" => JSON::Any.new(uri)}), heard)
       end
-      Support::JSONValue.strings(listened["taskIds"]?).each { |id| announce(Task.new(self, poll_task(id))) }
-    end
-
-    private def listened_changes(uris : Array(String), ids : Array(String)) : Hash(String, JSON::Any)
-      capabilities = Support::JSONValue.hash?(client.server["capabilities"]?) || {} of String => JSON::Any
-      changes = {} of String => JSON::Any
-      %w[tools prompts resources].each do |list|
-        if Support::JSONValue.truthy?(Support::JSONValue.dig?(capabilities, list, "listChanged"))
-          changes["#{list}ListChanged"] = JSON::Any.new(true)
-        end
-      end
-      changes["resourceSubscriptions"] = JSON::Any.new(uris.map { |uri| JSON::Any.new(uri) }) unless uris.empty?
-      changes["taskIds"] = JSON::Any.new(ids.map { |id| JSON::Any.new(id) }) unless ids.empty?
-      changes
+      Support::JSONValue.strings(listened["taskIds"]?).each { |id| announce(Task.new(self, poll_task(id)), heard) }
     end
 
     private def server_info : Hash(String, JSON::Any)
@@ -2032,12 +2116,8 @@ module CrystalLLM
     private def build_transport : Transport
       if setting = settings.transport
         setting.resolve(self)
-      elsif url = settings.url
-        HTTP.new(url.resolve(self), allow_http: settings.allow_http?,
-          headers: ->(verb : String) { request_headers(verb) }, timeout: settings.timeout,
-          unauthorized: ->(headers : ::HTTP::Headers, status : Int32, recovered : Array(String)) { unauthorized(headers, status, recovered) },
-          responded: ->(headers : ::HTTP::Headers) { responded(headers) },
-          idempotent: ->(tool_name : String?) { idempotent?(tool_name) }, config: config)
+      elsif settings.url
+        http_transport
       elsif command = settings.command
         parts = command.map(&.resolve(self))
         Stdio.new(parts, env: -> { settings.env.transform_values(&.resolve(self)) },
@@ -2047,20 +2127,33 @@ module CrystalLLM
       end
     end
 
+    private def http_transport(*, discovery : Bool = false) : HTTP
+      headers = if discovery
+                  HTTP.discovery_headers(settings.headers, &.resolve(self))
+                else
+                  ->(_verb : String) { request_headers }
+                end
+      oauth = oauth_client if settings.oauth && !discovery
+      HTTP.new(settings.url.try(&.resolve(self)).to_s, allow_http: settings.allow_http?, headers: headers,
+        timeout: settings.timeout, oauth: oauth,
+        on_challenge: ->(challenge : OAuth::Challenge) { @challenge = challenge; nil },
+        idempotent: ->(tool_name : String?) { idempotent?(tool_name) }, config: config)
+    end
+
     private def idempotent?(name : String?) : Bool
       definition = @server_tools.try(&.find { |server_tool| server_tool["name"]?.try(&.as_s?) == name })
       !definition.nil? && MCP::Tool.new(self, definition).idempotent?
     end
 
-    private def request_headers(verb : String) : Hash(String, String)
+    private def request_headers : Hash(String, String)
       headers = settings.headers.transform_values(&.resolve(self))
-      return headers.merge(oauth_client.authorization_headers(verb)) if settings.oauth
+      return headers if settings.oauth
 
       token = settings.bearer_token.try(&.resolve(self))
       token ? headers.merge({"Authorization" => "Bearer #{token}"}) : headers
     end
 
-    private def oauth_client : OAuth
+    protected def oauth_client : OAuth
       options = settings.oauth || raise ConfigurationError.new("#{name} does not use OAuth")
       owner = options.owner.try(&.resolve(self))
       raise ArgumentError.new("#{name} needs an owner for OAuth credentials") if options.owner && owner.nil?
@@ -2074,27 +2167,16 @@ module CrystalLLM
         config: config)
     end
 
-    private def unauthorized(headers : ::HTTP::Headers, status : Int32, recovered : Array(String)) : String?
-      challenge = OAuth.challenge(headers["WWW-Authenticate"]?)
-      @challenge = challenge
-      return unless status == 401 && settings.oauth
-
-      oauth_client.recover(challenge, nonce: dpop_nonce(headers), recovered: recovered)
-    end
-
-    private def responded(headers : ::HTTP::Headers) : Nil
-      oauth_client.remember_nonce(dpop_nonce(headers)) if settings.oauth
-    end
-
-    private def dpop_nonce(headers : ::HTTP::Headers) : String?
-      headers["DPoP-Nonce"]?
-    end
-
     private def challenge : OAuth::Challenge?
-      client.server
+      # An expired grant stops requests locally. A new discovery without
+      # credentials can still recover the server's custom metadata URL.
+      probe = Client.new(http_transport(discovery: true)) if settings.transport.nil? && oauth_client.expired?
+      (probe || client).server
       nil
     rescue UnauthorizedError
       @challenge
+    ensure
+      probe.try(&.close)
     end
 
     private def format_seconds(seconds : Float64) : String

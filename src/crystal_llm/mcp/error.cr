@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/mcp/error.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/mcp/error.rb @ ruby_llm 2.3.0
 require "json"
 require "../error"
 

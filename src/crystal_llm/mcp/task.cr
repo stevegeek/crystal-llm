@@ -1,8 +1,9 @@
-# ported from lib/ruby_llm/mcp/task.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/mcp/task.rb @ ruby_llm 2.3.0
 require "json"
 require "../task"
 require "./error"
 require "./result"
+require "./task_error"
 
 module CrystalLLM
   class MCP
@@ -116,7 +117,7 @@ module CrystalLLM
       def error : Error
         details = Support::JSONValue.hash?(data["error"]?) || {} of String => JSON::Any
         reported = Support::JSONValue.string?(details["message"]?) || status_message
-        Error.new(reported ? nil : "Task #{id} was #{status}", provider_message: reported,
+        TaskError.new(reported ? nil : "Task #{id} was #{status}", task: self, provider_message: reported,
           code: Support::JSONValue.integer?(details["code"]?), data: details["data"]?)
       end
 

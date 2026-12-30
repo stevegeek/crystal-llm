@@ -142,14 +142,14 @@ describe CrystalLLM::MCP::OAuth do
   describe "tokens" do
     it "refreshes a token that expires within REFRESH_EARLY seconds before using it" do
       authorize!
-      expires_in(CrystalLLM::MCP::OAuth::REFRESH_EARLY - 1)
+      expires_in(CrystalLLM::MCP::OAuth::Grant::REFRESH_EARLY - 1)
 
       CrystalLLM::MCP::OAuth.new(OAuthSpec.server_url, owner: "ada").access_token.should eq("access-2")
     end
 
     it "uses a token that expires later" do
       authorize!
-      expires_in(CrystalLLM::MCP::OAuth::REFRESH_EARLY + 30)
+      expires_in(CrystalLLM::MCP::OAuth::Grant::REFRESH_EARLY + 30)
 
       CrystalLLM::MCP::OAuth.new(OAuthSpec.server_url, owner: "ada").access_token.should eq("access-1")
       OAuthSpec.refreshes.should be_empty

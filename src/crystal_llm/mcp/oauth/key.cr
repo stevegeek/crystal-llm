@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/mcp/oauth/key.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/mcp/oauth/key.rb @ ruby_llm 2.3.0
 require "base64"
 require "json"
 require "jwt"

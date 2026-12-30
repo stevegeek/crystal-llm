@@ -1,5 +1,6 @@
-# ported from lib/ruby_llm/mcp/resource_template.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/mcp/resource_template.rb @ ruby_llm 2.3.0
 require "json"
+require "uri"
 
 module CrystalLLM
   class MCP
@@ -38,8 +39,10 @@ module CrystalLLM
       #
       # :nodoc:
       def self.expand(template : String, variables : Hash(String, JSON::Any)) : String
-        template.gsub(/\{([+#.\/;?&]?)([^{}]+)\}/) do |_, match|
-          expand_expression(match[1], match[2].split(','), variables)
+        template.gsub(/\{([+#.\/;?&]?)([^{}]+)\}|[^\x00-\x7F]+/) do |literal, match|
+          names = match[2]? || next URI.encode_path_segment(literal)
+
+          expand_expression(match[1], names.split(','), variables)
         end
       end
 
@@ -67,15 +70,19 @@ module CrystalLLM
         return if values.empty?
 
         parts = values.map { |part| encode(length ? part[0, length.to_i? || 0] : part, reserved) }
-        named = NAMED_OPERATORS.includes?(operator)
-        return parts.map { |part| named ? "#{name}=#{part}" : part }.join(separator) if explode
+        parts = [parts.join(',')] unless explode
+        parts = parts.map { |part| name_value(name, part, operator) } if NAMED_OPERATORS.includes?(operator)
+        parts.join(separator)
+      end
 
-        named ? "#{name}=#{parts.join(',')}" : parts.join(',')
+      # :nodoc:
+      def self.name_value(name : String, value : String, operator : String) : String
+        operator == ";" && value.empty? ? name : "#{name}=#{value}"
       end
 
       # :nodoc:
       def self.encode(value : String, reserved : Bool) : String
-        pattern = reserved ? /[^A-Za-z0-9\-._~:\/?#\[\]@!$&'()*+,;=%]/ : /[^A-Za-z0-9\-._~]/
+        pattern = reserved ? /[^A-Za-z0-9\-._~:\/?#\[\]@!$&'()*+,;=%]|%(?![0-9A-Fa-f]{2})/ : /[^A-Za-z0-9\-._~]/
         value.gsub(pattern) { |char| char.to_slice.join { |byte| "%%%02X" % byte } }
       end
 
