@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/gemini.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/gemini.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -36,6 +36,7 @@ require "./gemini/request_shapes"
 require "./gemini/streaming"
 require "./gemini/tools"
 require "./gemini/speech"
+require "./gemini/compositions"
 require "./gemini/transcription"
 require "./gemini/long_decode"
 require "./gemini/retry_info"
@@ -55,6 +56,7 @@ module CrystalLLM
       include Gemini::Streaming
       include Gemini::Tools
       include Gemini::Speech
+      include Gemini::Compositions
       include Gemini::Transcription
       include Gemini::LongDecode
 
@@ -64,8 +66,7 @@ module CrystalLLM
         aliases = CrystalLLM::Tools::ProviderTools::Aliases.new
         keys = {
           "google_search" => "google_search", "url_context" => "url_context", "code_execution" => "code_execution",
-          "google_maps" => "google_maps", "web_search" => "google_search",
-          "web_fetch" => "url_context",
+          "google_maps" => "google_maps", "web_search" => "google_search", "web_fetch" => "url_context",
         }
         keys.each do |name, tool_key|
           aliases[name] = ->(options : Hash(String, JSON::Any)) do

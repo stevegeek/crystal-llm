@@ -7,7 +7,7 @@ module CrystalLLM
     class OpenAI < Provider
       # OpenAI's Chat Completions API.
       class ChatCompletions < Protocols::ChatCompletions
-        include OpenAI::Speech
+        include Providers::OpenAI::Speech
       end
     end
   end

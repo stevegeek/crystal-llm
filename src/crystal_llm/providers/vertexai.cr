@@ -45,6 +45,7 @@ end
 require "../protocols/vertexai/batch_prediction"
 require "../protocols/vertexai/embedding_prediction"
 require "../protocols/vertexai/files"
+require "../protocols/vertexai/music_prediction"
 require "../protocols/vertexai/ranking"
 require "../protocols/vertexai/research"
 require "../protocols/vertexai/text_to_speech"
@@ -58,6 +59,7 @@ require "./vertexai/gemini"
 require "./vertexai/gemini/batches"
 require "./vertexai/anthropic"
 require "./vertexai/anthropic/batches"
+require "./vertexai/interactions"
 require "./vertexai/mistral"
 require "./vertexai/chat_completions"
 require "./vertexai/chat_completions/batches"
@@ -72,6 +74,7 @@ module CrystalLLM
 
       protocol :gemini, VertexAI::Gemini, batches: VertexAI::Gemini::Batches
       protocol :anthropic, VertexAI::Anthropic, batches: VertexAI::Anthropic::Batches
+      protocol :interactions, VertexAI::Interactions
       protocol :mistral, VertexAI::Mistral
       protocol :chat_completions, VertexAI::ChatCompletions, batches: VertexAI::ChatCompletions::Batches
       protocol :embed_content, VertexAI::EmbedContent
@@ -80,6 +83,7 @@ module CrystalLLM
       protocol :live_transcription, VertexAI::LiveTranscription
       protocol :ranking, Protocols::VertexAI::Ranking
       protocol :text_to_speech, Protocols::VertexAI::TextToSpeech
+      protocol :music_prediction, Protocols::VertexAI::MusicPrediction
       protocol :research, Protocols::VertexAI::Research
       protocol :files, Protocols::VertexAI::Files
 
@@ -298,7 +302,14 @@ module CrystalLLM
         when "transcribe" then transcription_protocol_for(id)
         when "speak"
           fetch_protocol("text_to_speech") if Protocols::VertexAI::TextToSpeech::MODELS.includes?(id)
+        when "compose" then composition_protocol_for(id)
         end
+      end
+
+      private def composition_protocol_for(id : String) : Protocol.class | Nil
+        return fetch_protocol("music_prediction") if Protocols::VertexAI::MusicPrediction::MODELS.includes?(id)
+
+        fetch_protocol("interactions") if id.starts_with?("lyria")
       end
 
       private def transcription_protocol_for(id : String) : Protocol.class | Nil

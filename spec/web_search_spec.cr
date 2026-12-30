@@ -10,7 +10,7 @@ private class WebSearchSpecOwner
 end
 
 private BODY = {
-  id: "search-1",
+  id:      "search-1",
   results: [{last_updated: "2026-12-08", title: "Ruby Releases",
              url: "http://www.ruby-lang.org/en/downloads/releases/",
              snippet: "Ruby Releases | Ruby\n### Install\nRecent News (RSS)"},

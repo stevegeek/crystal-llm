@@ -61,7 +61,7 @@ describe CrystalLLM::Protocols::Moonshot::Web do
     StubServer.with("moonshot") do |context, stubs|
       stubs.on("POST", "/v1/tools/fetch",
         {markdown: "# API Overview\n\nDocumentation entry of the Kimi API open platform.",
-         title: "API Overview - Kimi API Open Platform"})
+         title:    "API Overview - Kimi API Open Platform"})
 
       context.fetch("https://platform.kimi.ai/docs/api/overview", provider: :moonshot)
         .url.should eq("https://platform.kimi.ai/docs/api/overview")

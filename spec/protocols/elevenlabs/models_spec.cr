@@ -1,6 +1,11 @@
-# ported from spec/ruby_llm/protocols/elevenlabs/models_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/elevenlabs/models_spec.rb @ ruby_llm 2.3.0.
 
 require "../elevenlabs_helper"
+
+# The models the list endpoint leaves out.
+private UNLISTED = %w[
+  scribe_v2 scribe_v2_realtime music_v1 music_v2 music_v2_5 eleven_text_to_sound_v2 eleven_text_to_sound_v3
+]
 
 private def parse(body : String) : Array(CrystalLLM::Model)
   ElevenLabsSpec.protocol.parse_list_models_response(AudioSpec.response(JSON.parse(body)), "elevenlabs")
@@ -48,19 +53,34 @@ describe CrystalLLM::Protocols::ElevenLabs::Models do
     it "keeps the listed entry when the endpoint does return a Scribe model" do
       models = parse(%([{"model_id": "scribe_v2", "name": "Scribe v2 (listed)"}]))
 
-      models.map(&.id).should eq(%w[scribe_v2 scribe_v2_realtime])
+      models.map(&.id).first(2).should eq(%w[scribe_v2 scribe_v2_realtime])
+      models.count(&.id.==("scribe_v2")).should eq(1)
       models.first.name.should eq("Scribe v2 (listed)")
       models.first.capabilities.should eq(%w[transcription])
+    end
+
+    it "appends the music and sound effect models the list endpoint leaves out" do
+      models = parse(%([{"model_id": "eleven_v3", "name": "Eleven v3"}]))
+      music = models.find!(&.id.==("music_v1"))
+      sound = models.find!(&.id.==("eleven_text_to_sound_v2"))
+
+      music.provider.should eq("elevenlabs")
+      music.family.should eq("eleven_music")
+      music.type.should eq("audio")
+      sound.family.should eq("eleven_sound")
+      sound.type.should eq("audio")
+      sound.modalities.input.should eq(%w[text])
+      sound.modalities.output.should eq(%w[audio])
     end
 
     it "falls back to a formatted name when the entry has none" do
       parse(%([{"model_id": "eleven_flash_v2_5"}])).first.name.should eq("eleven_flash_v2_5")
     end
 
-    it "reads fine tuning, and lists only the Scribe models for a body that is not a list" do
+    it "reads fine tuning, and lists only the models it appends for a body that is not a list" do
       parse(%([{"model_id": "eleven_turbo_v2", "can_be_finetuned": true}])).first.capabilities
         .should eq(%w[fine_tuning])
-      parse("{}").map(&.id).should eq(%w[scribe_v2 scribe_v2_realtime])
+      parse("{}").map(&.id).should eq(UNLISTED)
     end
   end
 
@@ -70,7 +90,7 @@ describe CrystalLLM::Protocols::ElevenLabs::Models do
 
       requests.first.resource.should eq("/v1/models")
       requests.first.headers["xi-api-key"].should eq("elevenlabs-key")
-      models.map(&.id).should eq(%w[eleven_v3 scribe_v2 scribe_v2_realtime])
+      models.map(&.id).should eq(["eleven_v3"] + UNLISTED)
     end
   end
 end

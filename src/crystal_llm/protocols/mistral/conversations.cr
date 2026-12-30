@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/mistral/conversations.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/mistral/conversations.rb @ ruby_llm 2.3.0
 require "json"
 require "../chat_completions"
 require "./content"
@@ -34,8 +34,8 @@ module CrystalLLM
           aliases["web_fetch"] = Support::JSONValue.object(tool: {type: "web_search"})
           aliases["code_execution"] = Support::JSONValue.object(tool: {type: "code_interpreter"})
           aliases["file_search"] = ->(options : Hash(String, JSON::Any)) do
-            tool = {"type" => JSON::Any.new("document_library")}.merge(CrystalLLM::Tools::ProviderTools.store_ids(options, "library_ids"))
-            {"tool" => JSON::Any.new(tool)}
+            stores = CrystalLLM::Tools::ProviderTools.store_ids(options, "library_ids")
+            Support::JSONValue.object(tool: {"type" => JSON::Any.new("document_library")}.merge(stores))
           end
           aliases["image_generation"] = Support::JSONValue.object(tool: {type: "image_generation"})
           aliases["mcp"] = Support::JSONValue.object(tool: {type: "connector"})

@@ -58,7 +58,7 @@ describe CrystalLLM::Protocols::ZAI::Web do
   it "reads a page through the web reader, leaving its unpublished price unknown" do
     StubServer.with("zai") do |context, stubs|
       stubs.on("POST", "/api/paas/v4/reader", reader_response({
-        content:     "Wondering why Ruby is so popular? Its fans call it a beautiful, artful\nlanguage.",
+        content: "Wondering why Ruby is so popular? Its fans call it a beautiful, artful\nlanguage.",
         description: "Wondering why Ruby is so popular?", title: "About Ruby | Ruby", url: ABOUT,
       }), json: {url: ABOUT})
 
