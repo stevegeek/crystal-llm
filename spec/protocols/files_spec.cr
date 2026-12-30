@@ -1,5 +1,5 @@
 # ported from spec/ruby_llm/protocols/files_spec.rb and
-# spec/ruby_llm/protocols/files_provider_options_spec.rb @ ruby_llm 2.2.3
+# spec/ruby_llm/protocols/files_provider_options_spec.rb @ ruby_llm 2.3.0
 #
 # The upstream examples of other providers' Files APIs move here with their
 # protocols. The private seams ruby_llm calls with `send` are exercised
@@ -65,6 +65,37 @@ private def with_files_server(body : String, klass = FilesSpecProvider, content_
     config.files_spec_api_base = "#{base}/v1"
     config.max_retries = 0
     yield klass.new(config), requests
+  end
+end
+
+# A configuration that logs to *io*.
+private def logging_config(config : CrystalLLM::Configuration, io : IO) : CrystalLLM::Configuration
+  config = config.dup
+  config.logger = Log.new("spec", Log::IOBackend.new(io, dispatcher: Log::DispatchMode::Sync), Log::Severity::Debug)
+  config
+end
+
+# How many downloads of a remote file *log* shows.
+private def downloads(log : IO::Memory) : Int32
+  log.to_s.scan(/GET \S+\/ruby\.txt/).size
+end
+
+# A provider, what its configuration logs, and the URL of a file: the log a
+# download shows up in says whose configuration it was made with.
+private def with_remote_file(& : FilesSpecProvider, IO::Memory, String ->) : Nil
+  handler = ->(context : HTTP::Server::Context, _count : Int32) do
+    if context.request.path == "/ruby.txt"
+      context.response.content_type = "text/plain"
+      context.response.print("ruby")
+    else
+      TransportSpec.json(context, 200, %({"id": "file_123"}))
+    end
+  end
+  TransportSpec.with_server(handler) do |base, _requests|
+    log = IO::Memory.new
+    config = logging_config(CrystalLLM.config, log)
+    config.files_spec_api_base = "#{base}/v1"
+    yield FilesSpecProvider.new(config), log, "#{base}/ruby.txt"
   end
 end
 
@@ -156,6 +187,65 @@ describe CrystalLLM::Protocols::Files do
       end
     end
 
+    it "keeps the declared MIME type when renaming an attachment" do
+      with_files_server(%({"id": "file_123"})) do |provider, requests|
+        attachment = CrystalLLM::Attachment.new(IO::Memory.new("a,b\n1,2\n"), filename: "events.txt",
+          mime_type: "text/csv")
+
+        upload = provider.upload_file(attachment, filename: "renamed.txt", purpose: "user_data")
+
+        part = form_parts(requests.first).last
+        part.filename.should eq("renamed.txt")
+        part.content_type.should eq("text/csv")
+        part.body.should eq("a,b\n1,2\n")
+        upload.mime_type.should eq("text/csv")
+        attachment.filename.should eq("events.txt")
+      end
+    end
+
+    it "infers the type from the new filename when the attachment has no declared MIME type" do
+      with_files_server(%({"id": "file_123"})) do |provider, _requests|
+        attachment = CrystalLLM::Attachment.new(IO::Memory.new("a,b\n1,2\n"), filename: "events.txt")
+
+        provider.upload_file(attachment, filename: "events.csv").mime_type.should eq("text/csv")
+      end
+    end
+
+    describe "with an attachment of a remote file" do
+      it "downloads it with the configuration of the upload" do
+        with_remote_file do |provider, log, url|
+          provider.upload_file(CrystalLLM::Attachment.new(url, mime_type: "text/plain"))
+          provider.upload_file(CrystalLLM::Attachment.new(url, mime_type: "text/plain"), filename: "renamed.txt")
+
+          downloads(log).should eq(2)
+        end
+      end
+
+      it "leaves a reusable attachment without an upload-specific default" do
+        with_remote_file do |provider, log, url|
+          attachment = CrystalLLM::Attachment.new(url, filename: "original.txt", mime_type: "text/plain")
+          provider.upload_file(attachment, filename: "renamed.txt")
+          provider.upload_file(attachment)
+
+          attachment.config.should be(CrystalLLM.config)
+          downloads(log).should eq(2)
+        end
+      end
+
+      it "downloads it with the configuration it was built with" do
+        with_remote_file do |provider, log, url|
+          own_log = IO::Memory.new
+          config = logging_config(CrystalLLM.config, own_log)
+          provider.upload_file(CrystalLLM::Attachment.new(url, config: config, mime_type: "text/plain"))
+          provider.upload_file(CrystalLLM::Attachment.new(url, config: config, mime_type: "text/plain"),
+            filename: "renamed.txt")
+
+          downloads(own_log).should eq(2)
+          downloads(log).should eq(0)
+        end
+      end
+    end
+
     it "normalizes file metadata" do
       body = %({"id": "file_123", "filename": "batch.jsonl", "bytes": 123, "created_at": 1700000000,
                 "expires_at": 1700086400, "status": "processed", "purpose": "batch"})
@@ -197,7 +287,15 @@ describe CrystalLLM::Protocols::Files do
       end
     end
 
-    it "does not list files" do
+    it "rejects no options outside uploads and listing" do
+      with_files_server(FILE_BODY) do |provider, _requests|
+        files = CrystalLLM::Protocols::Files.new(provider)
+        files.rejected_options("download").should be_empty
+        files.rejected_options("list").should eq(%w[uri])
+      end
+    end
+
+    it "does not list the files under a URI" do
       with_files_server(FILE_BODY) do |provider, _requests|
         expect_raises(CrystalLLM::Error, "filesspecprovider doesn't support file listing") do
           provider.protocols["files"].new(provider).list_uris("gs://bucket")

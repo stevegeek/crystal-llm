@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/anthropic/files.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/anthropic/files.rb @ ruby_llm 2.3.0
 require "json"
 require "../files"
 
@@ -22,6 +22,10 @@ module CrystalLLM
           fields = Transport::Multipart::Form.new
           fields["expires_in_seconds"] = expires_in
           fields
+        end
+
+        private def render_list_params(cursor : String?) : Hash(String, String)
+          list_params(limit: 1000, after_id: cursor)
         end
 
         private def upload_headers(request : Transport::Request) : Nil

@@ -36,6 +36,7 @@ require "./gemini/request_shapes"
 require "./gemini/streaming"
 require "./gemini/tools"
 require "./gemini/speech"
+require "./gemini/compositions"
 require "./gemini/transcription"
 require "./gemini/long_decode"
 require "./gemini/retry_info"
@@ -55,6 +56,7 @@ module CrystalLLM
       include Gemini::Streaming
       include Gemini::Tools
       include Gemini::Speech
+      include Gemini::Compositions
       include Gemini::Transcription
       include Gemini::LongDecode
 

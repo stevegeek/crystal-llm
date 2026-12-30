@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/tools/provider_tools.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/tools/provider_tools.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -91,18 +91,84 @@ module CrystalLLM
         entries = [] of Entry
         tools.each { |tool| entries << normalize_positional(tool) unless tool.nil? }
         tools_with_options.each do |name, options|
-          entries << alias_entry(name.to_s, Support::JSONValue.any(options).as_h? || {} of String => JSON::Any)
+          entries << alias_entry(name.to_s, normalize_options(options))
         end
         entries
       end
 
-      # Returns *options* with the portable `stores` list under *key*, the
+      # A VectorStore, or a list of them, stands for `stores:`. Stores become
+      # their ids, so a chat's tool options stay plain data.
+      def normalize_options(options : VectorStore | Array | Tuple) : Hash(String, JSON::Any)
+        {"stores" => JSON::Any.new(store_list(options))}
+      end
+
+      # :ditto:
+      def normalize_options(options : Hash | NamedTuple) : Hash(String, JSON::Any)
+        normalized = {} of String => JSON::Any
+        options.each do |name, value|
+          normalized[name.to_s] = name.to_s == "stores" ? JSON::Any.new(store_list(value)) : option_value(value)
+        end
+        normalized
+      end
+
+      # :ditto:
+      def normalize_options(options : JSON::Any) : Hash(String, JSON::Any)
+        case raw = options.raw
+        when Hash  then normalize_options(raw)
+        when Array then normalize_options(raw)
+        else            {} of String => JSON::Any
+        end
+      end
+
+      # :ditto:
+      def normalize_options(options) : Hash(String, JSON::Any)
+        {} of String => JSON::Any
+      end
+
+      # Returns *options* with the portable "stores" list under *key*, the
       # name the protocol's file search tool gives store ids.
       def store_ids(options : Hash(String, JSON::Any)?, key : String) : Hash(String, JSON::Any)
-        options = options ? options.dup : {} of String => JSON::Any
-        stores = Support::JSONValue.presence(options.delete("stores"))
-        options[key] = stores.as_a? ? stores : JSON::Any.new([stores]) if stores
+        options = options.try(&.dup) || {} of String => JSON::Any
+        stores = options.delete("stores")
+        options[key] = JSON::Any.new(store_list(stores)) if Support::JSONValue.presence(stores)
         options
+      end
+
+      private def store_list(stores : Array | Tuple) : Array(JSON::Any)
+        ids = [] of JSON::Any
+        stores.each { |store| ids << store_id(store) }
+        ids
+      end
+
+      private def store_list(stores : JSON::Any) : Array(JSON::Any)
+        stores.as_a? || (stores.raw.nil? ? [] of JSON::Any : [stores])
+      end
+
+      private def store_list(stores : Nil) : Array(JSON::Any)
+        [] of JSON::Any
+      end
+
+      private def store_list(store) : Array(JSON::Any)
+        [store_id(store)]
+      end
+
+      # The value of an option other than `stores:`. Its type can still
+      # include a VectorStore, when the options are a Hash that holds one.
+      private def option_value(value) : JSON::Any
+        case value
+        when Array, Tuple, VectorStore then store_id(value)
+        else                                Support::JSONValue.any(value)
+        end
+      end
+
+      # Checked here rather than by overloads: one without a restriction
+      # is compiled for a whole union, VectorStore included.
+      private def store_id(store) : JSON::Any
+        case store
+        when VectorStore  then JSON::Any.new(store.id)
+        when Array, Tuple then JSON::Any.new(store_list(store))
+        else                   Support::JSONValue.any(store)
+        end
       end
 
       # Normalizes what an Agent's provider_tools block returns: a Hash of

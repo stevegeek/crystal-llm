@@ -1225,8 +1225,9 @@ module CrystalLLM
       raise Error.new("#{slug} doesn't support file listing")
     end
 
-    # Deletes the file *file_id* names.
-    def delete(file_id : String) : Nil
+    # Deletes the file *file_id* names. Returns the provider's response, for
+    # a caller that confirms it, or nil when there is none to give.
+    def delete(file_id : String) : Transport::Response?
       raise Error.new("#{slug} doesn't support file deletion")
     end
 

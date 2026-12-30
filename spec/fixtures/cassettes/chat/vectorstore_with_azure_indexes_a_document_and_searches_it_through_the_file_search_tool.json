@@ -1,0 +1,86 @@
+[
+  {
+    "method": "post",
+    "uri": "https://rubyllm.services.ai.azure.com/openai/v1/vector_stores",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"id\": \"vs_z7D4MEpQuLxNjuASxtf3EFNm\",\n  \"object\": \"vector_store\",\n  \"name\": \"RubyLLM vector store integration test\",\n  \"status\": \"completed\",\n  \"usage_bytes\": 0,\n  \"created_at\": 1798030802,\n  \"file_counts\": {\n    \"in_progress\": 0,\n    \"completed\": 0,\n    \"failed\": 0,\n    \"cancelled\": 0,\n    \"total\": 0\n  },\n  \"metadata\": {},\n  \"expires_after\": null,\n  \"expires_at\": null,\n  \"last_active_at\": 1798030802\n}"
+  },
+  {
+    "method": "post",
+    "uri": "https://rubyllm.services.ai.azure.com/openai/v1/files",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"file\",\n  \"id\": \"assistant-RWdgwnJCnuXGtoFTkyaLea\",\n  \"purpose\": \"assistants\",\n  \"filename\": \"facts.txt\",\n  \"bytes\": 75,\n  \"created_at\": 1798030803,\n  \"expires_at\": null,\n  \"status\": \"processed\",\n  \"status_details\": null\n}\n"
+  },
+  {
+    "method": "post",
+    "uri": "https://rubyllm.services.ai.azure.com/openai/v1/vector_stores/vs_z7D4MEpQuLxNjuASxtf3EFNm/files",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"id\": \"assistant-RWdgwnJCnuXGtoFTkyaLea\",\n  \"object\": \"vector_store.file\",\n  \"usage_bytes\": 0,\n  \"created_at\": 1798030805,\n  \"vector_store_id\": \"vs_z7D4MEpQuLxNjuASxtf3EFNm\",\n  \"status\": \"in_progress\",\n  \"last_error\": null,\n  \"chunking_strategy\": {\n    \"type\": \"static\",\n    \"static\": {\n      \"max_chunk_size_tokens\": 800,\n      \"chunk_overlap_tokens\": 400\n    }\n  }\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://rubyllm.services.ai.azure.com/openai/v1/vector_stores/vs_z7D4MEpQuLxNjuASxtf3EFNm/files?limit=100",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"list\",\n  \"data\": [\n    {\n      \"id\": \"assistant-RWdgwnJCnuXGtoFTkyaLea\",\n      \"object\": \"vector_store.file\",\n      \"usage_bytes\": 1099,\n      \"created_at\": 1798030805,\n      \"vector_store_id\": \"vs_z7D4MEpQuLxNjuASxtf3EFNm\",\n      \"status\": \"completed\",\n      \"last_error\": null,\n      \"chunking_strategy\": {\n        \"type\": \"static\",\n        \"static\": {\n          \"max_chunk_size_tokens\": 800,\n          \"chunk_overlap_tokens\": 400\n        }\n      }\n    }\n  ],\n  \"first_id\": \"assistant-RWdgwnJCnuXGtoFTkyaLea\",\n  \"last_id\": \"assistant-RWdgwnJCnuXGtoFTkyaLea\",\n  \"has_more\": false\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://rubyllm.services.ai.azure.com/openai/v1/vector_stores/vs_z7D4MEpQuLxNjuASxtf3EFNm",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"id\": \"vs_z7D4MEpQuLxNjuASxtf3EFNm\",\n  \"object\": \"vector_store\",\n  \"name\": \"RubyLLM vector store integration test\",\n  \"status\": \"completed\",\n  \"usage_bytes\": 1099,\n  \"created_at\": 1798030802,\n  \"file_counts\": {\n    \"in_progress\": 0,\n    \"completed\": 1,\n    \"failed\": 0,\n    \"cancelled\": 0,\n    \"total\": 1\n  },\n  \"metadata\": {},\n  \"expires_after\": null,\n  \"expires_at\": null,\n  \"last_active_at\": 1798030802\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://rubyllm.services.ai.azure.com/openai/v1/vector_stores/vs_z7D4MEpQuLxNjuASxtf3EFNm/files?limit=100",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"list\",\n  \"data\": [\n    {\n      \"id\": \"assistant-RWdgwnJCnuXGtoFTkyaLea\",\n      \"object\": \"vector_store.file\",\n      \"usage_bytes\": 1099,\n      \"created_at\": 1798030805,\n      \"vector_store_id\": \"vs_z7D4MEpQuLxNjuASxtf3EFNm\",\n      \"status\": \"completed\",\n      \"last_error\": null,\n      \"chunking_strategy\": {\n        \"type\": \"static\",\n        \"static\": {\n          \"max_chunk_size_tokens\": 800,\n          \"chunk_overlap_tokens\": 400\n        }\n      }\n    }\n  ],\n  \"first_id\": \"assistant-RWdgwnJCnuXGtoFTkyaLea\",\n  \"last_id\": \"assistant-RWdgwnJCnuXGtoFTkyaLea\",\n  \"has_more\": false\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://rubyllm.services.ai.azure.com/openai/v1/vector_stores/vs_z7D4MEpQuLxNjuASxtf3EFNm",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"id\": \"vs_z7D4MEpQuLxNjuASxtf3EFNm\",\n  \"object\": \"vector_store\",\n  \"name\": \"RubyLLM vector store integration test\",\n  \"status\": \"completed\",\n  \"usage_bytes\": 1099,\n  \"created_at\": 1798030802,\n  \"file_counts\": {\n    \"in_progress\": 0,\n    \"completed\": 1,\n    \"failed\": 0,\n    \"cancelled\": 0,\n    \"total\": 1\n  },\n  \"metadata\": {},\n  \"expires_after\": null,\n  \"expires_at\": null,\n  \"last_active_at\": 1798030802\n}"
+  },
+  {
+    "method": "post",
+    "uri": "https://rubyllm.services.ai.azure.com/openai/v1/responses",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"id\": \"resp_00534943d4db9472016b2bc5da4dbc87d18548200a0ba3d572\",\n  \"object\": \"response\",\n  \"created_at\": 1798030810,\n  \"status\": \"completed\",\n  \"access_programs\": {\n    \"cyber\": \"standard\"\n  },\n  \"background\": false,\n  \"completed_at\": 1798030812,\n  \"content_filters\": [\n    {\n      \"blocked\": false,\n      \"source_type\": \"prompt\",\n      \"content_filter_raw\": [],\n      \"content_filter_results\": {\n        \"hate\": {\n          \"filtered\": false,\n          \"severity\": \"safe\"\n        },\n        \"sexual\": {\n          \"filtered\": false,\n          \"severity\": \"safe\"\n        },\n        \"violence\": {\n          \"filtered\": false,\n          \"severity\": \"safe\"\n        },\n        \"self_harm\": {\n          \"filtered\": false,\n          \"severity\": \"safe\"\n        },\n        \"jailbreak\": {\n          \"detected\": false,\n          \"filtered\": false\n        }\n      },\n      \"content_filter_offsets\": {\n        \"start_offset\": 0,\n        \"end_offset\": 272,\n        \"check_offset\": 0\n      }\n    },\n    {\n      \"blocked\": false,\n      \"source_type\": \"completion\",\n      \"content_filter_raw\": [],\n      \"content_filter_results\": {\n        \"protected_material_code\": {\n          \"detected\": false,\n          \"filtered\": false\n        },\n        \"protected_material_text\": {\n          \"detected\": false,\n          \"filtered\": false\n        },\n        \"hate\": {\n          \"filtered\": false,\n          \"severity\": \"safe\"\n        },\n        \"sexual\": {\n          \"filtered\": false,\n          \"severity\": \"safe\"\n        },\n        \"violence\": {\n          \"filtered\": false,\n          \"severity\": \"safe\"\n        },\n        \"self_harm\": {\n          \"filtered\": false,\n          \"severity\": \"safe\"\n        }\n      },\n      \"content_filter_offsets\": {\n        \"start_offset\": 0,\n        \"end_offset\": 2607,\n        \"check_offset\": 0\n      }\n    }\n  ],\n  \"error\": null,\n  \"frequency_penalty\": 0.0,\n  \"image\": {\n    \"context_compression\": \"disabled\"\n  },\n  \"incomplete_details\": null,\n  \"input_transformations\": [],\n  \"instructions\": null,\n  \"max_output_tokens\": null,\n  \"max_tool_calls\": null,\n  \"model\": \"gpt-5.6-luna\",\n  \"moderation\": null,\n  \"output\": [\n    {\n      \"id\": \"rs_00534943d4db9472016b2bc5dad27487d1a98ed9c885aaf8cd\",\n      \"type\": \"reasoning\",\n      \"content\": [],\n      \"encrypted_content\": \"gAAAAABrK8Xctw2lxTHpkZ7bPNfWsqS3MQUqJmTv0RhzxjJH-IFU8MiFnNcrBZdWuL4J2KbH9KC59G7aYRYvzUaNjhUk4Ij_7xZRN90FBtEglo5E9eb9I-qPojAtFm8tdKQ36VSSLAv1EOeLhoQLjTz0CMIaDWSSgONxJGUyERQeu0IbkQi4GterICCf1A_SK3dfm9SuRoRSOQk_7vZQt4ELHRjSjebfo6YNI1Qqm2HWr-80EMshcxC-B-orYSliYqPM0YTEn_XWANFPdgqa2_CU1CGQXikZvqXKQol_cFL6b5SdvNEIDaRKbwJEM38-5cBhydtp3vaEXU0YGwXpRs1ijxQJdkvOHTTDx6eDQxeubcv_WcLT5HxoUtjSFYpqK4YelbWlhBykZy_kLxJa9LLY8dWv14iV3YoE1G7cNsal4sKsoTmY4XQNPxXFXo6MCWswZv_B5r6_Uer4lMPN31MVykEmN_2t02VLrcF_UtW-apTjheAujyVH8RQchtQg-4DMqPLYE_RstLoYCWMyFIsQdh0wQTMGz2AVwMG17MTM6wk67Typ571v9XgqCsftFfmwl4DnZambYEMlc9SzWoN8XDq6isrHKg9taoipQ_hEGVY8OBV4Xqj6bh26gRTNdnYhXssHuhpCANOfeDxEO3Sb9DitPSmUbIfHzF7aIKabhFSuwXHXdUWKbIJnjYn825Fi7-xGvKeYqfw2HI4eRfYw8ULrWkzhEDLKr2CRRiqIXd9xY1tyV6fFShm9GO0gvi4bvnemnkoVfF0krAYdW76r4Pcq1lhOtAR5CBFBcVwCstqdtji1Fji01k0CTzFlBGbwwsI10FTv6OcwksYB7qsaxk0RY6ul1tPJwuumUlvCiqYU2F88Mm5FLmCipfxDeHaJNOZgbcBLWoYoTDHJKON0NgKZm7_OOHfzVuiOkRFhY3V9cyCIhp4L3VvfhOVOdK2P_jjJ6ImqD9b2XS7CkUjYwuK_Dz51MJHsb-OcJND_hCKnweB-UKdWSaJ4QQaHhSol_SUU_GW4ZXIkxyQjO_edK7--B9xrRI_BPZr1Bi2DGYq_Q4yceFfxtEvEfbQ75BqG4AEM6r208pHogzKse8GQrM4h6rPKOCW7feO9mkoSL1tpdF8FJfrrsOsQGc4_gTahXmNkmJQcmV6oOGouAs36hlOofioqS0_gaLxMVBLXy1w1He4jjM5RTVd8rIjxQRXAQ5Wf27m3Y4_tSeScRYHrNhOdcRYE_vE9LdICJsSaZeaeNZEpzxBSP_wmmLjhdc-TpPF_06qzcYXLMPOio8RL-PQf8SLTK8Fbhb7P2JWuoc13imAqyixNfGMpsGzBuUJxs_JgT18-3dEW5v7zehAcB4DAvdlTdniRVZiCIx1CUX1_Z3_00kbUVIFAbxERQgE31wmI2Tsc2pq5BES2YZ9d9fYmH5zIrsQm_uhUcnNF47B2Gn8DI789m4V8CA5rjUopnIE6a2kEMqb1B64PBblBFQYDOj_tWwRTRpECCgmpmt2-NgzEAzCg88aN2i1YV3mcuO4AGcSTOCHJnVbxpMO7dve8BIVAl4exxwCTpnC0nJ_UmqQlWLA01BVozLEuzY815jOtRnrChT-xzBjxGmmoVuz9a_EESu4pXAUaYkwOlTOYpEOu5SrnOQ0V3K1cNFouvfbTrDt_ApEC2gsGi_p1PPq_X4C_Whd9lPgwRGy-7-CoS_hgQaJWZth4rR-xEDn8EMNw-CMWU36A8kMlErxDZdlqicf_eYTgsUURGrASwrpJ9-YgPiw=\",\n      \"summary\": []\n    },\n    {\n      \"id\": \"fs_00534943d4db9472016b2bc5db0c8087d1acb9d7149ff03baa\",\n      \"type\": \"file_search_call\",\n      \"status\": \"completed\",\n      \"queries\": [\n        \"What is the fictional project codename and how many paper robots does it have?\",\n        \"fictional project codename paper robots number\",\n        \"project codename paper robots\"\n      ],\n      \"results\": null\n    },\n    {\n      \"id\": \"msg_00534943d4db9472016b2bc5dbd72887d1b8f3392433b705ac\",\n      \"type\": \"message\",\n      \"status\": \"completed\",\n      \"content\": [\n        {\n          \"type\": \"output_text\",\n          \"annotations\": [\n            {\n              \"type\": \"file_citation\",\n              \"file_id\": \"assistant-RWdgwnJCnuXGtoFTkyaLea\",\n              \"filename\": \"facts.txt\",\n              \"index\": 83\n            }\n          ],\n          \"logprobs\": [],\n          \"text\": \"The fictional project is codenamed **Saffron**, and it has **seven paper robots**. \"\n        }\n      ],\n      \"phase\": \"final_answer\",\n      \"role\": \"assistant\"\n    }\n  ],\n  \"parallel_tool_calls\": true,\n  \"presence_penalty\": 0.0,\n  \"previous_response_id\": null,\n  \"prompt_cache_key\": null,\n  \"prompt_cache_retention\": \"24h\",\n  \"reasoning\": {\n    \"context\": \"all_turns\",\n    \"effort\": \"medium\",\n    \"mode\": \"standard\",\n    \"summary\": null\n  },\n  \"safety_identifier\": null,\n  \"service_tier\": \"default\",\n  \"store\": false,\n  \"temperature\": 1.0,\n  \"text\": {\n    \"format\": {\n      \"type\": \"text\"\n    },\n    \"verbosity\": \"medium\"\n  },\n  \"tool_choice\": \"auto\",\n  \"tool_usage\": {\n    \"image_gen\": {\n      \"input_tokens\": 0,\n      \"input_tokens_details\": {\n        \"image_tokens\": 0,\n        \"text_tokens\": 0\n      },\n      \"output_tokens\": 0,\n      \"output_tokens_details\": {\n        \"image_tokens\": 0,\n        \"text_tokens\": 0\n      },\n      \"total_tokens\": 0\n    },\n    \"web_search\": {\n      \"num_requests\": 0\n    }\n  },\n  \"tools\": [\n    {\n      \"type\": \"file_search\",\n      \"filters\": null,\n      \"max_num_results\": 20,\n      \"ranking_options\": {\n        \"ranker\": \"auto\",\n        \"score_threshold\": 0.0\n      },\n      \"vector_store_ids\": [\n        \"vs_z7D4MEpQuLxNjuASxtf3EFNm\"\n      ]\n    }\n  ],\n  \"top_logprobs\": 0,\n  \"top_p\": 0.98,\n  \"truncation\": \"disabled\",\n  \"usage\": {\n    \"input_tokens\": 2075,\n    \"input_tokens_details\": {\n      \"cache_write_tokens\": 1480,\n      \"cache_write_tokens_details\": {\n        \"ttl_12h_tokens\": 0,\n        \"ttl_30m_tokens\": 1480\n      },\n      \"cached_tokens\": 0\n    },\n    \"output_tokens\": 104,\n    \"output_tokens_details\": {\n      \"reasoning_tokens\": 64\n    },\n    \"total_tokens\": 2179\n  },\n  \"user\": null,\n  \"metadata\": {}\n}"
+  },
+  {
+    "method": "delete",
+    "uri": "https://rubyllm.services.ai.azure.com/openai/v1/vector_stores/vs_z7D4MEpQuLxNjuASxtf3EFNm/files/assistant-RWdgwnJCnuXGtoFTkyaLea",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"id\": \"assistant-RWdgwnJCnuXGtoFTkyaLea\",\n  \"object\": \"vector_store.file.deleted\",\n  \"deleted\": true\n}"
+  },
+  {
+    "method": "delete",
+    "uri": "https://rubyllm.services.ai.azure.com/openai/v1/files/assistant-RWdgwnJCnuXGtoFTkyaLea",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"file\",\n  \"deleted\": true,\n  \"id\": \"assistant-RWdgwnJCnuXGtoFTkyaLea\"\n}\n"
+  },
+  {
+    "method": "get",
+    "uri": "https://rubyllm.services.ai.azure.com/openai/v1/vector_stores/vs_z7D4MEpQuLxNjuASxtf3EFNm/files?limit=100",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"list\",\n  \"data\": [],\n  \"first_id\": null,\n  \"last_id\": null,\n  \"has_more\": false\n}"
+  },
+  {
+    "method": "delete",
+    "uri": "https://rubyllm.services.ai.azure.com/openai/v1/vector_stores/vs_z7D4MEpQuLxNjuASxtf3EFNm",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"id\": \"vs_z7D4MEpQuLxNjuASxtf3EFNm\",\n  \"object\": \"vector_store.deleted\",\n  \"deleted\": true\n}"
+  }
+]

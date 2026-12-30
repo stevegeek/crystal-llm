@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/perplexity/files.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/perplexity/files.rb @ ruby_llm 2.3.0
 require "json"
 require "../openai/files"
 
@@ -26,6 +26,12 @@ module CrystalLLM
           parse_response_file(response_id, data)
         end
 
+        def delete(file_id : String) : Transport::Response?
+          raise Error.new("Perplexity does not support deleting response files") if split_resource_id(file_id).first
+
+          super
+        end
+
         # :nodoc:
         def parse_response_file(response_id : String, data : JSON::Any) : UploadedFile
           fields = data.as_h
@@ -42,6 +48,10 @@ module CrystalLLM
 
         private def files_url : String
           "v1/files"
+        end
+
+        private def render_list_params(cursor : String?) : Hash(String, String)
+          list_params(limit: 100, after_id: cursor)
         end
 
         private def download_file_url(file_id : String) : String

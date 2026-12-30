@@ -248,7 +248,7 @@ end
 
 module BedrockSpec
   # An in-memory S3 under the path /s3 of a local server, path style:
-  # PutObject, HeadObject, GetObject, and ListObjectsV2.
+  # PutObject, HeadObject, GetObject, DeleteObject, and ListObjectsV2.
   class S3
     getter objects = {} of String => {String, String}
     getter requests = [] of TransportSpec::Request
@@ -264,6 +264,9 @@ module BedrockSpec
       case request.method
       when "PUT"
         @objects["#{bucket}/#{key}"] = {body, request.headers["Content-Type"]? || ""}
+      when "DELETE"
+        @objects.delete("#{bucket}/#{key}")
+        context.response.status_code = 204
       when "HEAD", "GET"
         if request.query_params["list-type"]?
           list(context, bucket, request.query_params["prefix"]? || "")
@@ -284,7 +287,10 @@ module BedrockSpec
 
     private def list(context : HTTP::Server::Context, bucket : String, prefix : String) : Nil
       keys = @objects.keys.select(&.starts_with?("#{bucket}/#{prefix}")).map(&.lchop("#{bucket}/"))
-      contents = keys.join { |key| "<Contents><Key>#{HTML.escape(key)}</Key></Contents>" }
+      contents = keys.join do |key|
+        "<Contents><Key>#{HTML.escape(key)}</Key><LastModified>#{NOW.to_rfc3339(fraction_digits: 3)}</LastModified>" \
+        "<Size>#{@objects["#{bucket}/#{key}"][0].bytesize}</Size></Contents>"
+      end
       context.response.content_type = "application/xml"
       context.response.print("<ListBucketResult><IsTruncated>false</IsTruncated>#{contents}</ListBucketResult>")
     end

@@ -34,7 +34,7 @@ module CrystalLLM
         # The content, read from the start, so a part can be sent again.
         def read : Bytes
           source = io
-          source.rewind if source.responds_to?(:rewind)
+          Multipart.rewind(source)
           source.getb_to_end
         end
       end
@@ -62,6 +62,15 @@ module CrystalLLM
       alias Form = Hash(String, Value)
 
       BOUNDARY_PREFIX = "-----------CrystalMultipartPost"
+
+      # Rewinds *io*, unless it only reads forward, as a pipe does: then what
+      # it still holds is sent.
+      #
+      # :nodoc:
+      def self.rewind(io : IO) : Nil
+        io.rewind
+      rescue IO::Error
+      end
 
       def self.unique_boundary : String
         "#{BOUNDARY_PREFIX}-#{Random::Secure.hex(16)}"

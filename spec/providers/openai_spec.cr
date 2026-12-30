@@ -28,7 +28,7 @@ describe CrystalLLM::Providers::OpenAI do
   describe "registration" do
     it "registers its protocols, responses first" do
       CrystalLLM::Providers::OpenAI.protocols.keys
-        .should eq(%w[responses chat_completions embeddings files decisions rerank])
+        .should eq(%w[responses chat_completions embeddings files vector_stores voices decisions rerank])
       CrystalLLM::Providers::OpenAI.default_protocol.should eq("responses")
       (CrystalLLM::Providers::OpenAI.protocols["chat_completions"] <= CrystalLLM::Protocols::ChatCompletions)
         .should be_true

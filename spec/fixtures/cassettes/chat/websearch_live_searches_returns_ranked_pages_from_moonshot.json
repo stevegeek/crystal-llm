@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.moonshot.ai/v1/tools/search",
+    "status": 200,
+    "content_type": "application/json; charset=utf-8",
+    "body": "{\"search_results\":[{\"authority\":\"UK\",\"date\":\"\",\"icon\":\"https://kimi-web-img.kimi.ai/prod-data/icon-cache-img/rubylearning.in\",\"mime\":\"\",\"site_name\":\"\",\"snippet\":\"A modern resource for learning the Ruby programming language through practical tutorials and examples. ... Ruby Official Site · Ruby Documentation · RubyGems.\",\"text\":\"\",\"title\":\"Ruby Learning Resources\",\"url\":\"https://rubylearning.in/pages/resources/\"},{\"authority\":\"S\",\"date\":\"\",\"icon\":\"https://kimi-web-img.kimi.ai/prod-data/icon-cache-img/ruby-lang.org\",\"mime\":\"\",\"site_name\":\"Ruby Programming Language\",\"snippet\":\"The official Ruby Home Page is www.ruby-lang.org. Besides the English ... An English translation, “The Ruby Programming Language”, is available from O ...\",\"text\":\"\",\"title\":\"Official Ruby FAQ | Ruby\",\"url\":\"https://www.ruby-lang.org/en/documentation/faq/1/\"},{\"authority\":\"A\",\"date\":\"\",\"icon\":\"https://kimi-web-img.kimi.ai/prod-data/icon-cache-img/github.com\",\"mime\":\"\",\"site_name\":\"Github\",\"snippet\":\"This is the Jekyll source code for the official Ruby programming language website. Quick Start. First time contributing? Welcome! This guide will help you ...\",\"text\":\"\",\"title\":\"README.md - www.ruby-lang.org\",\"url\":\"https://github.com/ruby/www.ruby-lang.org/blob/master/README.md\"}]}"
+  }
+]

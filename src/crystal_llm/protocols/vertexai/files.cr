@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/vertexai/files.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/vertexai/files.rb @ ruby_llm 2.3.0
 require "json"
 require "random/secure"
 require "uri"
@@ -29,9 +29,14 @@ module CrystalLLM
         private STORAGE_API_BASE = "https://storage.googleapis.com"
 
         @storage_connection : Transport::Connection? = nil
+        @missing_object : Error? = nil
 
         def rejected_options(operation : String) : Array(String)
-          operation == "upload" ? %w[purpose expires_in] : super
+          case operation
+          when "upload" then %w[purpose expires_in]
+          when "list"   then [] of String
+          else               super
+          end
         end
 
         def upload(file : FileSource, *, filename : String? = nil, purpose : String? = nil,
@@ -59,23 +64,15 @@ module CrystalLLM
         def find(file_id : String) : UploadedFile
           bucket_name, key = parse_gcs_uri(file_id)
           object = object_metadata(bucket(bucket_name), key)
-          raise Error.new("GCS object not found: #{file_id}") unless object
+          raise missing_object(file_id) unless object
 
-          uploaded_file(
-            json_value({uri: file_id}),
-            id: file_id,
-            uri: file_id,
-            filename: File.basename(key),
-            byte_size: Support::JSONValue.integer?(object["size"]?),
-            created_at: Support::JSONValue.string?(object["timeCreated"]?).try { |time| Time.parse_rfc3339(time) },
-            mime_type: Support::JSONValue.string?(object["contentType"]?)
-          )
+          storage_file(file_id, object)
         end
 
         def download(file_id : String) : String
           bucket_name, key = parse_gcs_uri(file_id)
           name = bucket(bucket_name)
-          raise Error.new("GCS object not found: #{file_id}") unless object_metadata(name, key)
+          raise missing_object(file_id) unless object_metadata(name, key)
 
           url = object_path(name, key)
           response = storage_connection.get(url, raw: true) do |request|
@@ -84,32 +81,77 @@ module CrystalLLM
           String.new(response.body_bytes)
         end
 
-        def list_uris(uri : String) : Array(String)
-          bucket_name, prefix = parse_gcs_uri(uri)
+        def list(*, uri : String? = nil) : Iterator(UploadedFile)
+          bucket_name, prefix = parse_gcs_uri(uri || "#{storage_base}/")
+          listing { |token| storage_page(bucket_name, prefix, token) }
+        end
+
+        def delete(file_id : String) : Transport::Response?
+          bucket_name, key = parse_gcs_uri(file_id)
           name = bucket(bucket_name)
-          uris = [] of String
-          page_token = nil
-          loop do
-            token = page_token
-            response = storage_connection.get("storage/v1/b/#{URI.encode_path_segment(name)}/o") do |request|
-              request.params["prefix"] = prefix
-              request.params["pageToken"] = token if token
-            end
-            items = Support::JSONValue.dig?(response.body, "items").try(&.as_a?) || [] of JSON::Any
-            items.each do |object|
-              uris << "gs://#{name}/#{Support::JSONValue.string?(Support::JSONValue.dig?(object, "name"))}"
-            end
-            page_token = Support::JSONValue.string?(Support::JSONValue.dig?(response.body, "nextPageToken"))
-            break unless page_token
+          raise missing_object(file_id) unless object_metadata(name, key)
+
+          begin
+            storage_connection.delete(object_path(name, key))
+          rescue error : Error
+            raise error unless error.response.try(&.status) == 404
+
+            raise missing_object(file_id)
           end
-          uris
+        end
+
+        def list_uris(uri : String) : Array(String)
+          list(uri: uri).map(&.id).to_a
+        end
+
+        # A missing bucket says nothing about the file, which its error keeps
+        # apart from a missing object.
+        def missing_file?(error : Error) : Bool
+          error.same?(@missing_object)
         end
 
         private def storage_uri_for(attachment : Attachment) : String
+          "#{storage_base}/crystal_llm_uploads/#{Random::Secure.hex(8)}/#{attachment.filename}"
+        end
+
+        private def storage_base : String
           base = @config.vertexai_batch_gcs_uri.to_s.sub(/\/+\z/, "")
           raise ConfigurationError.new("Set vertexai_batch_gcs_uri to a gs:// bucket prefix") if base.empty?
 
-          "#{base}/crystal_llm_uploads/#{Random::Secure.hex(8)}/#{attachment.filename}"
+          base
+        end
+
+        private def missing_object(file_id : String) : Error
+          @missing_object = Error.new("GCS object not found: #{file_id}")
+        end
+
+        # One page of the objects under *prefix*. The bucket is looked up
+        # before the first.
+        private def storage_page(bucket_name : String, prefix : String,
+                                 token : String?) : {Array(UploadedFile), String?}
+          bucket(bucket_name) unless token
+          url = "storage/v1/b/#{URI.encode_path_segment(bucket_name)}/o"
+          body = storage_connection.get(url) do |request|
+            request.params["prefix"] = prefix
+            request.params["pageToken"] = token if token
+          end.body
+          items = Support::JSONValue.dig?(body, "items").try(&.as_a?) || [] of JSON::Any
+          files = items.map do |object|
+            storage_file("gs://#{bucket_name}/#{Support::JSONValue.string?(object["name"]?)}", object.as_h)
+          end
+          {files, page_cursor(Support::JSONValue.dig?(body, "nextPageToken"))}
+        end
+
+        private def storage_file(uri : String, object : Payload) : UploadedFile
+          uploaded_file(
+            json_value({uri: uri}),
+            id: uri,
+            uri: uri,
+            filename: File.basename(parse_gcs_uri(uri).last),
+            byte_size: Support::JSONValue.integer?(object["size"]?),
+            created_at: Support::JSONValue.string?(object["timeCreated"]?).try { |time| Time.parse_rfc3339(time) },
+            mime_type: Support::JSONValue.string?(object["contentType"]?)
+          )
         end
 
         # The Cloud Storage JSON API, signed with the provider's credentials.

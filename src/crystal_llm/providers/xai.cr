@@ -3,6 +3,8 @@ require "json"
 require "../protocols/chat_completions"
 require "../protocols/responses"
 require "../protocols/xai/files"
+require "../protocols/xai/collections"
+require "../protocols/xai/voices"
 require "./xai/capabilities"
 require "./xai/chat_completions"
 require "./xai/responses"
@@ -22,6 +24,8 @@ module CrystalLLM
       protocol :responses, XAI::Responses
       protocol :chat_completions, XAI::ChatCompletions, batches: XAI::ChatCompletions::Batches
       protocol :files, Protocols::XAI::Files
+      protocol :vector_stores, Protocols::XAI::Collections
+      protocol :voices, Protocols::XAI::Voices
 
       MANAGEMENT_API_BASE = "https://management-api.x.ai/v1"
 
@@ -46,13 +50,20 @@ module CrystalLLM
       #
       # :nodoc:
       def management_connection : Transport::Connection
-        key = @config.xai_management_api_key.presence
-        raise ConfigurationError.new("xAI collections require config.xai_management_api_key") unless key
+        if @config.xai_management_api_key.presence.nil?
+          raise ConfigurationError.new("xAI collections require config.xai_management_api_key")
+        end
 
-        @management_connection ||= Transport::Connection.new(self, @config, api_base: MANAGEMENT_API_BASE,
-          signer: ->(_env : Transport::Env) do
-            {"Authorization" => "Bearer #{key}".as(String?)}
-          end)
+        @management_connection ||= begin
+          signer = ->(_env : Transport::Env) do
+            {"Authorization" => "Bearer #{@config.xai_management_api_key}"} of String => String?
+          end
+          Transport::Connection.new(self, @config, api_base: management_api_base, signer: signer)
+        end
+      end
+
+      private def management_api_base : String
+        MANAGEMENT_API_BASE
       end
 
       # :nodoc:

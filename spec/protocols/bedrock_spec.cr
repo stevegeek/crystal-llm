@@ -96,6 +96,41 @@ describe CrystalLLM::Protocols::Bedrock::Files do
     end
   end
 
+  it "lists the objects under a prefix as uploaded files, the configured one by default" do
+    s3 = BedrockSpec::S3.new
+    s3.objects["crystal-llm-test/batches/batch.jsonl"] = {"contents", "application/jsonl"}
+    s3.objects["crystal-llm-test/in/other.jsonl"] = {"x", "application/jsonl"}
+    BedrockSpec.with_s3(s3, BedrockSpec.json_handler("{}")) do |_base, _requests|
+      files = CrystalLLM::Protocols::Bedrock::Files.new(bedrock)
+      files.rejected_options("list").should be_empty
+      files.rejected_options("upload").should eq(%w[purpose expires_in])
+      files.rejected_options("download").should be_empty
+
+      listed = files.list.to_a
+      listed.size.should eq(1)
+      file = listed.first
+      file.id.should eq("s3://crystal-llm-test/batches/batch.jsonl")
+      file.uri.should eq("s3://crystal-llm-test/batches/batch.jsonl")
+      file.provider.should eq("bedrock")
+      file.filename.should eq("batch.jsonl")
+      file.byte_size.should eq(8)
+      file.created_at.should eq(BedrockSpec::NOW)
+
+      files.list(uri: "s3://crystal-llm-test/in/").map(&.filename).to_a.should eq(["other.jsonl"])
+    end
+  end
+
+  it "deletes the object" do
+    s3 = BedrockSpec::S3.new
+    s3.objects["crystal-llm-test/in/batch.jsonl"] = {"x", "application/jsonl"}
+    BedrockSpec.with_s3(s3, BedrockSpec.json_handler("{}")) do |_base, _requests|
+      CrystalLLM::Protocols::Bedrock::Files.new(bedrock).delete("s3://crystal-llm-test/in/batch.jsonl")
+
+      s3.requests.last.method.should eq("DELETE")
+      s3.objects.should be_empty
+    end
+  end
+
   it "signs S3 requests with a credential provider in place of the static keys" do
     s3 = BedrockSpec::S3.new
     BedrockSpec.with_s3(s3, BedrockSpec.json_handler("{}")) do |_base, _requests|

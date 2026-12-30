@@ -74,7 +74,7 @@ module CrystalLLM
       alias Value = String | Int32 | Int64 | Float64 | Bool | Nil | JSON::Any | Array(String) |
                     Hash(String, JSON::Any) | Tokens | Cost | Model | Accounting::Usage::Owner | Exception |
                     Message | Array(Message) | ToolCall | ToolCall::Collection | Embedding | Moderation | Image |
-                    Array(Image) | Video | VideoJob | Speech | Transcription | OCR | Rerank | Judgment | Tokenization |
+                    Array(Image) | Video | VideoJob | Speech | Composition | WebSearch | WebPage | Transcription | OCR | Rerank | Judgment | Tokenization |
                     Tool | ToolResult | Chat | Thinking::Config | Array(Hash(String, JSON::Any)) |
                     Time | Evaluation::Trial | Evaluation::Report
 

@@ -7,6 +7,7 @@ require "./interactions/tools"
 require "./interactions/streaming"
 require "./interactions/transcription"
 require "./interactions/videos"
+require "./interactions/compositions"
 
 module CrystalLLM
   module Protocols
@@ -30,6 +31,7 @@ module CrystalLLM
       include Interactions::Streaming
       include Interactions::Transcription
       include Interactions::Videos
+      include Interactions::Compositions
 
       SERVER_TOOL_ALIASES = begin
         aliases = CrystalLLM::Tools::ProviderTools::Aliases.new

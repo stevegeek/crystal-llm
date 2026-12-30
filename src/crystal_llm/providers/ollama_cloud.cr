@@ -1,4 +1,5 @@
-# ported from lib/ruby_llm/providers/ollama_cloud.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/ollama_cloud.rb @ ruby_llm 2.3.0
+require "../protocols/ollama/web"
 require "./ollama"
 require "./ollama_cloud/models"
 
@@ -56,6 +57,7 @@ module CrystalLLM
 
       protocol :chat_completions, OllamaCloud::ChatCompletions
       protocol :system_one, OllamaCloud::SystemOne
+      protocol :web, Protocols::Ollama::Web
 
       def api_base : String
         configured_api_base("ollama_cloud_api_base", "https://ollama.com/v1",

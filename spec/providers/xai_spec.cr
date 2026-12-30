@@ -16,7 +16,7 @@ describe CrystalLLM::Providers::XAI do
   it "registers Responses first, then Chat Completions with batches, and files" do
     protocols = CrystalLLM::Providers::XAI.protocols
 
-    protocols.keys.should eq(%w[responses chat_completions files])
+    protocols.keys.should eq(%w[responses chat_completions files vector_stores voices])
     CrystalLLM::Providers::XAI.default_protocol.should eq("responses")
     protocols["responses"].should eq(CrystalLLM::Providers::XAI::Responses)
     protocols["chat_completions"].batches?.should be_true

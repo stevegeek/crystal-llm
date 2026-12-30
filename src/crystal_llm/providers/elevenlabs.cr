@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/elevenlabs.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/elevenlabs.rb @ ruby_llm 2.3.0
 require "../protocols/elevenlabs"
 
 # The options `register` defines at runtime in ruby_llm.
@@ -10,11 +10,13 @@ end
 
 module CrystalLLM
   module Providers
-    # Integrates ElevenLabs speech, transcription, ElevenAgents, and Image & Video APIs.
+    # Integrates ElevenLabs speech, transcription, music, sound effects,
+    # ElevenAgents, and Image & Video APIs.
     class ElevenLabs < Provider
       protocol :elevenlabs, Protocols::ElevenLabs
       protocol :flows, Protocols::ElevenLabs::Flows
       protocol :files, Protocols::ElevenLabs::Assets
+      protocol :voices, Protocols::ElevenLabs::Voices
 
       def api_base : String
         configured_api_base("elevenlabs_api_base", "https://api.elevenlabs.io",

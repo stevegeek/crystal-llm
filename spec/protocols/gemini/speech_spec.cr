@@ -102,6 +102,18 @@ describe CrystalLLM::Protocols::Gemini::Speech do
     end
   end
 
+  describe "#render_voice_config" do
+    it "names a stored custom voice or a voice key directly" do
+      GeminiSpec.protocol.render_voice_config("voice_abc123").should eq(json_hash(%({"voice": "voice_abc123"})))
+      GeminiSpec.protocol.render_voice_config("voicekey_abc123").should eq(json_hash(%({"voice": "voicekey_abc123"})))
+    end
+
+    it "keeps prebuilt voices in the prebuilt voice config" do
+      GeminiSpec.protocol.render_voice_config("Puck")
+        .should eq(json_hash(%({"prebuiltVoiceConfig": {"voiceName": "Puck"}})))
+    end
+  end
+
   # Additions: the operation through the provider and a local server.
   describe "#speak" do
     it "posts the payload to the model and returns the audio" do

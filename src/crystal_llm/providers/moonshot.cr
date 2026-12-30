@@ -1,6 +1,7 @@
-# ported from lib/ruby_llm/providers/moonshot.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/moonshot.rb @ ruby_llm 2.3.0
 require "../protocols/chat_completions"
 require "../protocols/moonshot/files"
+require "../protocols/moonshot/web"
 require "./moonshot/capabilities"
 require "./moonshot/chat"
 require "./moonshot/documents"
@@ -26,6 +27,7 @@ module CrystalLLM
       protocol :chat_completions, Moonshot::ChatCompletions, batches: Protocols::ChatCompletions::Batches
       protocol :responses, Moonshot::Responses
       protocol :files, Protocols::Moonshot::Files
+      protocol :web, Protocols::Moonshot::Web
 
       def api_base : String
         configured_api_base("moonshot_api_base", "https://api.moonshot.ai/v1",

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/elevenlabs/assets.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/elevenlabs/assets.rb @ ruby_llm 2.3.0
 require "json"
 require "../files"
 
@@ -20,6 +20,15 @@ module CrystalLLM
 
         private def files_url : String
           "v1/assets"
+        end
+
+        private def render_list_params(cursor : String?) : Hash(String, String)
+          list_params(page_size: 100, cursor: cursor)
+        end
+
+        private def parse_file_list(data : JSON::Any, cursor : String?) : {Array(UploadedFile), String?}
+          more = Support::JSONValue.truthy?(Support::JSONValue.dig?(data, "has_more"))
+          {parse_files(data, "assets"), more ? page_cursor(Support::JSONValue.dig?(data, "next_cursor")) : nil}
         end
 
         private def upload_file_field : String

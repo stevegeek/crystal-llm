@@ -98,6 +98,20 @@ module CrystalLLM
 
     # The body of the HTTP response, or nil when there is no response or it
     # has no body.
+    # A copy of the error with another *message*, as `Exception#exception`
+    # returns in Ruby.
+    #
+    # :nodoc:
+    def with_message(message : String) : self
+      copy = dup
+      copy.message = message
+      copy
+    end
+
+    # :nodoc:
+    protected def message=(@message : String)
+    end
+
     def response_body : JSON::Any?
       body = response.try(&.body)
       body unless body.nil? || body.raw.nil?

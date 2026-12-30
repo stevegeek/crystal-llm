@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/openrouter/files.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/openrouter/files.rb @ ruby_llm 2.3.0
 require "json"
 require "../files"
 
@@ -7,6 +7,14 @@ module CrystalLLM
     module OpenRouter
       # OpenRouter Files API.
       class Files < Protocols::Files
+        private def render_list_params(cursor : String?) : Hash(String, String)
+          list_params(limit: 1000, cursor: cursor)
+        end
+
+        private def parse_file_list(data : JSON::Any, cursor : String?) : {Array(UploadedFile), String?}
+          {parse_files(data, "data"), page_cursor(Support::JSONValue.dig?(data, "cursor"))}
+        end
+
         private def parse_file_response(data : JSON::Any, *, mime_type : String? = nil) : UploadedFile
           uploaded_file(
             data,

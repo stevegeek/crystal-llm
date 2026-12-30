@@ -1,6 +1,7 @@
-# ported from lib/ruby_llm/providers/deepseek.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/deepseek.rb @ ruby_llm 2.3.0
 require "../protocols/chat_completions"
 require "../protocols/deepseek/files"
+require "../protocols/deepseek/web"
 require "./deepseek/capabilities"
 require "./deepseek/chat"
 require "./deepseek/responses"
@@ -24,6 +25,7 @@ module CrystalLLM
       protocol :chat_completions, DeepSeek::ChatCompletions
       protocol :responses, DeepSeek::Responses
       protocol :files, Protocols::DeepSeek::Files
+      protocol :web, Protocols::DeepSeek::Web
 
       def api_base : String
         configured_api_base("deepseek_api_base", "https://api.deepseek.com",

@@ -37,8 +37,9 @@ end
 
 describe CrystalLLM::Providers::Gemini do
   describe "registration" do
-    it "registers generateContent with batches first, then Interactions, decisions, live transcription, files, and research" do
-      Gemini.protocols.keys.should eq(%w[gemini interactions decisions live_transcription files research])
+    it "registers generateContent with batches first, then Interactions, decisions, live transcription, files, stores, research, and voices" do
+      Gemini.protocols.keys.should eq(%w[gemini interactions decisions live_transcription files vector_stores research
+        voices])
       Gemini.default_protocol.should eq("gemini")
       (Gemini.protocols["gemini"] < CrystalLLM::Protocols::Gemini).should be_true
       Gemini.protocols["gemini"].batches?.should be_true

@@ -1,6 +1,7 @@
-# ported from spec/ruby_llm/uploaded_file_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/uploaded_file_spec.rb @ ruby_llm 2.3.0
 
 require "./spec_helper"
+require "./support/live_cassette"
 
 describe CrystalLLM::UploadedFile do
   it "holds what the provider reports about a file" do
@@ -51,6 +52,27 @@ describe CrystalLLM::UploadedFile do
       CrystalLLM::UploadedFile.new(id: "file_1", expires_at: Time.utc - 1.hour).expired?.should be_true
       CrystalLLM::UploadedFile.new(id: "file_2", expires_at: Time.utc + 30.seconds).expired?.should be_true
       CrystalLLM::UploadedFile.new(id: "file_3", expires_at: Time.utc + 1.hour).expired?.should be_false
+    end
+  end
+
+  describe "live listing and deletion" do
+    {"anthropic" => nil, "gemini" => nil, "openai" => "user_data"}.each do |provider, purpose|
+      it "#{provider} lists an uploaded file and deletes it" do
+        LiveCassette.with("uploadedfile_live_listing_and_deletion_#{provider}_lists_an_uploaded_file_and_deletes_it",
+          provider) do |context|
+          text = CrystalLLM::Attachment.new(IO::Memory.new("Ruby is the best."), filename: "ruby.txt")
+          file = context.upload(text, provider: provider, purpose: purpose)
+
+          listed = CrystalLLM::UploadedFile.all(provider: provider, context: context).find!(&.id.==(file.id))
+          file.delete(context: context)
+
+          listed.provider.should eq(provider)
+          listed.byte_size.should eq(17)
+          expect_raises(CrystalLLM::Error) do
+            CrystalLLM::UploadedFile.find(file.id, provider: provider, context: context)
+          end
+        end
+      end
     end
   end
 end

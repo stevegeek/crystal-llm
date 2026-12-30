@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/zai/files.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/zai/files.rb @ ruby_llm 2.3.0
 require "json"
 require "../openai/files"
 
@@ -18,6 +18,14 @@ module CrystalLLM
 
         def download(file_id : String) : String
           raise Error.new("Z.ai does not support downloading uploaded files")
+        end
+
+        def list(*, uri : String? = nil) : Iterator(UploadedFile)
+          raise Error.new("Z.ai does not support listing uploaded files")
+        end
+
+        def delete(file_id : String) : Transport::Response?
+          raise Error.new("Z.ai does not support deleting uploaded files")
         end
 
         private def render_upload_fields(attachment : Attachment, *, purpose : String? = nil,

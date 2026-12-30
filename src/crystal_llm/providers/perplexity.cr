@@ -11,6 +11,7 @@ require "../protocols/perplexity/files"
 require "../protocols/perplexity/research"
 require "../protocols/perplexity/router"
 require "../protocols/system_one"
+require "../protocols/perplexity/web"
 require "./perplexity/chat"
 require "./perplexity/embeddings"
 require "./perplexity/judgments"
@@ -46,6 +47,7 @@ module CrystalLLM
       protocol :agent_responses, Protocols::Perplexity::Agent, batches: Protocols::Perplexity::Batches
       protocol :decisions, Perplexity::Decisions
       protocol :research, Protocols::Perplexity::Research
+      protocol :web, Protocols::Perplexity::Web
 
       def api_base : String
         configured_api_base("perplexity_api_base", "https://api.perplexity.ai",

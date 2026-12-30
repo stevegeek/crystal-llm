@@ -31,11 +31,12 @@ describe CrystalLLM::Providers::ElevenLabs do
   end
 
   describe "registration" do
-    it "registers the audio, Image & Video, and asset protocols and its options" do
+    it "registers the audio, Image & Video, asset, and voice protocols and its options" do
       CrystalLLM::Providers::ElevenLabs.protocols.should eq({
         "elevenlabs" => CrystalLLM::Protocols::ElevenLabs.as(CrystalLLM::Protocol.class),
         "flows"      => CrystalLLM::Protocols::ElevenLabs::Flows.as(CrystalLLM::Protocol.class),
         "files"      => CrystalLLM::Protocols::ElevenLabs::Assets.as(CrystalLLM::Protocol.class),
+        "voices"     => CrystalLLM::Protocols::ElevenLabs::Voices.as(CrystalLLM::Protocol.class),
       })
       CrystalLLM::Providers::ElevenLabs.slug.should eq("elevenlabs")
       CrystalLLM::Providers::ElevenLabs.configuration_options.should eq(%w[elevenlabs_api_key elevenlabs_api_base])

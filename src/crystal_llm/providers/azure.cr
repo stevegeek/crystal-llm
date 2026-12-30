@@ -8,6 +8,7 @@ require "./azure/cohere"
 require "./azure/mistral"
 require "./azure/decisions"
 require "../protocols/azure/files"
+require "../protocols/azure/vector_stores"
 require "../protocols/azure/speech"
 
 # The options `register` defines at runtime in ruby_llm.
@@ -51,6 +52,7 @@ module CrystalLLM
       protocol :chat_completions, Azure::ChatCompletions, batches: Azure::ChatCompletions::Batches
       protocol :responses, Azure::Responses
       protocol :files, Protocols::Azure::Files
+      protocol :vector_stores, Protocols::Azure::VectorStores
       protocol :cohere, Azure::Cohere
       protocol :mistral, Azure::Mistral
       protocol :decisions, Azure::Decisions

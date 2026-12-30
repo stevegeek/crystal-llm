@@ -240,7 +240,7 @@ module CrystalLLM
         # Lyria 2 turns a prompt into audio; Lyria 3 also reads images and
         # writes its lyrics or a description beside the audio.
         private def music_modalities(model_id : String) : Model::Modalities
-          if model_id == "lyria-002"
+          if Protocols::VertexAI::MusicPrediction::MODELS.includes?(model_id)
             Model::Modalities.new(input: %w[text], output: %w[audio])
           else
             Model::Modalities.new(input: %w[text image], output: %w[text audio])

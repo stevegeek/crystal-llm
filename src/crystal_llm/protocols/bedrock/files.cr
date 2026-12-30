@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/bedrock/files.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/bedrock/files.rb @ ruby_llm 2.3.0
 require "json"
 require "random/secure"
 require "../files"
@@ -21,7 +21,11 @@ module CrystalLLM
         S3_URI = /\As3:\/\/([^\/]+)\/?(.*)\z/m
 
         def rejected_options(operation : String) : Array(String)
-          operation == "upload" ? %w[purpose expires_in] : super
+          case operation
+          when "upload" then %w[purpose expires_in]
+          when "list"   then [] of String
+          else               super
+          end
         end
 
         def upload(file : FileSource, *, filename : String? = nil, purpose : String? = nil,
@@ -67,26 +71,38 @@ module CrystalLLM
           s3_client.get_object(bucket: bucket, key: key)
         end
 
-        def list_uris(uri : String) : Array(String)
-          bucket, prefix = parse_s3_uri(uri)
-          uris = [] of String
-          token = nil
-
-          loop do
-            response = s3_client.list_objects_v2(bucket: bucket, prefix: prefix, continuation_token: token)
-            uris.concat(response.keys.map { |key| "s3://#{bucket}/#{key}" })
-            token = response.next_continuation_token
-            break unless token
+        def list(*, uri : String? = nil) : Iterator(UploadedFile)
+          bucket, prefix = parse_s3_uri(uri || "#{storage_base}/")
+          listing do |token|
+            page = s3_client.list_objects_v2(bucket: bucket, prefix: prefix, continuation_token: token)
+            {page.objects.map { |object| storage_file(bucket, object) }, page.next_continuation_token}
           end
+        end
 
-          uris
+        def delete(file_id : String) : Transport::Response?
+          bucket, key = parse_s3_uri(file_id)
+          s3_client.delete_object(bucket: bucket, key: key)
+        end
+
+        def list_uris(uri : String) : Array(String)
+          list(uri: uri).map(&.id).to_a
         end
 
         private def storage_uri_for(attachment : Attachment) : String
+          "#{storage_base}/crystal_llm_uploads/#{Random::Secure.hex(8)}/#{attachment.filename}"
+        end
+
+        private def storage_base : String
           base = @config.bedrock_batch_s3_uri.to_s.sub(/\/+\z/, "")
           raise ConfigurationError.new("Set bedrock_batch_s3_uri to an s3:// bucket prefix") if base.empty?
 
-          "#{base}/crystal_llm_uploads/#{Random::Secure.hex(8)}/#{attachment.filename}"
+          base
+        end
+
+        private def storage_file(bucket : String, object : S3Client::StoredObject) : UploadedFile
+          uri = "s3://#{bucket}/#{object.key}"
+          uploaded_file(json_value({"uri" => uri}), id: uri, uri: uri, filename: File.basename(object.key),
+            byte_size: object.size, created_at: object.last_modified)
         end
 
         private def s3_client : S3Client

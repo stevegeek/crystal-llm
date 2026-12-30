@@ -13,6 +13,14 @@ describe CrystalLLM::Providers::XAI::Speech do
     end
   end
 
+  it "counts the characters it is billed by" do
+    XAISpec.with_server(FakeLLM::Reply.new(body: "mp3", content_type: "audio/mpeg")) do |provider, _requests|
+      speech = provider.speak("Hello there", model: XAISpec.model("grok-tts"), voice: nil, format: nil)
+
+      speech.tokens.characters.should eq(11)
+    end
+  end
+
   it "renders the model-less text-to-speech payload" do
     protocol = XAISpec.responses
 

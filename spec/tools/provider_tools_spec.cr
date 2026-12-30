@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/tools/provider_tools_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/tools/provider_tools_spec.rb @ ruby_llm 2.3.0
 
 require "../spec_helper"
 
@@ -25,6 +25,28 @@ describe CrystalLLM::Tools::ProviderTools do
     raw_tool = json_hash(%({"type": "custom", "name": "mixed_keys"}))
 
     ProviderTools.normalize([raw_tool], {} of String => JSON::Any).should eq([{"raw" => JSON::Any.new(raw_tool)}])
+  end
+
+  it "turns nil options into none" do
+    ProviderTools.normalize([] of String, {web_search: nil})
+      .should eq([json_hash(%({"name": "web_search", "options": {}}))])
+  end
+
+  it "turns stores given under a String key into ids" do
+    store = CrystalLLM::VectorStore.new(id: "vs_1")
+
+    ProviderTools.normalize([] of String, {file_search: {"stores" => store}})
+      .should eq([json_hash(%({"name": "file_search", "options": {"stores": ["vs_1"]}}))])
+    ProviderTools.normalize([] of String, {file_search: [store, "vs_2"]})
+      .should eq([json_hash(%({"name": "file_search", "options": {"stores": ["vs_1", "vs_2"]}}))])
+    ProviderTools.normalize([] of String, {file_search: store})
+      .should eq([json_hash(%({"name": "file_search", "options": {"stores": ["vs_1"]}}))])
+  end
+
+  it "moves stores to the wire key from String or nil options" do
+    ProviderTools.store_ids(json_hash(%({"stores": ["vs_1"], "max_num_results": 2})), "vector_store_ids")
+      .should eq(json_hash(%({"vector_store_ids": ["vs_1"], "max_num_results": 2})))
+    ProviderTools.store_ids(nil, "vector_store_ids").should be_empty
   end
 
   describe ".normalize" do

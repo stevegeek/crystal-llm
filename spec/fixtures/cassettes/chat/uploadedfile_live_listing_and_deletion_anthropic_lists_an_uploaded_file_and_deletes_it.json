@@ -1,0 +1,30 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.anthropic.com/v1/files",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"type\":\"file\",\"id\":\"file_01Dide1ztWGxfG6QZmLkt6XS\",\"size_bytes\":17,\"created_at\":\"2026-12-23T13:08:23.651922Z\",\"filename\":\"ruby.txt\",\"mime_type\":\"text/plain\",\"downloadable\":false}"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.anthropic.com/v1/files?limit=1000",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"data\":[{\"type\":\"file\",\"id\":\"file_01Dide1ztWGxfG6QZmLkt6XS\",\"size_bytes\":17,\"created_at\":\"2026-12-23T13:08:23.651922Z\",\"filename\":\"ruby.txt\",\"mime_type\":\"text/plain\",\"downloadable\":false},{\"type\":\"file\",\"id\":\"file_01CvY9cr3znCRh9kgHFYxfLc\",\"size_bytes\":18810,\"created_at\":\"2026-12-23T13:07:32.733206Z\",\"filename\":\"sample.pdf\",\"mime_type\":\"application/pdf\",\"downloadable\":false},{\"type\":\"file\",\"id\":\"file_01XoiPiiRv2mfjJ5WJo9H7cu\",\"size_bytes\":18810,\"created_at\":\"2026-12-22T09:47:31.803277Z\",\"filename\":\"sample.pdf\",\"mime_type\":\"application/pdf\",\"downloadable\":false},{\"type\":\"file\",\"id\":\"file_01Cd2zrkJSm3FgVXj3EPeChK\",\"size_bytes\":18810,\"created_at\":\"2026-12-13T10:59:59.131155Z\",\"filename\":\"sample.pdf\",\"mime_type\":\"application/pdf\",\"downloadable\":false},{\"type\":\"file\",\"id\":\"file_01UJZVW7csqozrr4Jqvt8ALi\",\"size_bytes\":18810,\"created_at\":\"2026-11-18T06:34:22.604314Z\",\"filename\":\"sample.pdf\",\"mime_type\":\"application/pdf\",\"downloadable\":false},{\"type\":\"file\",\"id\":\"file_01LQY6v93NjVACzWoRUxL3Wn\",\"size_bytes\":18810,\"created_at\":\"2026-11-15T01:20:20.832092Z\",\"filename\":\"sample.pdf\",\"mime_type\":\"application/pdf\",\"downloadable\":false},{\"type\":\"file\",\"id\":\"file_01Rqat1doPVJ5N2aLaqSnHCH\",\"size_bytes\":18810,\"created_at\":\"2026-11-13T21:20:43.045133Z\",\"filename\":\"sample.pdf\",\"mime_type\":\"application/pdf\",\"downloadable\":false},{\"type\":\"file\",\"id\":\"file_0175MTHfRWWY2QrYRwWFsL3P\",\"size_bytes\":18810,\"created_at\":\"2026-11-10T17:26:31.824457Z\",\"filename\":\"sample.pdf\",\"mime_type\":\"application/pdf\",\"downloadable\":false},{\"type\":\"file\",\"id\":\"file_01MrUrZps2BhiQvWqGtgUWJQ\",\"size_bytes\":18810,\"created_at\":\"2026-10-11T21:06:48.241890Z\",\"filename\":\"sample.pdf\",\"mime_type\":\"application/pdf\",\"downloadable\":false},{\"type\":\"file\",\"id\":\"file_013WdkzVoWhQXMN86PMMPhjC\",\"size_bytes\":18810,\"created_at\":\"2026-10-07T12:59:27.822558Z\",\"filename\":\"sample.pdf\",\"mime_type\":\"application/pdf\",\"downloadable\":false},{\"type\":\"file\",\"id\":\"file_013dAZ3sKxKTgQdPmMjEoYBd\",\"size_bytes\":18810,\"created_at\":\"2026-09-17T22:14:58.672920Z\",\"filename\":\"sample.pdf\",\"mime_type\":\"application/pdf\",\"downloadable\":false},{\"type\":\"file\",\"id\":\"file_01TZE3diq2msetQa9CDaJNy3\",\"size_bytes\":18810,\"created_at\":\"2026-09-16T06:51:04.402047Z\",\"filename\":\"sample.pdf\",\"mime_type\":\"application/pdf\",\"downloadable\":false},{\"type\":\"file\",\"id\":\"file_01YMXweGeS2fkF8qrn6QAzqM\",\"size_bytes\":18810,\"created_at\":\"2026-09-14T09:49:20.760496Z\",\"filename\":\"sample.pdf\",\"mime_type\":\"application/pdf\",\"downloadable\":false},{\"type\":\"file\",\"id\":\"file_01VyCMEEDEz4aBnpdevQcfXm\",\"size_bytes\":18810,\"created_at\":\"2026-09-09T12:16:02.211604Z\",\"filename\":\"sample.pdf\",\"mime_type\":\"application/pdf\",\"downloadable\":false},{\"type\":\"file\",\"id\":\"file_01CSF3yWsp8uRH9aBwezrMyt\",\"size_bytes\":18810,\"created_at\":\"2026-09-07T20:52:23.646056Z\",\"filename\":\"sample.pdf\",\"mime_type\":\"application/pdf\",\"downloadable\":false},{\"type\":\"file\",\"id\":\"file_01ELGgDtdXSyJpcVY4fohWdE\",\"size_bytes\":18810,\"created_at\":\"2026-09-02T21:51:55.132547Z\",\"filename\":\"sample.pdf\",\"mime_type\":\"application/pdf\",\"downloadable\":false},{\"type\":\"file\",\"id\":\"file_011CeCGmBfrwFHJsUvxRDZS8\",\"size_bytes\":18810,\"created_at\":\"2026-08-19T14:34:11.612000Z\",\"filename\":\"sample.pdf\",\"mime_type\":\"application/pdf\",\"downloadable\":false},{\"type\":\"file\",\"id\":\"file_011Cducndb88HbamrRugfqVW\",\"size_bytes\":18810,\"created_at\":\"2026-08-10T19:26:41.638000Z\",\"filename\":\"sample.pdf\",\"mime_type\":\"application/pdf\",\"downloadable\":false},{\"type\":\"file\",\"id\":\"file_011CducjGdDzeC6n3jtYvf2S\",\"size_bytes\":18810,\"created_at\":\"2026-08-10T19:25:56.037000Z\",\"filename\":\"sample.pdf\",\"mime_type\":\"application/pdf\",\"downloadable\":false},{\"type\":\"file\",\"id\":\"file_011CcCN6irmZzFpSbLmug7qC\",\"size_bytes\":109356,\"created_at\":\"2026-06-19T09:15:15.484000Z\",\"filename\":\"ruby.wav\",\"mime_type\":\"audio/wav\",\"downloadable\":false},{\"type\":\"file\",\"id\":\"file_011CcCMytLaPLPX7YMP8qaAv\",\"size_bytes\":109356,\"created_at\":\"2026-06-19T09:13:42.740000Z\",\"filename\":\"ruby.wav\",\"mime_type\":\"audio/wav\",\"downloadable\":false}],\"has_more\":false,\"first_id\":\"file_01Dide1ztWGxfG6QZmLkt6XS\",\"last_id\":\"file_011CcCMytLaPLPX7YMP8qaAv\"}"
+  },
+  {
+    "method": "delete",
+    "uri": "https://api.anthropic.com/v1/files/file_01Dide1ztWGxfG6QZmLkt6XS",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"file_id\":\"file_01Dide1ztWGxfG6QZmLkt6XS\",\"id\":\"file_01Dide1ztWGxfG6QZmLkt6XS\",\"type\":\"file_deleted\"}"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.anthropic.com/v1/files/file_01Dide1ztWGxfG6QZmLkt6XS",
+    "status": 404,
+    "content_type": "application/json",
+    "body": "{\"type\":\"error\",\"error\":{\"type\":\"not_found_error\",\"message\":\"File `file_01Dide1ztWGxfG6QZmLkt6XS` not found.\"},\"request_id\":\"req_011CiJi9FFM3J4NcDuma4FAN\"}"
+  }
+]

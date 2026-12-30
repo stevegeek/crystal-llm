@@ -5,6 +5,8 @@ require "../protocols/interactions"
 require "../protocols/gemini/decisions"
 require "../protocols/gemini/live_transcription"
 require "../protocols/gemini/files"
+require "../protocols/gemini/file_search_stores"
+require "../protocols/gemini/voices"
 require "./gemini/capabilities"
 
 # The options `register` defines at runtime upstream are declared here.
@@ -25,7 +27,9 @@ module CrystalLLM
       protocol :decisions, Protocols::Gemini::Decisions
       protocol :live_transcription, Protocols::Gemini::LiveTranscription
       protocol :files, Protocols::Gemini::Files
+      protocol :vector_stores, Protocols::Gemini::FileSearchStores
       protocol :research, Protocols::Interactions::Research
+      protocol :voices, Protocols::Gemini::Voices
 
       def protocol_for(model : Model?, request : Request) : Protocol.class
         operation = request.operation
