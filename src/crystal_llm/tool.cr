@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/tool.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/tool.rb @ ruby_llm 2.3.0
 require "json"
 require "./schema"
 require "./question"
@@ -85,6 +85,9 @@ module CrystalLLM
   # - **`resume` receives the arguments as a Hash** (`def resume(task :
   #   CrystalLLM::Task, arguments : Hash(String, JSON::Any))`), where ruby_llm
   #   passes keywords.
+  # - A structured result is serialized by Crystal, which never escapes `&`,
+  #   `<`, and `>` for HTML as Active Support's `to_json` does, so ruby_llm's
+  #   step that turns those escapes back has no counterpart.
   class Tool
     include Support::Rescuable
 
@@ -100,6 +103,18 @@ module CrystalLLM
     #
     # :nodoc:
     class Halt
+      getter content : Content
+
+      def initialize(@content : Content)
+      end
+
+      def_equals_and_hash content
+    end
+
+    # The first result of a background call, which says the call is going.
+    #
+    # :nodoc:
+    class BackgroundResult
       getter content : Content
 
       def initialize(@content : Content)
@@ -178,8 +193,10 @@ module CrystalLLM
       property approval_resolver : Proc(ToolCall, Bool?)? = nil
       property? deferred : Bool = false
       property? exclusive : Bool = false
+      property? background : Bool = false
       property max_run_time : Int32 | Float64 | Nil = nil
       property inline_limit : Int32 | Bool | Nil = nil
+      property timeout : Int32 | Float64 | Bool | Nil = nil
       property declared_parameters = {} of String => Parameter
       property provider_options = {} of String => JSON::Any
 
@@ -686,6 +703,37 @@ module CrystalLLM
       declarations.exclusive?
     end
 
+    # Declares that the model keeps working while a call to this tool runs.
+    # When `execute` returns a Task, the chat tells the model the call is
+    # running and goes on: the model can call other tools, answer the person,
+    # or wait. Each later round resumes the call with `resume`, and the model
+    # gets the result once it has one. On a provider that can't take a call's
+    # result later, the call pauses the chat as any Task does. A model the
+    # provider doesn't run async tools on rejects the request instead.
+    #
+    #     class RunTests < CrystalLLM::Tool
+    #       background
+    #       description "Runs the test suite"
+    #
+    #       def execute(tool_call : CrystalLLM::ToolCall? = nil)
+    #         build = CI.start(key: tool_call.try(&.id))
+    #         CrystalLLM::Task.new(status_message: "Build #{build.id} started", data: {"build_id" => build.id})
+    #       end
+    #
+    #       def resume(task : CrystalLLM::Task, arguments : Hash(String, JSON::Any))
+    #         build = CI.find(task.data["build_id"].as_s)
+    #         build.finished? ? build.summary : task
+    #       end
+    #     end
+    def self.background : Bool
+      declarations.background = true
+    end
+
+    # Returns whether this tool was declared with `background`.
+    def self.background? : Bool
+      declarations.background?
+    end
+
     # Seconds a run of this tool may take before a persisted chat treats it
     # as crashed, overriding `Configuration#max_run_time`.
     #
@@ -766,11 +814,65 @@ module CrystalLLM
       declarations.inline_limit
     end
 
+    # Sets how many seconds a call to this tool may run when a chat runs it.
+    # Past that, the call is stopped the way `Chat#cancel` stops one, and the
+    # model gets an error result saying it timed out and may have partly run,
+    # unless a `rescue_from` handler for ToolTimeoutError returns another. It
+    # overrides the chat's own timeout (see `Chat#with_tool_options`); `false`
+    # lets the tool run without one. Without an argument, returns the
+    # declared value, or nil.
+    #
+    #     class Weather < CrystalLLM::Tool
+    #       timeout 10
+    #     end
+    #
+    # Divergence: Crystal cannot raise in a fiber that is running. A call
+    # past its timeout stops where it next checks for a cancellation, as a
+    # request, an MCP call, code in a sandbox, or a chat of its own does. One
+    # that never checks is left to end by itself, and what it returns is
+    # dropped.
+    def self.timeout(seconds : Number | Bool) : Int32 | Float64 | Bool
+      unless seconds == false || Tool.timeout?(seconds)
+        raise ArgumentError.new("timeout takes a positive number of seconds or false")
+      end
+
+      declarations.timeout = Tool.seconds(seconds)
+    end
+
+    # :ditto:
+    def self.timeout : Int32 | Float64 | Bool | Nil
+      declarations.timeout
+    end
+
+    # :nodoc:
+    def self.timeout?(seconds) : Bool
+      case seconds
+      when Float::Primitive then seconds.finite? && seconds > 0
+      when Number           then seconds > 0
+      else                       false
+      end
+    end
+
+    # :nodoc:
+    def self.seconds(value : Bool) : Bool
+      value
+    end
+
+    # :ditto:
+    def self.seconds(value : Int) : Int32
+      value.to_i32
+    end
+
+    # :ditto:
+    def self.seconds(value : Number) : Float64
+      value.to_f64
+    end
+
     # Normalizes what `execute` or a `rescue_from` handler returned into a
     # `ToolResult`: Strings, Attachments, SearchResults, MCP Results, Tasks,
     # and Halts stay as they are, an Array holding an Attachment keeps its
     # parts, and anything else becomes the `JSON::Any` it serializes to.
-    def self.result(value : String | JSON::Any | Attachment | SearchResults | Halt | Task | MCP::Result) : ToolResult
+    def self.result(value : String | JSON::Any | Attachment | SearchResults | Halt | BackgroundResult | Task | MCP::Result) : ToolResult
       value
     end
 
@@ -789,6 +891,13 @@ module CrystalLLM
     # :nodoc:
     def self.json(value : JSON::Any | String | Bool | Nil | Int | Float | Symbol) : JSON::Any
       Support::JSONValue.any(value)
+    end
+
+    # A time as ruby_llm's results carry it: ISO 8601 with milliseconds.
+    #
+    # :nodoc:
+    def self.json(value : Time) : JSON::Any
+      JSON::Any.new(value.to_rfc3339(fraction_digits: 3))
     end
 
     # :nodoc:
@@ -884,7 +993,7 @@ module CrystalLLM
     end
 
     # :ditto:
-    def self.split_result(result : Halt) : {String, Array(Attachment)}
+    def self.split_result(result : Halt | BackgroundResult) : {String, Array(Attachment)}
       split_result(result.content)
     end
 
@@ -955,6 +1064,12 @@ module CrystalLLM
       self.class.exclusive?
     end
 
+    # Returns whether the model keeps working while a call to this tool runs:
+    # whether its class was declared with `Tool.background`.
+    def background? : Bool
+      self.class.background?
+    end
+
     # Returns the limit declared on the class with `Tool.inline_limit`: a
     # number of characters, `false`, or nil to use the chat's.
     def inline_limit : Int32 | Bool | Nil
@@ -964,6 +1079,12 @@ module CrystalLLM
     # :nodoc:
     def max_run_time : Int32 | Float64 | Nil
       self.class.max_run_time
+    end
+
+    # Returns the timeout declared on the class with `Tool.timeout`: a number
+    # of seconds, `false`, or nil to use the chat's.
+    def timeout : Int32 | Float64 | Bool | Nil
+      self.class.timeout
     end
 
     # :nodoc:
@@ -1005,7 +1126,7 @@ module CrystalLLM
       end
 
       delegate :name, :namespace, :namespace_description, :qualified_name, :description, :approval_resolver,
-        :exclusive?, :inline_limit, :max_run_time, :declared_parameters, :provider_options, :deferred?,
+        :exclusive?, :background?, :inline_limit, :max_run_time, :timeout, :declared_parameters, :provider_options, :deferred?,
         :parameters_schema, :execute_signature, to: @tool
 
       def requires_approval?(tool_call : ToolCall? = nil) : Bool
@@ -1024,6 +1145,10 @@ module CrystalLLM
       def resume_call(state : Hash(String, JSON::Any), arguments : Hash(String, JSON::Any), *,
                       tool_call : ToolCall?) : ToolResult
         @tool.resume_call(state, arguments, tool_call: tool_call)
+      end
+
+      def rescues?(exception : Exception) : Bool
+        @tool.rescues?(exception)
       end
 
       def rescue_with_handler(exception : Exception) : ToolResult
@@ -1189,14 +1314,15 @@ module CrystalLLM
       end
       index = state.asked
       state.asked += 1
-      requests = state.input.try(&.["requests"]?).try(&.as_a?) || [] of JSON::Any
+      input = state.input || {} of String => JSON::Any
+      requests = input["requests"]?.try(&.as_a?) || [] of JSON::Any
       question = Question.asked(index, message, choices: choices, url: url, schema: schema)
       if stored = answered_as(requests[index]?, question)
         return stored.asked_answer(by_name)
       end
 
       asked = requests.first(index).map { |data| Question.from_h(data.as_h) }
-      raise InputRequiredError.new(name, asked + [question])
+      raise InputRequiredError.new(name, asked + [question], input)
     end
 
     # Runs the tool with the arguments chosen by the model. Subclasses must
@@ -1221,7 +1347,8 @@ module CrystalLLM
     # every paused call of the round. Return the call's result to finish it,
     # or a Task, *task* itself or a new one, to keep it paused. Tools that
     # return a Task must implement this method; the base implementation
-    # raises NotImplementedError.
+    # raises NotImplementedError. If `resume` calls `ask`, the answer runs
+    # `resume` again with the same task.
     #
     #     def resume(task : CrystalLLM::Task, arguments : Hash(String, JSON::Any))
     #       envelope = Signatures.find(task.data["envelope_id"].as_s)
@@ -1262,7 +1389,7 @@ module CrystalLLM
     #     end
     def halt(result = nil) : NoReturn
       content = Tool.result(result)
-      content = content.content if content.is_a?(Halt)
+      content = content.content if content.is_a?(Halt | BackgroundResult)
       content = JSON::Any.new(content.to_s) if content.is_a?(Task)
       raise HaltSignal.new(Halt.new(content))
     end
@@ -1479,9 +1606,10 @@ module CrystalLLM
   end
 
   # What a tool call results in: what `Tool#execute` returned, normalized by
-  # `Tool.result`, the `Tool::Halt` of a call that ended the turn, or the Task
-  # of a call that finishes later.
-  alias ToolResult = Tool::Content | Tool::Halt | Task
+  # `Tool.result`, the `Tool::Halt` of a call that ended the turn, the
+  # `Tool::BackgroundResult` of a call that goes on in the background, or the
+  # Task of a call that finishes later.
+  alias ToolResult = Tool::Content | Tool::Halt | Tool::BackgroundResult | Task
 
   # Crystal-only (no ruby_llm counterpart): a tool built from data known only
   # while the program runs, where Ruby would write `Class.new(Tool)`. The

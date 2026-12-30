@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/chat/agent_run.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/chat/agent_run.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class Chat
     # Wraps a run of a chat an Agent configured in one `agent.crystal_llm`

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/chat/tool_search.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/chat/tool_search.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class Chat
     # Deferred tool registration and the tool set rendered for the request.
@@ -19,10 +19,12 @@ module CrystalLLM
     #   qualified name, was registered as deferred
     # - `@provider : Provider`, `@model : Model`, and
     #   `@protocol : String | Symbol | Nil`, the protocol the chat asked for
+    # - `without_program_tools(offered : Hash(String, Tool))`, the tools a
+    #   request sends, without those only code calls
     #
     # :nodoc:
     module ToolSearch
-      @tool_search_tool : Tools::Search? = nil
+      @local_tool_search : Tools::Search? = nil
 
       # The tools of the chat's MCP servers are deferred when
       # `@mcp_deferrals[server.name]` says so, or when it is nil and
@@ -40,9 +42,9 @@ module CrystalLLM
 
       private def request_tools : Hash(String, Tool)
         deferred = deferred_tool_names
-        return searched_request_tools(deferred) if searching_tools_here?(deferred)
+        return without_program_tools(searched_request_tools(deferred)) if searching_tools_here?(deferred)
 
-        tools.to_h { |name, tool| {name, deferred.includes?(name) ? Tool::Deferred.new(tool).as(Tool) : tool} }
+        without_program_tools(tools).to_h { |name, tool| {name, deferred.includes?(name) ? Tool::Deferred.new(tool).as(Tool) : tool} }
       end
 
       private def searched_request_tools(deferred : Array(String)) : Hash(String, Tool)
@@ -54,9 +56,17 @@ module CrystalLLM
       end
 
       private def tool_search_tool : Tools::Search?
-        return nil unless searching_tools_here?(deferred_tool_names)
+        local_tool_search if searching_tools_here?(deferred_tool_names)
+      end
 
-        @tool_search_tool ||= Tools::Search.new(-> { deferred_tools })
+      # A fallback's calls run once the chat is back on its own provider,
+      # which may search natively.
+      private def offered_tool_search(call : ToolCall) : Tools::Search?
+        local_tool_search if call.qualified_name == Tools::Search.tool_name && !deferred_tool_names.empty?
+      end
+
+      private def local_tool_search : Tools::Search
+        @local_tool_search ||= Tools::Search.new(-> { deferred_tools })
       end
 
       private def searching_tools_here?(deferred : Array(String)) : Bool

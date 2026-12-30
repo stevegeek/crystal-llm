@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/chat/rescuable.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/chat/rescuable.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class Chat
     # Runs a chat's operations through the `rescue_from` handlers of the
@@ -39,6 +39,11 @@ module CrystalLLM
       @rescuer : Rescuer? = nil
       @rescuing = false
       @agent_callback_receivers : Hash(String, Rescuer)? = nil
+      @agent_callbacks = [] of AgentCallback
+
+      # An agent's callback registered on a chat: the hook it is under, the
+      # agent class, the declaration, and which closure of the hook it is.
+      record AgentCallback, hook : String, key : String, callback : Agent::Callback, closure : Void*
 
       def rescuer=(@rescuer : Rescuer?)
       end
@@ -56,6 +61,16 @@ module CrystalLLM
       # name.
       def agent_callback_receivers : Hash(String, Rescuer)
         @agent_callback_receivers ||= {} of String => Rescuer
+      end
+
+      # Registers *callback* for the agent class named *key*. A copy of the
+      # chat builds these blocks again, so another agent that takes it over
+      # gets its own callbacks.
+      def agent_callback(key : String, callback : Agent::Callback) : Nil
+        callback.register(self, agent_callback_receivers, key)
+        @callbacks.closures(callback.hook).last?.try do |closure|
+          @agent_callbacks << AgentCallback.new(callback.hook, key, callback, closure)
+        end
       end
 
       # Runs the block, handing an exception it raises to *agent*. Returns
@@ -102,7 +117,20 @@ module CrystalLLM
 
       private def copy_rescuable_state : Nil
         @rescuing = false
-        @agent_callback_receivers = @agent_callback_receivers.try(&.dup)
+        @agent_callback_receivers = agent_callback_receivers.dup
+        rebind_agent_callbacks
+      end
+
+      private def rebind_agent_callbacks : Nil
+        source = @agent_callbacks
+        @agent_callbacks = [] of AgentCallback
+        source.each do |entry|
+          index = @callbacks.closures(entry.hook).index(entry.closure)
+          next unless index
+
+          agent_callback(entry.key, entry.callback)
+          @callbacks.move_last(entry.hook, index)
+        end
       end
     end
   end

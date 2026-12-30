@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/chat/run.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/chat/run.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class Chat
     # What the conversation loop tells the world around it, and asks of it.

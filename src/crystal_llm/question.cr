@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/question.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/question.rb @ ruby_llm 2.3.0
 require "json"
 require "random/secure"
 
@@ -39,11 +39,13 @@ module CrystalLLM
     module Conversation
       abstract def answer(question : Question, value : JSON::Any?, values : Hash(String, JSON::Any))
       abstract def decline(question : Question, note : JSON::Any?)
-      abstract def approve(question : Question, *, remember : Bool)
+      abstract def approve(question : Question, *, remember : Bool, arguments : Hash(String, JSON::Any)?)
     end
 
     # :nodoc:
     ACCEPTED = {"action" => JSON::Any.new("accept")}
+    # :nodoc:
+    APPROVAL = "approval"
     # :nodoc:
     DECLINED = {"action" => JSON::Any.new("decline")}
 
@@ -128,9 +130,20 @@ module CrystalLLM
     def self.from_h(data : Hash(String, JSON::Any), *, tool_call : ToolCall? = nil,
                     chat : Conversation? = nil) : Question
       key = data["key"].as_s
-      new(key, data["params"]?.try(&.as_h?) || {} of String => JSON::Any,
-        id: data["id"]?.try(&.as_s?) || key, response: data["response"]?.try(&.as_h?), tool_call: tool_call,
-        chat: chat)
+      params = data["params"]?.try(&.as_h?) || {} of String => JSON::Any
+      nested = nested_call(data["call"]?.try(&.as_h?))
+      new(key, params, id: data["id"]?.try(&.as_s?) || key, response: data["response"]?.try(&.as_h?),
+        tool_call: nested || tool_call, chat: chat, approval: params["mode"]?.try(&.as_s?) == APPROVAL,
+        asked_by: nested ? tool_call : nil)
+    end
+
+    private def self.nested_call(data : Nil) : ToolCall?
+      nil
+    end
+
+    private def self.nested_call(data : Hash(String, JSON::Any)) : ToolCall?
+      ToolCall.new(id: Support::JSONValue.string?(data["id"]?), name: Support::JSONValue.string?(data["name"]?),
+        namespace: Support::JSONValue.string?(data["namespace"]?), arguments: data["arguments"]?)
     end
 
     # Returns the response that declines a question, keeping *note* for the
@@ -203,11 +216,12 @@ module CrystalLLM
     @nonce : String
     @chat : Conversation?
     @approval : Bool
+    @asked_by : ToolCall?
 
     # :nodoc:
     def initialize(@key : String, @params : Hash(String, JSON::Any), *, id : String = Random::Secure.hex(8),
                    @response : Hash(String, JSON::Any)? = nil, @tool_call : ToolCall? = nil,
-                   @chat : Conversation? = nil, @approval : Bool = false)
+                   @chat : Conversation? = nil, @approval : Bool = false, @asked_by : ToolCall? = nil)
       @nonce = id
       @message = @params["message"]?.try(&.as_s?)
       # A url that is not a String is still a page to visit, as in ruby_llm,
@@ -220,10 +234,10 @@ module CrystalLLM
     # `Chat#answer` and the other methods that take a question take its id
     # too, so a form can send it. An approval has its tool call's id.
     def id : String
-      tool_call = @tool_call
-      return @nonce if tool_call.nil? || approval?
+      recorded = recorded_call
+      return @nonce if recorded.nil? || (approval? && !nested?)
 
-      "#{tool_call.id}/#{@nonce}"
+      "#{recorded.id}/#{@nonce}"
     end
 
     # Returns whether the question asks whether its call may run: the
@@ -300,13 +314,20 @@ module CrystalLLM
 
     # Approves the call an approval asks about, as `Chat#approve` does, and
     # returns `self`. With `remember: true`, later calls to the same tool run
-    # without asking for the rest of the chat.
+    # without asking for the rest of the chat. With *arguments*, the tool
+    # runs with them in place of the model's.
     #
-    # Raises ArgumentError for a question that is not an approval.
-    def approve(*, remember : Bool = false) : self
+    #     question.approve(arguments: question.tool_call.not_nil!.arguments.merge({"amount" => JSON::Any.new(50)}))
+    #
+    # Raises ArgumentError for a question that is not an approval, and for
+    # *arguments* on a question no chat asked.
+    def approve(*, remember : Bool = false, arguments = nil) : self
       Question.decided_call(self, "answer")
-      if chat = @chat
-        chat.approve(self, remember: remember)
+      chat = @chat
+      raise ArgumentError.new("Only a chat can run a call with other arguments") unless chat || arguments.nil?
+
+      if chat
+        chat.approve(self, remember: remember, arguments: Chat::ToolCallState.arguments_hash(arguments))
       else
         respond(ACCEPTED)
       end
@@ -341,6 +362,22 @@ module CrystalLLM
       by_name ? content : content["answer"]?
     end
 
+    # Returns what approving a program's call records. No row of its own
+    # remembers the call, so each is approved one at a time.
+    #
+    # :nodoc:
+    def approval_response(*, remember : Bool, arguments : Hash(String, JSON::Any)?) : Hash(String, JSON::Any)
+      call = @tool_call
+      raise ArgumentError.new("This approval has no tool call.") unless call
+      if remember
+        raise ArgumentError.new("#{call.name} was called from code, where calls are approved one at a time " \
+                                "and cannot be remembered")
+      end
+      return ACCEPTED if arguments.nil?
+
+      ACCEPTED.merge({"arguments" => JSON::Any.new(Chat::ToolCallState.approved_arguments(call, arguments))})
+    end
+
     # Returns whether *question* asks what this one asks, so that an answer
     # to one answers the other: the same message and the same kind of answer,
     # with the same choices or fields, however the keys that describe them
@@ -360,6 +397,31 @@ module CrystalLLM
       self
     end
 
+    # Returns the call of the chat whose record keeps the answer:
+    # `tool_call`, or the `run_code` call whose program made it.
+    #
+    # :nodoc:
+    def recorded_call : ToolCall?
+      @asked_by || @tool_call
+    end
+
+    # Returns whether a program made `tool_call`, so no message holds it.
+    #
+    # :nodoc:
+    def nested? : Bool
+      !@asked_by.nil?
+    end
+
+    # :nodoc:
+    def nested_approval? : Bool
+      nested? && approval?
+    end
+
+    # :nodoc:
+    def tool_call_approval? : Bool
+      approval? && !nested?
+    end
+
     # Returns *input*, the state the question's call paused on, with
     # *response* as its answer while it still waits for one.
     #
@@ -367,7 +429,7 @@ module CrystalLLM
     def answered_input(input : Hash(String, JSON::Any), response : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
       requests = (input["requests"]?.try(&.as_a?) || [] of JSON::Any).map do |entry|
         data = entry.as_h
-        waiting = data["response"]?.try(&.raw).nil? && Question.from_h(data, tool_call: @tool_call).id == id
+        waiting = data["response"]?.try(&.raw).nil? && Question.from_h(data, tool_call: recorded_call).id == id
         waiting ? JSON::Any.new(data.merge({"response" => JSON::Any.new(response)})) : entry
       end
       input.merge({"requests" => JSON::Any.new(requests)})
@@ -378,6 +440,9 @@ module CrystalLLM
       hash = {"id" => JSON::Any.new(@nonce), "key" => JSON::Any.new(@key), "params" => JSON::Any.new(@params)}
       if response = @response
         hash["response"] = JSON::Any.new(response)
+      end
+      if nested? && (call = @tool_call)
+        hash["call"] = JSON::Any.new(call.to_h.select("id", "name", "namespace", "arguments"))
       end
       hash
     end
