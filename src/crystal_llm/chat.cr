@@ -1803,6 +1803,8 @@ module CrystalLLM
 
     # :ditto:
     def with_provider_options(**provider_options) : self
+      raise ArgumentError.new("with_provider_options needs options, or nil to clear them") if provider_options.empty?
+
       with_provider_options(provider_options)
     end
 

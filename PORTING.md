@@ -1066,7 +1066,7 @@ CrystalLLM::Schema.build { string :city }         # at run time (schematist's Sc
   the schema itself: no `{name, description, schema}` envelope and no `strict`
   key). `Tool::SchemaDefinition` strips
   `$schema` and `title` for tool parameters, as upstream.
-- `Chat#with_schema` takes what upstream takes: a Hash or NamedTuple, a
+- `Chat#with_schema` takes what upstream takes: a Hash or NamedTuple (or its keywords), a
   `Schema` class or instance, or anything with `to_json_schema` (a class is
   instantiated first); and, Crystal-only, a `JSON::Serializable` type (see
   "Chat").
