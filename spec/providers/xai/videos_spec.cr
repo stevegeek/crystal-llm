@@ -187,6 +187,17 @@ describe CrystalLLM::Providers::XAI::Videos do
         requests.first.headers["Authorization"].should eq("Bearer context-key")
         usage = FakeOps.usage(recorder)
         usage.size.should eq(2)
+        {usage.first["operation"], usage.first["provider"], usage.first["model"], usage.first["status"]}
+          .should eq({"video", "xai", MODEL, "succeeded"})
+      end
+    end
+
+    it "raises for a provider without video generation" do
+      CrystalLLM::Provider.register :anthropic, CrystalLLM::Providers::Anthropic
+      context = CrystalLLM.context { |config| config.anthropic_api_key = "test" }
+
+      expect_raises(CrystalLLM::Error, /Anthropic doesn't support video generation/) do
+        CrystalLLM::VideoJob.find("req-1", model: "claude-haiku-4-5", provider: :anthropic, context: context)
       end
     end
   end

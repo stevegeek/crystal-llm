@@ -119,6 +119,19 @@ describe CrystalLLM::Providers::OpenAI::Responses do
       end
     end
 
+    {% for dialect in %w[Azure XAI DeepSeek] %}
+      it "does not enable OpenAI token counting on {{ dialect.id }}" do
+        ResponsesSpec.with_server(%({"input_tokens": 42})) do |base, requests|
+          protocol = CrystalLLM::Providers::{{ dialect.id }}::Responses.new(ResponsesSpec.other(base), ResponsesSpec.model)
+
+          expect_raises(CrystalLLM::Error, "Other doesn't support token counting") do
+            protocol.count_tokens([] of CrystalLLM::Message, tools: ResponsesSpec.tools)
+          end
+          requests.should be_empty
+        end
+      end
+    {% end %}
+
     it "counts deferred tools next to the tool_search tool" do
       sent = counted([user("hi")], ResponsesSpec.tools(ResponsesSpec.tool("weather_lookup", deferred: true)))
 

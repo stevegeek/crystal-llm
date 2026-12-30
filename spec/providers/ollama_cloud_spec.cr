@@ -186,10 +186,14 @@ describe CrystalLLM::Providers::OllamaCloud do
       end
     end
 
-    it "raises for a local image to moderate" do
-      expect_unsupported("moderation") do
-        CrystalLLM.moderate("Hello", **model, with: Path[CompatSpec::FIXTURES, "ruby.png"])
-      end
+    it "raises for a local image to moderate without reading it" do
+      # The file is gone by the time of the call, so reading it would raise.
+      path = File.tempname("ollama-cloud", ".png")
+      File.copy(Path[CompatSpec::FIXTURES, "ruby.png"], path)
+      image = CrystalLLM::Attachment.new(path)
+      File.delete(path)
+
+      expect_unsupported("moderation") { CrystalLLM.moderate("Hello", **model, with: image) }
     end
 
     it "raises for a remote image to moderate without downloading it" do

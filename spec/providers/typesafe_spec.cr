@@ -62,13 +62,18 @@ describe CrystalLLM::Providers::TypeSafe do
     CrystalLLM.models.chat_models.map(&.id).should_not contain(MODEL)
   end
 
-  it "judges an unlisted local model" do
+  it "judges an unlisted local model without changing the hosted configuration" do
     CompatSpec.with_server(answered("english", 40, 0)) do |base, requests|
-      configure(base)
-      CrystalLLM.config.default_judgment_model = "english"
+      CrystalLLM::Provider.register(:typesafe, CrystalLLM::Providers::TypeSafe)
+      CompatSpec.configure { |config| config.typesafe_api_key = "hosted" }
+      context = CrystalLLM.context do |config|
+        config.typesafe_api_base = base
+        config.typesafe_api_key = "local"
+        config.default_judgment_model = "english"
+      end
 
-      result = CrystalLLM::Judgment.judge("Please help today.", provider: :typesafe, assume_model_exists: true,
-        questions: JudgeSpec.questions(QUESTIONS))
+      result = context.judge("Please help today.", provider: :typesafe, assume_model_exists: true,
+        questions: JSON.parse(QUESTIONS))
 
       result["urgent"].as(CrystalLLM::Probability).probability.should eq(0.9)
       result.model.should eq("english")
@@ -80,17 +85,21 @@ describe CrystalLLM::Providers::TypeSafe do
       requests.first.headers["Authorization"].should eq("Bearer local")
       CompatSpec.body(requests.first).should eq(JSON.parse(%({"model": "english", "state": "Please help today.",
         "questions": {"urgent": {"type": "noul", "instructions": "Does this need attention today?"}}})))
+      CrystalLLM::Providers::TypeSafe.new(CrystalLLM.config).api_base.should eq("https://api.typesafe.ai")
     end
   end
 
-  it "retries overloads, accounting for both attempts" do
+  it "retries overloads, resolving dynamic input once and accounting for both attempts" do
     overloaded = FakeLLM.json({detail: "Overloaded"}, status: 529)
     CompatSpec.with_server(overloaded, answered(MODEL, 100, 10)) do |base, requests|
       configure(base)
       recorder = FakeOps.record
+      calls = 0
+      input = -> { calls += 1; "Please help today." }
 
-      result = CrystalLLM::Judgment.judge("Please help today.", model: MODEL, questions: JudgeSpec.questions(QUESTIONS))
+      result = CrystalLLM.judge(input, model: MODEL, questions: JSON.parse(QUESTIONS))
 
+      calls.should eq(1)
       requests.size.should eq(2)
       result.crystal_llm_usage_entries.map(&.status).should eq(%w[failed succeeded])
       result.tokens.input.should eq(100)

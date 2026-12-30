@@ -274,6 +274,18 @@ describe CrystalLLM::Providers::Bedrock::Mantle do
       end
     end
 
+    it "does not offer OpenAI token counting on Responses" do
+      BedrockSpec.with_server(BedrockSpec.json_handler(%({"input_tokens": 42}))) do |base, requests|
+        provider = BedrockSpec.provider(BedrockSpec.config(mantle_api_base: base))
+        protocol = Mantle::Responses.new(provider, model("openai.gpt-oss-20b"))
+
+        expect_raises(CrystalLLM::Error, "Bedrock doesn't support token counting") do
+          protocol.count_tokens([] of CrystalLLM::Message, tools: {} of String => CrystalLLM::Tool)
+        end
+        requests.should be_empty
+      end
+    end
+
     it "chats and streams through the signed Responses endpoint, tool calls included" do
       answer = {id: "resp_1", model: "openai.gpt-oss-20b", status: "completed", output: [
         {type: "message", role: "assistant", content: [{type: "output_text", text: "OK"}]},

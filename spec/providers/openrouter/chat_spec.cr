@@ -42,7 +42,7 @@ describe CrystalLLM::Providers::OpenRouter::Chat do
   describe "#complete" do
     it "raises CrystalLLM::Error for an empty response body" do
       OpenRouterSpec.with_server(FakeLLM.json("null")) do |provider, _requests|
-        expect_raises(CrystalLLM::Error) do
+        expect_raises(CrystalLLM::Error, "Provider returned an empty response body") do
           provider.complete(hello, tools: OpenAISpec.tools, temperature: nil, model: OpenRouterSpec.model)
         end
       end

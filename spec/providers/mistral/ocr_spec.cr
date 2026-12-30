@@ -41,6 +41,13 @@ describe CrystalLLM::Providers::Mistral::OCR do
       payload["document"]["document_url"].as_s.should start_with("data:text/plain;base64,")
     end
 
+    it "inlines XML documents as base64 data URIs" do
+      payload = render(FIXTURES / "ruby.xml")
+
+      payload["document"]["type"].should eq("document_url")
+      payload["document"]["document_url"].as_s.should start_with("data:application/xml;base64,")
+    end
+
     it "merges options into the payload in Mistral vocabulary" do
       payload = render("https://example.com/report.pdf", pages: [0],
         provider_options: CrystalLLM::Support::JSONValue.object(include_image_base64: true, table_format: "html"))

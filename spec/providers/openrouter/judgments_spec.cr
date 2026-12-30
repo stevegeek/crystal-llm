@@ -149,6 +149,24 @@ describe CrystalLLM::Providers::OpenRouter::Judgments do
       {type: "video_url", video_url: {url: "data:video/mp4;base64,#{Base64.strict_encode("clip.mp4 bytes")}"}}.to_json))
   end
 
+  it "downloads remote images and videos to inline them" do
+    handler = ->(context : HTTP::Server::Context, _count : Int32) do
+      video = context.request.path.ends_with?(".mp4")
+      context.response.content_type = video ? "video/mp4" : "image/png"
+      context.response.print(video ? "mp4 bytes" : "png bytes")
+    end
+    TransportSpec.with_server(handler) do |base, _requests|
+      state = render("Look", with: [CrystalLLM::Attachment.new("#{base}/ruby.png"),
+                                    CrystalLLM::Attachment.new("#{base}/clip.mp4")])["state"]
+
+      state.should eq(JSON.parse([
+        "Look",
+        {type: "image_url", image_url: {url: "data:image/png;base64,#{Base64.strict_encode("png bytes")}"}},
+        {type: "video_url", video_url: {url: "data:video/mp4;base64,#{Base64.strict_encode("mp4 bytes")}"}},
+      ].to_json))
+    end
+  end
+
   it "puts documents in the state array as file parts" do
     pdf = OpenRouterSpec.fixture("sample.pdf")
     docx = media("sample.docx")

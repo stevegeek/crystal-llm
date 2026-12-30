@@ -2,6 +2,7 @@
 
 require "../../spec_helper"
 require "../../support/openrouter_provider"
+require "../../support/fake_operations"
 
 private MODEL = "x-ai/grok-imagine-video"
 
@@ -96,18 +97,22 @@ describe CrystalLLM::Providers::OpenRouter::Videos do
       state.reported_cost.should eq(0.05)
     end
 
-    it "reports the cost OpenRouter billed as the job cost" do
+    it "reports the cost OpenRouter billed as the job and usage cost" do
       body = %({"id": "abc123", "generation_id": "gen-1234567890-abcdef", "status": "completed",
         "unsigned_urls": ["https://openrouter.ai/api/v1/videos/abc123/content?index=0"],
         "usage": {"cost": 0.25, "is_byok": false}})
 
       OpenRouterSpec.with_server(FakeLLM.json(body)) do |provider, requests|
+        recorder = FakeOps.record
+        provider.config.instrumenter = recorder
         pending = job(protocol(provider))
 
         pending.refresh
 
         pending.completed?.should be_true
         pending.cost.total.should eq(0.25)
+        FakeOps.usage(recorder).map { |usage| {usage["operation"], usage["cost"].as(CrystalLLM::Cost).total} }
+          .should eq([{"video", 0.25}])
         requests.first.resource.should eq("/api/v1/videos/abc123")
       end
     end

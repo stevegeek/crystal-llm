@@ -94,6 +94,17 @@ describe CrystalLLM::Protocols::Perplexity::Agent do
     payload.as_h.has_key?("model").should be_false
   end
 
+  it "sends a schema as the format of the text" do
+    schema = json_hash(%({"name": "fact", "strict": true, "schema": {"type": "object",
+      "properties": {"name": {"type": "string"}, "year": {"type": "integer"}},
+      "required": ["name", "year"], "additionalProperties": false}}))
+
+    format = render(schema: schema)["text"]["format"]
+
+    format["type"].should eq("json_schema")
+    format["schema"].should eq(schema["schema"])
+  end
+
   it "sends a retired Sonar model id as a model, for Perplexity to answer" do
     payload = render(PerplexitySpec.model("sonar-pro"))
 

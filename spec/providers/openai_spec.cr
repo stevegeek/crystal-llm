@@ -245,6 +245,17 @@ describe CrystalLLM::Providers::OpenAI do
       end
     end
 
+    it "sends a Responses payload through the responses protocol" do
+      OpenAISpec.with_server(UPLOADED, FakeLLM.json({id: "batch_1", status: "validating"})) do |provider, requests|
+        batch = provider.create_batch([
+          batch_request(%({"model": "gpt-5.6-luna", "input": [{"role": "user", "content": "hi"}]})),
+        ])
+
+        batch["batch_protocol"].should eq("responses")
+        JSON.parse(requests[1].body)["endpoint"].should eq("/v1/responses")
+      end
+    end
+
     it "sends an embeddings payload through the embeddings protocol" do
       OpenAISpec.with_server(UPLOADED, FakeLLM.json({id: "batch_1", status: "validating"})) do |provider, requests|
         text = provider.create_batch([batch_request(%({"model": "text-embedding-3-small", "input": "hi"}))])
@@ -304,6 +315,21 @@ describe CrystalLLM::Providers::OpenAI do
 
         results.first.result.as(CrystalLLM::Message).content.should eq("Hello")
         requests.map(&.resource).should eq(%w[/v1/batches/batch_1 /v1/batches/batch_1 /v1/files/file_out/content])
+      end
+    end
+
+    it "falls back to the default protocol when the endpoint is unknown" do
+      line = {custom_id: "0", response: {status_code: 200, body: {
+        model: "gpt-5.6-luna", status: "completed",
+        output: [{type: "message", role: "assistant", content: [{type: "output_text", text: "Hello"}]}],
+      }}}.to_json
+      stored = FakeLLM.json({id: "batch_1", status: "completed", endpoint: "/v1/moderations",
+                             output_file_id: "file_out"})
+
+      OpenAISpec.with_server([stored, stored, FakeLLM::Reply.new(body: line, content_type: "application/jsonl")]) do |provider, _|
+        results = provider.batch_results("batch_1")
+
+        results.first.result.as(CrystalLLM::Message).content.should eq("Hello")
       end
     end
 
