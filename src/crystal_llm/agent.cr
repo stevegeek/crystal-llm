@@ -838,7 +838,7 @@ module CrystalLLM
 
     # Sets the structured output schema for chats this agent builds, applied
     # via `Chat#with_schema`. Accepts a Schema class or instance, a JSON
-    # schema Hash, or a block. A plain block is built with the Schema DSL;
+    # schema Hash or its keywords, or a block. A plain block is built with the Schema DSL;
     # a `-> { }` literal is evaluated when the chat is built. Called with no
     # arguments, returns the configured value.
     #
@@ -863,8 +863,12 @@ module CrystalLLM
     #
     # Without a schema, the two apply to the one declared before.
     macro schema(value = nil, **options, &block)
-      {% for name in options.keys %}
-        {% raise "schema takes validate: and retries:, got #{name.id}:" unless %w[validate retries].includes?(name.stringify) %}
+      {% json_schema = options.keys.reject { |name| %w[validate retries].includes?(name.stringify) } %}
+      {% unless json_schema.empty? %}
+        {% unless value.is_a?(NilLiteral) && !block %}
+          {% raise "schema takes one argument: a schema, a JSON Schema as keywords, or a block" %}
+        {% end %}
+        {% value = "{#{json_schema.map { |name| "#{name.stringify}: #{options[name]}".id }.splat}}".id %}
       {% end %}
       {% validate = options[:validate] || nil %}{% retries = options[:retries] || nil %}
       {% unless validate.is_a?(NilLiteral) && retries.is_a?(NilLiteral) && value.is_a?(NilLiteral) && !block %}
@@ -908,6 +912,13 @@ module CrystalLLM
     def self.schema(value = nil, *, validate = nil, retries : Int? = nil) : SchemaValue | Deferred(SchemaValue)
       __declare_schema_validation(Agent.output_validator(validate), retries, replace: !value.nil?)
       value.nil? ? declared_schema : __declare_schema(Agent.schema_value(value))
+    end
+
+    # :ditto:
+    def self.schema(*, validate = nil, retries : Int? = nil, **json_schema) : SchemaValue | Deferred(SchemaValue)
+      return schema(nil, validate: validate, retries: retries) if json_schema.empty?
+
+      schema(json_schema, validate: validate, retries: retries)
     end
 
     # :nodoc:

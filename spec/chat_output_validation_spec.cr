@@ -4,11 +4,9 @@
 # Active Model object, and Booking for an Active Model class.
 #
 # Not ported, since they do not compile in Crystal: "rejects a validator that
-# is neither a class nor responds to call", "still takes a JSON Schema
-# written as keywords" and "rejects a schema given both ways" (a schema is
-# one argument, in braces), for a chat and for an agent. "keeps the schema,
-# validator and retries it had when an option is rejected" rejects the
-# retries only.
+# is neither a class nor responds to call", and "rejects a schema given both
+# ways" for a chat and for an agent. "keeps the schema, validator and retries
+# it had when an option is rejected" rejects the retries only.
 
 require "./spec_helper"
 require "../src/crystal_llm/test_helper"
@@ -166,6 +164,10 @@ module ChatOutputValidationSpec
 
   class FewerRetriesAgent < MinAgeAgent
     schema retries: 0
+  end
+
+  class KeywordAgent < CrystalLLM::Agent
+    schema type: "object", properties: {age: {type: "integer"}}
   end
 
   class AlwaysWrongAgent < MinAgeAgent
@@ -488,6 +490,17 @@ describe CrystalLLM::Chat do
       expect_raises(CrystalLLM::OutputValidationError, /after 0 retries/) { chat.ask("Generate an adult") }
     end
 
+    it "still takes a JSON Schema written as keywords" do
+      Replies.stub_replies Validation::CHILD, Validation::ADULT
+      chat = Validation.chat
+
+      chat.with_schema(type: "object", properties: {age: {type: "integer"}}, validate: Validation.adult)
+
+      chat.schema.not_nil!["schema"].should eq(JSON.parse(Validation::AGE_SCHEMA.to_json))
+      chat.ask("Generate an adult").parsed.not_nil!["age"].should eq(30)
+      chat.with_schema.schema.should be_nil
+    end
+
     it "rejects negative retries" do
       Replies.stub_replies "unused"
 
@@ -639,6 +652,10 @@ describe CrystalLLM::Chat do
         Validation::AlwaysWrongAgent.new(min_age: 21).ask("Generate an adult")
       end
       Validation::AlwaysWrongAgent.schema.should eq(Validation::MinAgeAgent.schema)
+    end
+
+    it "still takes a JSON Schema written as keywords" do
+      Validation::KeywordAgent.schema.should eq(JSON.parse(Validation::AGE_SCHEMA.to_json).as_h)
     end
   end
 end

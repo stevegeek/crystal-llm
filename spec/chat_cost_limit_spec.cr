@@ -2,8 +2,8 @@
 # ruby_llm stubs `provider.complete` of the chat and of its OpenAI fallback;
 # these examples script both ("scripted-1" and "scripted-2"), and
 # `compact_when_due` is overridden in a subclass. Not ported: "refuses" for
-# Complex, String, and true (`cost:` takes a Number), and "takes whole
-# dollars and decimals" for BigDecimal, which a chat keeps as a Float64.
+# Complex, String, and true (`cost:` takes a Number). A chat keeps a
+# BigDecimal limit as a Float64.
 
 require "./spec_helper"
 require "./support/chat_helpers"
@@ -128,8 +128,9 @@ describe CrystalLLM::Chat do
       ChatCostLimitSpec.limited(0.5).dup.tool_options[:cost].should eq(0.5)
     end
 
-    it "takes whole dollars" do
+    it "takes whole dollars and decimals" do
       ChatCostLimitSpec.limited(2).tool_options[:cost].should eq(2)
+      ChatCostLimitSpec.limited(BigDecimal.new("0.25")).tool_options[:cost].should eq(BigDecimal.new("0.25"))
     end
 
     it "resets with nil" do
