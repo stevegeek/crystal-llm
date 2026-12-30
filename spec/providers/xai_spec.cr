@@ -155,6 +155,16 @@ describe CrystalLLM::Providers::XAI do
       end
     end
 
+    it "sends the expiry before the file, and neither it nor a purpose unless given" do
+      XAISpec.with_server(FakeLLM.json(%({"id": "file_1", "filename": "ruby.txt"}))) do |provider, requests|
+        provider.upload_file(XAISpec.fixture("ruby.txt"), expires_in: 3600)
+        provider.upload_file(XAISpec.fixture("ruby.txt"))
+
+        names = requests.map { |request| request.body.scan(/ name="([^"]+)"/).map(&.[1]) }
+        names.should eq([%w[expires_after file], %w[file]])
+      end
+    end
+
     it "rejects a uri option" do
       CrystalLLM::Protocols::XAI::Files.new(XAISpec.provider).rejected_options("upload").should eq(%w[uri])
       expect_raises(ArgumentError, /uri/) do

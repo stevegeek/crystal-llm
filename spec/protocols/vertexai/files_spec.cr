@@ -70,11 +70,14 @@ describe CrystalLLM::Protocols::VertexAI::Files do
     it "sends provider options as fields of the object" do
       with_files do |files, storage|
         files.upload(io("x"), filename: "batch.jsonl",
-          provider_options: CrystalLLM::Support::JSONValue.object(cacheControl: "no-cache", metadata: {team: "ml"}))
+          provider_options: CrystalLLM::Support::JSONValue.object(cacheControl: "no-cache", metadata: {team: "ml"},
+            name: "elsewhere", contentType: "image/png"))
 
         resource = storage.resources.values.first
         resource["cacheControl"].should eq("no-cache")
         resource["metadata"].should eq(JSON.parse(%({"team": "ml"})))
+        resource["name"].as_s.should end_with("/batch.jsonl")
+        resource["contentType"].should eq("application/jsonl")
       end
     end
 

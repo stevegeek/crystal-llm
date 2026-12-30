@@ -50,6 +50,9 @@ describe CrystalLLM::Protocols::InvokeModel do
         .should eq(j(%({"inputText": "Hello"})).as_h)
       titan.render_embedding_payload("Hello", model: "amazon.titan-embed-g1-text-02", dimensions: 512)
         .should eq(j(%({"inputText": "Hello", "dimensions": 512})).as_h)
+      titan.render_embedding_payload("Hello", model: "amazon.titan-embed-text-v2:0", dimensions: 256,
+        provider_options: j(%({"embeddingTypes": ["float"]})).as_h)
+        .should eq(j(%({"inputText": "Hello", "dimensions": 256, "normalize": true, "embeddingTypes": ["float"]})).as_h)
       titan.embedding_url(model: "amazon.titan-embed-text-v2:0").should eq("/model/amazon.titan-embed-text-v2:0/invoke")
     end
 
@@ -92,6 +95,14 @@ describe CrystalLLM::Protocols::InvokeModel do
       bodies[1].should eq(j({inputImage: Base64.strict_encode(PNG)}.to_json))
     end
 
+    it "sends text alone, and an image given as a provider option without text" do
+      titan = protocol(CrystalLLM::Protocols::InvokeModel::TitanMultimodalEmbeddings, "amazon.titan-embed-image-v1")
+      titan.render_embedding_payload("Ruby", model: nil, dimensions: 384)
+        .should eq(j(%({"inputText": "Ruby", "embeddingConfig": {"outputEmbeddingLength": 384}})).as_h)
+      titan.render_embedding_payload(nil, model: nil, dimensions: nil,
+        provider_options: j(%({"inputImage": "base64-image"})).as_h).should eq(j(%({"inputImage": "base64-image"})).as_h)
+    end
+
     it "rejects anything but one image for one text" do
       model = BedrockSpec.model("amazon.titan-embed-image-v1")
       provider = BedrockSpec.provider
@@ -113,6 +124,23 @@ describe CrystalLLM::Protocols::InvokeModel do
         .should eq(j(%({"input_type": "search_query", "texts": ["query"], "output_dimension": 256, "truncate": "END"})).as_h)
       cohere.call.render_embedding_payload("", model: "cohere.embed-v4:0", dimensions: nil)
         .should eq(j(%({"input_type": "search_document"})).as_h)
+    end
+
+    it "keeps empty texts of an array, and takes inputs and an input type as provider options" do
+      cohere.call.render_embedding_payload(["first", "", "third"], model: "us.cohere.embed-v4:0", dimensions: nil)["texts"]
+        .should eq(j(%(["first", "", "third"])))
+      cohere.call.render_embedding_payload(["Ruby", "Python"], model: "us.cohere.embed-v4:0", dimensions: 512,
+        provider_options: j(%({"input_type": "search_query", "embedding_types": ["float"]})).as_h)
+        .should eq(j(%({"input_type": "search_query", "texts": ["Ruby", "Python"], "output_dimension": 512,
+          "embedding_types": ["float"]})).as_h)
+      cohere.call.render_embedding_payload(nil, model: "us.cohere.embed-v4:0", dimensions: nil,
+        provider_options: j(%({"input_type": "image", "images": ["base64-image"]})).as_h)
+        .should eq(j(%({"input_type": "image", "images": ["base64-image"]})).as_h)
+    end
+
+    it "leaves custom dimensions for Cohere v3 to Bedrock" do
+      cohere.call.render_embedding_payload("Ruby", model: "cohere.embed-english-v3", dimensions: 512)["output_dimension"]
+        .should eq(512)
     end
 
     it "sends text and images as one input, leaving empty text out" do
@@ -144,6 +172,18 @@ describe CrystalLLM::Protocols::InvokeModel do
       end
       flat.vectors.should eq([0.3])
       flat.tokens.input.should be_nil
+
+      several, _bodies, _requests = serve(%({"embeddings": {"int8": [[1, 2]], "float": [[0.1, 0.2]]}})) do |provider|
+        provider.embed("a", model: BedrockSpec.model("us.cohere.embed-v4:0"), dimensions: nil)
+      end
+      several.vectors.should eq([0.1, 0.2])
+    end
+
+    it "leaves inputs sent through provider options to the provider" do
+      response = CrystalLLM::Transport::Response.new(status: 200, body: j(%({"embeddings": [[0.1], [0.2]]})))
+
+      cohere.call.parse_embedding_response(response, model: "us.cohere.embed-v4:0", text: [] of String).vectors
+        .should eq([[0.1], [0.2]])
     end
 
     it "rejects a response with a different number of vectors than texts" do
@@ -171,6 +211,20 @@ describe CrystalLLM::Protocols::InvokeModel do
 
       payload.should eq(j({taskType: "SINGLE_EMBEDDING", singleEmbeddingParams: {embeddingPurpose: "TEXT_RETRIEVAL",
                                                                                  image: {format: "png", source: {bytes: Base64.strict_encode(PNG)}, detailLevel: "DOCUMENT_IMAGE"}}}.to_json).as_h)
+    end
+
+    it "renders audio, names media without an extension by its MIME type, and merges options into the text" do
+      wav = CrystalLLM::Attachment.new(File.expand_path("../fixtures/ruby.wav", __DIR__))
+      nova.call.render_embedding_payload(nil, model: "x", dimensions: nil, with: [wav]).dig("singleEmbeddingParams", "audio")
+        .should eq(j({format: "wav", source: {bytes: wav.encoded}}.to_json))
+      {CrystalLLM::Attachment.new(IO::Memory.new("x"), filename: "clip.mov", mime_type: "video/quicktime") => "mov",
+       CrystalLLM::Attachment.new(IO::Memory.new("x"), mime_type: "video/webm")                            => "webm"}.each do |clip, format|
+        nova.call.render_embedding_payload(nil, model: "x", dimensions: nil, with: [clip])
+          .dig("singleEmbeddingParams", "video", "format").should eq(format)
+      end
+      nova.call.render_embedding_payload("Hello", model: "x", dimensions: nil,
+        provider_options: j(%({"singleEmbeddingParams": {"text": {"truncationMode": "NONE"}}})).as_h)["singleEmbeddingParams"]
+        .should eq(j(%({"embeddingPurpose": "GENERIC_INDEX", "text": {"truncationMode": "NONE", "value": "Hello"}})))
     end
 
     it "names a video by its extension" do

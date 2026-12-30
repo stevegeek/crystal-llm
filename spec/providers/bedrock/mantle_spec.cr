@@ -274,6 +274,72 @@ describe CrystalLLM::Providers::Bedrock::Mantle do
       end
     end
 
+    it "chats and streams through the signed Responses endpoint, tool calls included" do
+      answer = {id: "resp_1", model: "openai.gpt-oss-20b", status: "completed", output: [
+        {type: "message", role: "assistant", content: [{type: "output_text", text: "OK"}]},
+        {type: "function_call", id: "fc_1", call_id: "call_1", name: "lookup", arguments: %({"city": "Berlin"})},
+      ], usage: {input_tokens: 5, output_tokens: 2}}
+      handler = ->(context : HTTP::Server::Context, index : Int32) do
+        if index == 1
+          TransportSpec.json(context, 200, answer.to_json)
+        else
+          context.response.content_type = "text/event-stream"
+          call = answer[:output][1]
+          [{type: "response.output_text.delta", delta: "OK"},
+           {type: "response.output_item.added", output_index: 1, item: call.merge({arguments: ""})},
+           {type: "response.function_call_arguments.delta", output_index: 1, item_id: "fc_1", delta: %({"city": "Berlin"})},
+           {type: "response.completed", response: answer}].each do |event|
+            context.response.print("event: #{event[:type]}\ndata: #{event.to_json}\n\n")
+          end
+        end
+        nil
+      end
+      BedrockSpec.with_server(handler) do |base, requests|
+        provider = BedrockSpec.provider(BedrockSpec.config(mantle_api_base: base))
+        tools = {"lookup" => BedrockSpec::Tool.new.as(CrystalLLM::Tool)}
+        chunks = [] of String
+        called = provider.complete([BedrockSpec.user("Weather?")], tools: tools, temperature: nil, model: model("openai.gpt-oss-20b"))
+        streamed = provider.complete([BedrockSpec.user("Weather?")], tools: tools, temperature: nil,
+          model: model("openai.gpt-oss-20b")) { |chunk| chunks << chunk.content.to_s }
+
+        [called, streamed].each do |message|
+          message.content.should eq("OK")
+          message.tool_calls.values.map(&.name).should eq(%w[lookup])
+          message.tool_calls.values.first.arguments.should eq(j(%({"city": "Berlin"})).as_h)
+          message.tokens.input.should eq(5)
+          message.tokens.output.should eq(2)
+        end
+        chunks.join.should eq("OK")
+        requests.map(&.resource).should eq(%w[/v1/responses /v1/responses])
+        requests.each do |request|
+          request.headers["Authorization"].should contain("/bedrock-mantle/aws4_request")
+          request.headers.has_key?("anthropic-version").should be_false
+        end
+      end
+    end
+
+    it "renders ARN-backed MCP connectors and replays their completed results" do
+      connector = "arn:aws:lambda:us-west-2:123456789012:function:read_docs"
+      BedrockSpec.register
+      context = CrystalLLM::Context.new(BedrockSpec.config)
+      chat = context.chat(model: "openai.gpt-oss-20b", provider: :bedrock)
+        .with_provider_tools(mcp: {name: "docs", connector_id: connector, require_approval: "never"})
+      output = j(%([{"type": "mcp_list_tools", "id": "list_1", "server_label": "docs", "tools": []},
+        {"type": "mcp_call", "id": "call_1", "server_label": "docs", "name": "read_docs", "arguments": "{}",
+         "output": "Documentation"}]))
+
+      message = Mantle::Responses.new(BedrockSpec.provider)
+        .parse_completion_body(JSON::Any.new({"output" => output}), raw: nil).not_nil!
+      chat.add_message(message)
+
+      payload = JSON.parse(chat.render.to_json)
+      payload["tools"].should eq(j([{type: "mcp", server_label: "docs", connector_id: connector, require_approval: "never"}].to_json))
+      payload["input"].should eq(output)
+      message.tool_calls.should be_empty
+      message.server_tool_calls.last.name.should eq("read_docs")
+      message.server_tool_calls.last.result.should eq("Documentation")
+    end
+
     it "streams Chat Completions from mantle over server-sent events" do
       body = [%(data: {"id": "c", "model": "qwen.qwen3-coder-next", "choices": [{"index": 0, "delta": {"content": "Hel"}}]}),
               %(data: {"id": "c", "model": "qwen.qwen3-coder-next", "choices": [{"index": 0, "delta": {"content": "lo"}, "finish_reason": "stop"}]}),
@@ -292,6 +358,7 @@ describe CrystalLLM::Providers::Bedrock::Mantle do
         chunks.join.should eq("Hello")
         message.content.should eq("Hello")
         requests.first.resource.should eq("/v1/chat/completions")
+        requests.first.headers.has_key?("anthropic-version").should be_false
         requests.first.headers["Authorization"].should contain("/bedrock-mantle/aws4_request")
         requests.first.headers["X-Amz-Content-Sha256"].should eq(Digest::SHA256.hexdigest(requests.first.body))
       end
@@ -420,6 +487,45 @@ describe CrystalLLM::Providers::Bedrock::Mantle::Voxtral do
         result.tokens.cache_read.should eq(384)
         result.crystal_llm_usage_entries.map(&.operation).should eq(["transcription"])
         result.crystal_llm_usage_entries.map(&.status).should eq(["succeeded"])
+      end
+    end
+
+    it "propagates a streamed service error without retrying already delivered text" do
+      events = [%({"id": "c", "choices": [{"index": 0, "delta": {"content": "Ruby"}}]}),
+                %({"error": {"type": "server_error", "message": "Inference failed"}})]
+      BedrockSpec.with_server(sse.call(events)) do |base, requests|
+        chunks = [] of CrystalLLM::TranscriptionChunk
+        expect_raises(CrystalLLM::Error, /Inference failed/) do
+          BedrockSpec.provider(BedrockSpec.config(mantle_api_base: base, max_retries: 3))
+            .transcribe(wav, model: model(VOXTRAL), language: nil) { |chunk| chunks << chunk }
+        end
+
+        chunks.compact_map(&.delta).should eq(["Ruby"])
+        chunks.none?(&.done?).should be_true
+        requests.size.should eq(1)
+      end
+    end
+
+    it "retains observed usage and records cancellation when the caller stops a streamed callback" do
+      usage = {prompt_tokens: 392, completion_tokens: 11, prompt_tokens_details: {cached_tokens: 384}}
+      events = [{id: "c", choices: [{index: 0, delta: {content: "Ruby"}}], usage: usage}.to_json,
+                %({"id": "c", "choices": [{"index": 0, "delta": {"content": " is a language."}, "finish_reason": "stop"}]})]
+      BedrockSpec.with_server(sse.call(events)) do |base, requests|
+        instrumenter = CaptureInstrumenter.new
+        config = BedrockSpec.config(mantle_api_base: base, max_retries: 3)
+        config.instrumenter = instrumenter
+
+        expect_raises(CrystalLLM::CancelledError, "Stop transcription") do
+          BedrockSpec.provider(config).transcribe(wav, model: model(VOXTRAL), language: nil) do |_chunk|
+            raise CrystalLLM::CancelledError.new("Stop transcription")
+          end
+        end
+
+        recorded = instrumenter.events.select { |name, _| name == "usage.crystal_llm" }.map(&.[1])
+        recorded.map(&.["status"].to_s).should eq(["cancelled"])
+        tokens = recorded.first["tokens"].as(CrystalLLM::Tokens)
+        {tokens.input, tokens.output, tokens.cache_read}.should eq({8, 11, 384})
+        requests.size.should eq(1)
       end
     end
 

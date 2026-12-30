@@ -29,6 +29,13 @@ end
 class FilesSpecBareProtocol < CrystalLLM::Protocols::Files
 end
 
+# Reads an attachment through the seams storage protocols upload with.
+class FilesSpecSources < CrystalLLM::Protocols::Files
+  def read(attachment : CrystalLLM::Attachment) : {String, Int64}
+    {with_file_body(attachment, &.gets_to_end), file_size(attachment)}
+  end
+end
+
 class FilesSpecBareProvider < CrystalLLM::Provider
   protocol :files, FilesSpecBareProtocol
 
@@ -274,6 +281,43 @@ describe CrystalLLM::Protocols::Files do
 
         file.created_at.should eq(Time.unix(1_700_000_000))
         file.expires_at.should eq(Time.utc(2025, 1, 1))
+      end
+      with_files_server(%({"id": "file_123", "created_at": 0})) do |provider, _requests|
+        file = provider.find_file("file_123")
+
+        file.created_at.should eq(Time.unix(0))
+        file.expires_at.should be_nil
+      end
+    end
+
+    it "raises the provider error when a download fails" do
+      handler = ->(context : HTTP::Server::Context, _count : Int32) do
+        TransportSpec.json(context, 404, %({"error":{"message":"No such File object: file_123"}}))
+      end
+      TransportSpec.with_server(handler) do |base, _requests|
+        config = CrystalLLM.config.dup
+        config.files_spec_api_base = "#{base}/v1"
+        config.max_retries = 0
+        expect_raises(CrystalLLM::Error, "No such File object: file_123") do
+          FilesSpecProvider.new(config).download_file("file_123")
+        end
+      end
+    end
+
+    it "sizes a file and rewinds an IO it read, from disk or from content" do
+      with_files_server(FILE_BODY) do |provider, requests|
+        io = IO::Memory.new("bytes")
+        io.gets_to_end
+        provider.upload_file(io, filename: "a.txt")
+        form_parts(requests.last).last.body.should eq("bytes")
+
+        files = FilesSpecSources.new(provider)
+        files.read(CrystalLLM::Attachment.new(FIXTURE_PATH)).should eq({File.read(FIXTURE_PATH), File.size(FIXTURE_PATH)})
+        io.gets_to_end
+        files.read(CrystalLLM::Attachment.new(io, filename: "a.txt")).should eq({"bytes", 5})
+      end
+      with_remote_file do |provider, _log, url|
+        FilesSpecSources.new(provider).read(CrystalLLM::Attachment.new(url, mime_type: "text/plain")).should eq({"ruby", 4})
       end
     end
 

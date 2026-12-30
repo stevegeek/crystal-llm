@@ -44,6 +44,9 @@ module CrystalLLM
           "website_redirect_location" => "x-amz-website-redirect-location",
         }
 
+        # The parameters `put_object` sets itself, which no option replaces.
+        OBJECT_PARAMETERS = %w[bucket key body content_type]
+
         # What HeadObject reports.
         record ObjectInfo, content_length : Int64?, last_modified : Time?, content_type : String?
 
@@ -71,6 +74,8 @@ module CrystalLLM
                        options : Hash(String, JSON::Any) = {} of String => JSON::Any) : Nil
           headers = {"Content-Type" => content_type}
           options.each do |name, value|
+            next if OBJECT_PARAMETERS.includes?(name)
+
             if name == "metadata"
               (value.as_h? || {} of String => JSON::Any).each do |meta_name, meta_value|
                 headers["x-amz-meta-#{meta_name}"] = header_text(meta_value)

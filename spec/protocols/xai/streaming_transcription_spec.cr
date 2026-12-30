@@ -314,12 +314,15 @@ describe CrystalLLM::Protocols::XAI::StreamingTranscription do
   end
 
   it "raises when the connection ends before the final transcript, or on a server error" do
-    with_stt_server([%({"type": "transcript.partial", "text": "Ruby", "is_final": false}), "close"]) do |base, _session|
+    segment = %({"type": "transcript.partial", "text": "Ruby is useful.", "is_final": true, "start": 0.0, "duration": 1.0})
+    with_stt_server([segment, "close"]) do |base, _session|
       provider = XAISpec.provider(XAISpec.config("#{base}/v1"))
+      chunks = [] of CrystalLLM::TranscriptionChunk
 
       expect_raises(CrystalLLM::ConnectionError, "xAI transcription ended before its final transcript") do
-        provider.transcribe(IO::Memory.new(wav(0.05)), model: XAISpec.model("grok-stt"), language: nil) { }
+        provider.transcribe(IO::Memory.new(wav(0.05)), model: XAISpec.model("grok-stt"), language: nil) { |chunk| chunks << chunk }
       end
+      chunks.map(&.delta).should eq(["Ruby is useful."])
     end
     with_stt_server([%({"type": "error", "message": "Invalid audio"})]) do |base, _session|
       provider = XAISpec.provider(XAISpec.config("#{base}/v1"))

@@ -87,6 +87,22 @@ describe CrystalLLM::Protocols::ElevenLabs::Assets do
     end
   end
 
+  it "sends options in the form and keeps the asset part" do
+    routes = ->(_route : String, _base : String, _count : Int32) { json(%({"asset_id": "asset_1", "name": "ruby.png"})) }
+    ElevenLabsSpec.with_routes(routes) do |base, requests|
+      ElevenLabsSpec.register(base)
+      CrystalLLM.upload(ElevenLabsSpec.image_path, provider: :elevenlabs,
+        provider_options: json_hash(%({"asset": "replaced", "anything": 1})))
+      CrystalLLM.upload(ElevenLabsSpec.image_path, provider: :elevenlabs,
+        provider_options: json_hash(%({"name": "renamed"})))
+
+      bodies = requests.map(&.body.scrub)
+      bodies.first.scan(/ name="([^"]+)"/).map(&.[1]).should eq(%w[name anything asset])
+      bodies.first.should_not contain("replaced")
+      bodies.last.should contain(%(name="name"\r\n\r\nrenamed\r\n))
+    end
+  end
+
   it "rejects unsupported expiry and purpose options before an upload" do
     ElevenLabsSpec.register("http://127.0.0.1:9")
 

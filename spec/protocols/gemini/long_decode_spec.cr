@@ -4,8 +4,8 @@
 # a local server: Chat's usage entries are what the usage recorder receives,
 # its progress what the progress recorder receives, and a follow-up turn is
 # another completion, prepared as Chat prepares it. What only Chat does
-# (message history and hooks, chunk indices, `cancel`) is left to Chat's
-# specs, as is the example of a fallback model, which only Chat has.
+# (message history and hooks) is left to Chat's specs; the examples of chunk
+# indices, a fallback model and `cancel` build a chat.
 
 require "../../spec_helper"
 require "../../support/gemini_provider"
@@ -76,6 +76,20 @@ private def with_hops(replies : Array(FakeLLM::Reply), instrumenter : CrystalLLM
     config.max_retries = 0
     config.instrumenter = instrumenter
     yield GeminiSpec.provider(config).as(CrystalLLM::Provider), requests
+  end
+end
+
+# As `with_hops`, yielding a chat on the provider.
+private def with_chat(replies : Array(FakeLLM::Reply),
+                      & : CrystalLLM::Chat, Array(TransportSpec::Request) ->) : Nil
+  GeminiSpec.with_base(replies) do |base, requests|
+    config = GeminiSpec.config("#{base}/v1beta")
+    config.max_retries = 0
+    config.openai_api_key = "test"
+    config.openai_api_base = "#{base}/openai"
+    CrystalLLM::Provider.register(:gemini, CrystalLLM::Providers::Gemini)
+    CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
+    yield CrystalLLM::Context.new(config).chat(model: MODEL_ID, provider: "gemini"), requests
   end
 end
 
@@ -501,6 +515,32 @@ describe CrystalLLM::Protocols::Gemini::LongDecode do
       expect_raises(CrystalLLM::CancelledError) { chat.ask("Think") }
 
       requests.size.should eq(1)
+      chat.messages.last.continuation.should eq(JSON::Any.new("next"))
+    end
+  end
+
+  it "numbers the chunks of all hops continuously in a chat" do
+    with_chat([stream(hop("One ", reason: "CONTINUATION", token: "next")), stream(hop("two"))]) do |chat, _requests|
+      chunks = [] of CrystalLLM::Chunk
+
+      message = chat.ask("Think") { |chunk| chunks << chunk }
+
+      chunks.map(&.index).should eq((0...chunks.size).to_a)
+      chunks.size.should be > 1
+      message.content.should eq("One two")
+      chat.messages.map(&.role).should eq(%w[user assistant])
+    end
+  end
+
+  it "does not fall back to another model once an answer is unfinished" do
+    replies = [reply(hop("Partial", reason: "CONTINUATION", token: "next")), FakeLLM.json("{}", status: 503)]
+    with_chat(replies) do |chat, requests|
+      chat.with_fallbacks("gpt-5-nano")
+
+      expect_raises(CrystalLLM::ServiceUnavailableError) { chat.ask("Think") }
+
+      requests.size.should eq(2)
+      chat.model.id.should eq(MODEL_ID)
       chat.messages.last.continuation.should eq(JSON::Any.new("next"))
     end
   end

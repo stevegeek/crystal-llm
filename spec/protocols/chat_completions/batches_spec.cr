@@ -114,5 +114,35 @@ describe CrystalLLM::Protocols::ChatCompletions::Batches do
         results[1].failure_status.should eq("failed")
       end
     end
+
+    # From spec/ruby_llm/protocols/openai/batches_spec.rb.
+    it "fails only the slots it cannot read, and keeps the usage they report" do
+      call = {id: "t", type: "function", function: {name: "f", arguments: %({"a":)}}
+      cut_off = [{finish_reason: "length", message: {tool_calls: [call]}}]
+      lines = [
+        {id: "c", choices: cut_off},
+        {id: "c", model: "m", usage: {prompt_tokens: 70, completion_tokens: 80}, choices: cut_off},
+        {id: "c", choices: [] of String},
+        {id: "c", choices: [{finish_reason: "stop", message: {content: "fine"}}]},
+      ].map_with_index { |body, index| {custom_id: index.to_s, response: {status_code: 200, body: body}}.to_json }
+      replies = [
+        FakeLLM.json({id: "batch_123", status: "completed", output_file_id: "file_out"}),
+        FakeLLM::Reply.new(body: lines.join("\n"), content_type: "application/jsonl"),
+      ]
+
+      OpenAISpec.with_server(replies) do |provider, _requests|
+        results = protocol(provider).batch_results("batch_123")
+
+        results.map(&.index).should eq([0, 1, 2, 3])
+        results.map(&.failure_status).should eq(["failed", "failed", "failed", nil])
+        results.first(3).map(&.result).should eq([nil, nil, nil])
+        results[0].billed.should be_nil
+        billed = results[1].billed.not_nil!
+        billed.model.should eq("m")
+        billed.tokens.input.should eq(70)
+        billed.tokens.output.should eq(80)
+        results[3].result.as(CrystalLLM::Message).content.should eq("fine")
+      end
+    end
   end
 end

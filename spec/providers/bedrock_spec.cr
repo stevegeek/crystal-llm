@@ -208,6 +208,13 @@ describe CrystalLLM::Providers::Bedrock do
         "01d5544bf29608702215591542a617155e5029d27afdd69b9bd2041726e0b6ce")
     end
 
+    it "treats a missing path as the root and a missing query string as empty" do
+      provider = Bedrock.new(bedrock_config(api_key: "key", secret_key: "secret"))
+      root = provider.sign_headers("GET", "/", "")["Authorization"]
+
+      ["", "/?", "?"].each { |path| provider.sign_headers("GET", path, "")["Authorization"].should eq(root) }
+    end
+
     it "prefixes a relative path with a slash and signs for the named service" do
       provider = Bedrock.new(bedrock_config(api_key: "key", secret_key: "secret"))
 
@@ -1012,6 +1019,8 @@ describe CrystalLLM::Providers::Bedrock::Models do
         .should eq("global.anthropic.claude-sonnet-4-5-20250929-v1:0")
       Bedrock.resolve_registry_id("us.anthropic.claude-sonnet-4-5-20250929-v1:0", profiles, ireland)
         .should eq("us.anthropic.claude-sonnet-4-5-20250929-v1:0")
+      Bedrock.resolve_registry_id("eu.anthropic.claude-sonnet-4-5-20250929-v1:0", profiles, ireland)
+        .should eq("eu.anthropic.claude-sonnet-4-5-20250929-v1:0")
       Bedrock.resolve_registry_id("anthropic.claude-sonnet-4-5-20250929-v1:0", profiles, ireland)
         .should eq("eu.anthropic.claude-sonnet-4-5-20250929-v1:0")
     end

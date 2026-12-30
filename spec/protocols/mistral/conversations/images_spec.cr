@@ -51,6 +51,25 @@ describe CrystalLLM::Protocols::Mistral::Conversations::Images do
     end
   end
 
+  it "downloads generated image URLs from hosted tool results" do
+    handler = ->(context : HTTP::Server::Context, _count : Int32) do
+      context.response.content_type = "application/octet-stream"
+      context.response.write(JPEG)
+    end
+    TransportSpec.with_server(handler) do |base, _requests|
+      response = MistralSpec.response({"outputs" => [
+        {"type" => "tool.execution", "name" => "image_generation", "function" => "generate_image",
+         "info" => {"result" => {url: "#{base}/generated.jpg"}.to_json}},
+        {"type" => "message.output", "content" => "Here is your image."},
+      ]})
+
+      image = protocol.parse_image_response(response, model: "mistral-medium-latest").not_nil!
+
+      image.to_blob.should eq(JPEG)
+      image.mime_type.should eq("image/jpeg")
+    end
+  end
+
   it "rejects a response without a generated image" do
     response = MistralSpec.response({"outputs" => [{"type" => "message.output", "content" => "No image."}]})
 

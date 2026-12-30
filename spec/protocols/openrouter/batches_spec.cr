@@ -81,6 +81,25 @@ describe CrystalLLM::Protocols::OpenRouter::Batches do
     end
   end
 
+  it "sends a public image URL as it stands and leaves inline media to the provider" do
+    CrystalLLM::Provider.register(:openrouter, CrystalLLM::Providers::OpenRouter)
+    accepted = batch_data(model: MODEL, status: "validating", count: 1)
+    OpenAISpec.with_base([accepted, accepted]) do |base, requests|
+      context = CrystalLLM::Context.new(OpenRouterSpec.config("#{base}/api/v1"))
+      ["#{base}/ruby.png", File.expand_path("../../fixtures/ruby.png", __DIR__)].each do |file|
+        chat = context.chat(model: MODEL, provider: :openrouter, assume_model_exists: true)
+        CrystalLLM.batch(chat.ask_later("Describe.", with: file))
+      end
+
+      urls = requests.map do |request|
+        JSON.parse(request.body).dig("requests", 0, "body", "messages", 0, "content", 1, "image_url", "url").as_s
+      end
+      urls.first.should eq("#{base}/ruby.png")
+      urls.last.should start_with("data:image/png;base64,")
+      requests.map(&.resource).should eq(%w[/api/v1/batches /api/v1/batches])
+    end
+  end
+
   it "submits Responses requests to the Responses endpoint, one API per submission" do
     OpenRouterSpec.with_server(batch_data(model: MODEL, status: "validating", count: 1)) do |provider, requests|
       provider.create_batch([chat_request(payload: %({"input": [{"role": "user", "content": "Hi"}]}))])

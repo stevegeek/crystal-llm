@@ -68,6 +68,31 @@ describe CrystalLLM::Protocols::Bedrock::Files do
     end
   end
 
+  it "passes options to PutObject without touching the object itself" do
+    s3 = BedrockSpec::S3.new
+    BedrockSpec.with_s3(s3, BedrockSpec.json_handler("{}")) do |_base, _requests|
+      bedrock.upload_file(IO::Memory.new("x"), filename: "a.txt", uri: "s3://bucket/a.txt",
+        provider_options: h(%({"storage_class": "STANDARD_IA", "bucket": "b", "key": "k", "body": "replaced",
+                               "content_type": "image/png"})))
+
+      s3.objects.should eq({"bucket/a.txt" => {"x", "text/plain"}})
+      s3.requests.last.headers["x-amz-storage-class"].should eq("STANDARD_IA")
+      expect_raises(ArgumentError, "unexpected value at params[:unknown]") do
+        bedrock.upload_file(IO::Memory.new("x"), filename: "a.txt", uri: "s3://bucket/a.txt",
+          provider_options: h(%({"unknown": 1})))
+      end
+    end
+  end
+
+  it "keeps spaces, non-ASCII, and URI delimiters in the object key" do
+    s3 = BedrockSpec::S3.new
+    names = ["Q3 report.jsonl", "résumé.jsonl", "a#1.jsonl", "what?.jsonl", "my_file[1].jsonl"]
+    names.each { |name| s3.objects["bucket/out/#{name}"] = {name, "application/jsonl"} }
+    BedrockSpec.with_s3(s3, BedrockSpec.json_handler("{}")) do |_base, _requests|
+      names.each { |name| bedrock.download_file("s3://bucket/out/#{name}").should eq(name) }
+    end
+  end
+
   it "requires a configured bucket prefix and an s3 destination, and rejects options S3 cannot carry" do
     config = BedrockSpec.config
     provider = BedrockSpec.provider(config)
@@ -430,6 +455,131 @@ describe "Bedrock batches" do
         end
 
         log.should contain("Batch request 0 failed: bad input")
+      end
+    end
+
+    describe "through the public API" do
+      arn = "arn:aws:bedrock:us-east-1:123456789012:model-invocation-job/fixture"
+      model = "amazon.titan-embed-text-v2:0"
+      # Serves an embedding job of three requests in *status* whose output
+      # shard holds *records*, and yields a context, the shard's store and
+      # the requests.
+      serve = ->(status : String, records : Array(String), run : Proc(CrystalLLM::Context, BedrockSpec::S3, Array(TransportSpec::Request), Nil)) do
+        s3 = BedrockSpec::S3.new
+        s3.objects["crystal-llm-test/batches/test/output/shard.jsonl.out"] = {records.join("\n"), "application/jsonl"}
+        handler = ->(context : HTTP::Server::Context, _index : Int32) do
+          TransportSpec.json(context, 200, context.request.method == "POST" ? {jobArn: arn}.to_json : {
+            jobArn: arn, status: status, modelId: model, modelInvocationType: "InvokeModel",
+            jobName: "crystal-llm-embed-3-0123456789abcdef",
+            outputDataConfig: {s3OutputDataConfig: {s3Uri: "s3://crystal-llm-test/batches/test/output"}},
+          }.to_json)
+          nil
+        end
+        BedrockSpec.register
+        BedrockSpec.with_s3(s3, handler) do |base, requests|
+          run.call(CrystalLLM::Context.new(bedrock(base).config), s3, requests)
+        end
+        nil
+      end
+      none = [] of String
+      output = ->(id : String, vector : String) do
+        %({"recordId": "#{id}", "modelOutput": {"embedding": #{vector}, "inputTextTokenCount": 2}})
+      end
+      stage = ->(context : CrystalLLM::Context) do
+        ["Ruby", ["Rails"], ["Python", "JavaScript"]].map do |text|
+          context.embed_later(text, model: model, provider: :bedrock, dimensions: 256)
+        end
+      end
+
+      it "restores the parser and the slot count when a batch is found by id" do
+        records = [output.call("cllm-0-0-1-s", "[0.1, 0.2]"), output.call("cllm-1-0-1-a", "[0.3, 0.4]")]
+        serve.call("Completed", records, ->(context : CrystalLLM::Context, _s3 : BedrockSpec::S3, _requests : Array(TransportSpec::Request)) do
+          batch = CrystalLLM::Batch.find(arn, provider: :bedrock, context: context)
+          results = batch.results
+
+          batch.batch_protocol.should eq("titan_text_embeddings")
+          results.size.should eq(3)
+          results[0].as(CrystalLLM::Embedding).vectors.should eq([0.1, 0.2])
+          results[1].as(CrystalLLM::Embedding).vectors.should eq([[0.3, 0.4]])
+          results[2].should be_nil
+          batch.statuses.should eq(%w[succeeded succeeded failed])
+          results[0].as(CrystalLLM::Embedding).model.should eq(model)
+          nil
+        end)
+      end
+
+      it "fills the staged requests and their usage once, however often the results are read" do
+        records = [output.call("cllm-0-0-1-s", "[0.1]"), output.call("cllm-1-0-1-a", "[0.2]"),
+                   output.call("cllm-2-1-2-a", "[0.4]"), output.call("cllm-2-0-2-a", "[0.3]")]
+        serve.call("Completed", records, ->(context : CrystalLLM::Context, s3 : BedrockSpec::S3, requests : Array(TransportSpec::Request)) do
+          staged = stage.call(context)
+          batch = CrystalLLM.batch(staged)
+          original = batch.results
+          batch.results
+
+          staged.map(&.result).should eq(original)
+          original.map(&.as(CrystalLLM::Embedding).vectors).should eq([[0.1], [[0.2]], [[0.3], [0.4]]])
+          original.map(&.as(CrystalLLM::Embedding).crystal_llm_usage_entries.size).should eq([1, 1, 1])
+          input = s3.objects.find! { |key, _| key.ends_with?("input.jsonl") }.last[0].lines.map { |line| JSON.parse(line) }
+          input.map(&.["recordId"]).should eq(%w[cllm-0-0-1-s cllm-1-0-1-a cllm-2-0-2-a cllm-2-1-2-a])
+          JSON.parse(requests.first.body)["modelInvocationType"].should eq("InvokeModel")
+          nil
+        end)
+      end
+
+      it "keeps the parser and the slot count of a cancelled batch" do
+        serve.call("Stopped", none, ->(context : CrystalLLM::Context, _s3 : BedrockSpec::S3, requests : Array(TransportSpec::Request)) do
+          cancelled = CrystalLLM::Providers::Bedrock.new(context.config).cancel_batch(arn)
+
+          cancelled["raw_status"].should eq("Stopped")
+          cancelled["request_count"].should eq(3)
+          cancelled["completed"].should eq(true)
+          cancelled["batch_protocol"].should eq("titan_text_embeddings")
+          requests.first.resource.should end_with("/stop")
+          nil
+        end)
+      end
+
+      it "fails malformed records and raises for an unknown record ID" do
+        records = [output.call("cllm-0-0-2-s", "[0.1]"), output.call("cllm-0-1-2-s", "[0.2]"),
+                   output.call("cllm-1-0-1-s", %(["invalid"])), output.call("cllm-2-0-1-a", "[null]"),
+                   output.call("cllm-3-1-1-s", "[0.1]")]
+        serve.call("Completed", records, ->(context : CrystalLLM::Context, s3 : BedrockSpec::S3, _requests : Array(TransportSpec::Request)) do
+          provider = CrystalLLM::Providers::Bedrock.new(context.config)
+          provider.batch_results(arn, batch_protocol: "titan_text_embeddings")
+            .map { |result| {result.index, result.failure_status} }
+            .should eq([{0, "failed"}, {1, "failed"}, {2, "failed"}, {3, "failed"}])
+
+          s3.objects["crystal-llm-test/batches/test/output/shard.jsonl.out"] = {output.call("unknown-id", "[0.1]"), "application/jsonl"}
+          expect_raises(CrystalLLM::Error, /record ID/) do
+            provider.batch_results(arn, batch_protocol: "titan_text_embeddings")
+          end
+          nil
+        end)
+      end
+
+      it "uses the Titan multimodal text request envelope" do
+        serve.call("Submitted", none, ->(context : CrystalLLM::Context, _s3 : BedrockSpec::S3, _requests : Array(TransportSpec::Request)) do
+          staged = context.embed_later("Ruby", model: "amazon.titan-embed-image-v1", provider: :bedrock, dimensions: 256)
+
+          staged.render.should eq(h(%({"inputText": "Ruby", "embeddingConfig": {"outputEmbeddingLength": 256}})))
+          CrystalLLM::Providers::Bedrock.new(context.config).embedding_batch_protocol("amazon.titan-embed-image-v1")
+            .should_not be_nil
+          nil
+        end)
+      end
+    end
+
+    it "requires a role and a bucket prefix before uploading anything" do
+      config = BedrockSpec.config
+      config.bedrock_batch_s3_uri = "s3://crystal-llm-test/batches"
+      expect_raises(CrystalLLM::ConfigurationError, /role_arn/) do
+        BedrockSpec.provider(config).create_batch([request.call(0, JSON::Any.new("x"))])
+      end
+      config = BedrockSpec.config
+      config.bedrock_batch_role_arn = "arn:aws:iam::123456789012:role/BedrockBatch"
+      expect_raises(CrystalLLM::ConfigurationError, /s3_uri/) do
+        BedrockSpec.provider(config).create_batch([request.call(0, JSON::Any.new("x"))])
       end
     end
 

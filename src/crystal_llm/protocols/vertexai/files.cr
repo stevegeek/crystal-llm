@@ -20,7 +20,8 @@ module CrystalLLM
       # - An upload sends the object's metadata beside its bytes, so
       #   `provider_options` are fields of the Cloud Storage object resource
       #   (`cacheControl`, `metadata`, `storageClass`, ...), where ruby_llm
-      #   passes them to `Bucket#create_file` as its keyword arguments.
+      #   passes them to `Bucket#create_file` as its keyword arguments. None
+      #   replaces the name or the content type, as there.
       # - Uploads go under `crystal_llm_uploads/` (ruby_llm: `ruby_llm_uploads/`).
       class Files < Protocols::Files
         # GCS object names allow spaces and other characters URI() rejects.
@@ -188,7 +189,7 @@ module CrystalLLM
         # A multipart upload: the object resource, then the bytes.
         private def create_object(bucket : String, key : String, body : IO, *, content_type : String,
                                   options : Payload) : Nil
-          resource = Support::Utils.deep_merge(json(name: key, contentType: content_type), options)
+          resource = Support::Utils.deep_merge(options, json(name: key, contentType: content_type))
           boundary = "crystal_llm_#{Random::Secure.hex(16)}"
           data = IO::Memory.new
           data << "--" << boundary << "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
