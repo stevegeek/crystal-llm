@@ -114,6 +114,26 @@ describe CrystalLLM::Providers::VertexAI do
       sent.should eq(["Bearer second", "Bearer refreshed"])
     end
 
+    it "sends each project its own ranking header over a shared connection" do
+      handler = ->(context : HTTP::Server::Context, _request : TransportSpec::Request) do
+        VertexSpec.reply(context, {records: [] of String})
+      end
+      VertexSpec.with_base(handler) do |base, requests|
+        providers = %w[project-a project-b].map do |project|
+          config = VertexSpec.config(base)
+          config.vertexai_project_id = project
+          config.vertexai_ranking_api_base = "#{base}/discovery/v1"
+          VertexSpec.provider(config)
+        end
+
+        providers.each(&.ranking_connection.post("rank", CrystalLLM::Protocol::Payload.new))
+
+        providers[1].ranking_connection.connection.should be(providers[0].ranking_connection.connection)
+        requests.select { |request| VertexSpec.path(request).ends_with?("/rank") }
+          .map(&.headers["X-Goog-User-Project"]).should eq(%w[project-a project-b])
+      end
+    end
+
     it "signs a retried ranking request with the token current when the retry is sent" do
       sent = [] of String
       VertexSpec.with_server(authorizations_across_a_retry(sent), "global") do |provider, requests, base|
@@ -530,6 +550,18 @@ describe CrystalLLM::Providers::VertexAI do
     it "routes everything else through Gemini" do
       provider = bare_provider("global")
       provider.protocol_for(VertexSpec.model("gemini-2.5-flash"), no_request).should eq(provider.protocols["gemini"])
+    end
+  end
+
+  describe "batch pricing" do
+    it "uses half-price inference for Gemini and Claude batches" do
+      %w[gemini-test claude-test].each do |id|
+        model = CrystalLLM::Model.new(json_hash(%({"id": "#{id}", "name": "#{id}", "provider": "vertexai", "pricing":
+          {"text_tokens": {"standard": {"input_per_million": 1, "output_per_million": 5}}}})))
+        tokens = CrystalLLM::Tokens.new(input: 1_000, output: 2_000)
+
+        bare_provider("global").batch_cost(tokens, model: model).total.not_nil!.should be_close(0.0055, 1e-12)
+      end
     end
   end
 

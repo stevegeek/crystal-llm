@@ -36,6 +36,16 @@ describe CrystalLLM::Speech do
       end
     end
 
+    it "works from a context with its own default speech model" do
+      FakeOps.with_server(audio) do |requests|
+        CrystalLLM.config.default_speech_model = "default-speaker"
+        context = CrystalLLM.context { |config| config.default_speech_model = "context-speaker" }
+
+        context.speak("Hello", provider: :fakeops).model.should eq("context-speaker")
+        FakeOps.body(requests.first)["model"].should eq("context-speaker")
+      end
+    end
+
     it "takes the format as a Symbol" do
       FakeOps.with_server(audio) do |requests|
         CrystalLLM.speak("Hello", model: "tts-1", provider: :fakeops, format: :opus).mime_type.should eq("audio/opus")

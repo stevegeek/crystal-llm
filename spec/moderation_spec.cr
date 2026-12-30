@@ -97,6 +97,17 @@ describe CrystalLLM::Moderation do
       end
     end
 
+    it "counts its attachments in the event" do
+      FakeOps.with_server(moderation_reply) do |requests|
+        recorder = FakeOps.record
+        CrystalLLM.moderate("check this", with: [IO::Memory.new("png"), IO::Memory.new("jpg")], model: "moderator-1",
+          provider: :fakeops)
+
+        FakeOps.body(requests.first)["attachments"].as_a.size.should eq(2)
+        recorder.event("moderation.crystal_llm").payload["attachment_count"].should eq(2)
+      end
+    end
+
     it "moderates an image attachment without text" do
       FakeOps.with_server(moderation_reply) do |requests|
         CrystalLLM.moderate(with: IO::Memory.new("png"), model: "moderator-1", provider: :fakeops)

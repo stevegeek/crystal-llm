@@ -109,6 +109,11 @@ describe CrystalLLM::Providers::OpenAI do
   end
 
   describe "#protocol_for" do
+    it "sends audio models to Chat Completions" do
+      provider.protocol_for(OpenAISpec.model("gpt-audio-mini"), request)
+        .should eq(provider.protocols["chat_completions"])
+    end
+
     it "routes search models and their snapshots to Chat Completions" do
       %w[gpt-5-search-api gpt-5-search-api-2025-10-14].each do |id|
         provider.protocol_for(OpenAISpec.model(id), request).should eq(provider.protocols["chat_completions"])
@@ -242,6 +247,16 @@ describe CrystalLLM::Providers::OpenAI do
 
         batch["batch_protocol"].should eq("chat_completions")
         JSON.parse(requests[1].body)["endpoint"].should eq("/v1/chat/completions")
+      end
+    end
+
+    it "sends a Responses payload through the responses protocol, whatever protocol chats are set to" do
+      OpenAISpec.with_server(UPLOADED, FakeLLM.json({id: "batch_1", status: "validating"})) do |provider, requests|
+        provider.config.openai_protocol = "chat_completions"
+        batch = provider.create_batch([batch_request(%({"input": [{"role": "user", "content": "hi"}]}))])
+
+        batch["batch_protocol"].should eq("responses")
+        JSON.parse(requests[1].body)["endpoint"].should eq("/v1/responses")
       end
     end
 
