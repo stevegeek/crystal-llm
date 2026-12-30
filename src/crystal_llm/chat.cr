@@ -2592,12 +2592,9 @@ module CrystalLLM
     end
 
     # :nodoc:
-    def self.compaction_value(value : Model) : JSON::Any
-      Support::JSONValue.any({id: value.id, provider: value.provider})
-    end
-
-    # :nodoc:
     def self.compaction_value(value) : JSON::Any
+      return Support::JSONValue.any({id: value.id, provider: value.provider}) if value.is_a?(Model)
+
       Support::JSONValue.any(value)
     end
 
