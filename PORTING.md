@@ -2272,4 +2272,8 @@ llm_requests.last.options["schema"]
   `awscr-signer` is a dependency any more: the transport runs on the standard
   library and SigV4 is upstream's own implementation.
 - **2.3.0.** Patched forward from 2.2.3, file by file from the diff of the two
-  tags. Every ported file now carries `@ ruby_llm 2.3.0`.
+  tags. Every ported file now carries `@ ruby_llm 2.3.0`. Every upstream
+  example without a same-named one here (1,662) was then checked against the
+  port: 1,077 were covered under another name, 347 were added, and 238 have
+  no counterpart in Crystal (Faraday, Async, threads, Rails, Windows, gems
+  that may be missing, calls that do not compile).
