@@ -486,6 +486,22 @@ describe CrystalLLM::Batch do
       end
     end
 
+    it "keeps the total unknown until all processing ends when results arrive early" do
+      replies = [results(answer(0, input: 1_000_000, output: 0)), batch_state("done"),
+                 results(answer(0, input: 1_000_000, output: 0), answer(1, input: 2_000_000, output: 0))]
+      FakeOps.with_server(replies) do |_requests|
+        FakeOps.register_models("ops-1")
+        batch = picked_up(completed: false, request_count: 2)
+        batch.messages.map(&.nil?).should eq([false, true])
+
+        batch.cost.should be_a(CrystalLLM::Cost)
+        batch.cost.total.should be_nil
+
+        batch.refresh
+        batch.cost.total.should eq(1.5)
+      end
+    end
+
     it "is empty for a batch that collected nothing" do
       FakeOps.with_server(results(failed(0))) do |_requests|
         picked_up(chats: [chat]).cost.total.should be_nil

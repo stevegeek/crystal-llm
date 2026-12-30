@@ -1,7 +1,8 @@
-# ported from spec/ruby_llm/message_spec.rb @ ruby_llm 2.3.0. The examples that parse a
-# provider's response return with the protocols; a spec provider stands in.
+# ported from spec/ruby_llm/message_spec.rb @ ruby_llm 2.3.0. A spec provider
+# stands in for the ones whose answers some examples parse.
 
 require "./spec_helper"
+require "./support/openai_provider"
 
 # A provider whose answer is the text after the last blank line.
 class SpecAnswerProvider < CrystalLLM::Provider
@@ -49,6 +50,27 @@ private def succeeded_entry(model : CrystalLLM::Model, tokens : CrystalLLM::Toke
                             cost : CrystalLLM::Cost? = nil) : CrystalLLM::Accounting::Usage::Entry
   CrystalLLM::Accounting::Usage::Entry.new(operation: :chat, provider: model.provider, model: model.id,
     status: :succeeded, tokens: tokens, cost: cost)
+end
+
+# What OpenAI answers a question with these messages, each with its phase.
+private def ask_openai(*items : {String, String}) : CrystalLLM::Message
+  output = items.to_a.map do |phase, text|
+    {type: "message", id: "msg_#{phase}", role: "assistant", status: "completed", phase: phase,
+     content: [{type: "output_text", text: text, annotations: [] of String}]}
+  end
+  reply = FakeLLM.json({id: "resp_1", object: "response", status: "completed", model: "gpt-5.2", output: output,
+                        usage: {input_tokens: 5, output_tokens: 20, total_tokens: 25}})
+  CrystalLLM::Provider.register :openai, CrystalLLM::Providers::OpenAI
+  OpenAISpec.with_base([reply]) do |base|
+    context = CrystalLLM.context do |config|
+      config.openai_api_key = "test"
+      config.openai_api_base = "#{base}/v1"
+    end
+    return context.chat(model: "gpt-5.2", provider: :openai, assume_model_exists: true)
+      .with_schema(type: "object", properties: {total: {type: "number"}}, required: ["total"], additionalProperties: false)
+      .ask("What is the total?")
+  end
+  raise "unreachable"
 end
 
 private IMAGE_PATH = File.expand_path("fixtures/ruby.png", __DIR__)
@@ -215,6 +237,18 @@ describe CrystalLLM::Message do
         content: "We read the total from the invoice.\n\n{\"total\":12.1}")
 
       round_trip(message).parsed.should eq(JSON.parse(%({"total": 12.1})))
+    end
+
+    it "parses only the final answer of an OpenAI response, and after a JSON round trip" do
+      message = ask_openai({"commentary", "We read the total from the invoice."}, {"final_answer", %({"total":12.1})})
+
+      message.content.should eq("We read the total from the invoice.\n\n{\"total\":12.1}")
+      message.parsed.should eq(JSON.parse(%({"total": 12.1})))
+      round_trip(message).parsed.should eq(JSON.parse(%({"total": 12.1})))
+    end
+
+    it "parses nothing from a turn that is only commentary" do
+      ask_openai({"commentary", "We read the total from the invoice."}).parsed.should be_nil
     end
 
     it "parses the whole content when the provider marked nothing" do

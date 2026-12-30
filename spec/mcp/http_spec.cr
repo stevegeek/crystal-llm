@@ -699,6 +699,18 @@ describe CrystalLLM::MCP::HTTP do
     end
   end
 
+  it "replaces invalid bytes in an event" do
+    HTTPSpec.with_stub do |stub|
+      stub.stub_method("server/discover", result: HTTPSpec.discover_result)
+      stub.stub_method("tools/call", headers: HTTPSpec::EVENTS, body: ->(sent : HTTPSpec::Sent) do
+        %(data: {"jsonrpc":"2.0","id":#{sent.id.to_json},"result":{"text":"caf\xE9 €"}}\n\n)
+      end)
+
+      HTTPSpec.client(stub).request("tools/call", HTTPSpec.params({name: "search"}))
+        .should eq(HTTPSpec.hash({text: "caf\uFFFD €"}))
+    end
+  end
+
   it "goes on with a call when the server refuses the answer to its own request" do
     HTTPSpec.with_stub do |stub|
       stub.stub_method("server/discover", result: HTTPSpec.discover_result)

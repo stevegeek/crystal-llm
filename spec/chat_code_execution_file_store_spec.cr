@@ -6,10 +6,10 @@
 # becomes `run_code(files:)`.
 # A run that a tool timeout stops waits in `Support::Cancellation.pause`,
 # since nothing stops a fiber that sleeps.
-# Not ported: "keeps the report when it cannot read back a file the run
-# changed", which stubs FileStore::Directory#read to raise; a spec cannot
-# subclass FileStore::Directory (the subclass makes the type virtual for
-# every spec built with it), and a file the run wrote is readable.
+# "keeps the report when it cannot read back a file the run changed" stubs
+# FileStore::Directory#read to raise; a spec cannot subclass
+# FileStore::Directory (the subclass makes the type virtual for every spec
+# built with it), so the store is one in memory that loses what it writes.
 
 require "./spec_helper"
 require "./support/code_execution_helpers"
@@ -55,6 +55,22 @@ module ChatCodeExecutionFileStoreSpec
       raise CrystalLLM::FileStoreFullError.new("The files are full.") if path == "out/chart.svg"
 
       super
+    end
+  end
+
+  # A store that gives no digests, as most do not, and loses its files once
+  # told to.
+  class LosingStore < CrystalLLM::FileStore::Memory
+    property? losing = false
+
+    def read(path : String) : String
+      losing? ? raise(CrystalLLM::FileNotFoundError.new("gone")) : super
+    end
+
+    def write(path : String, content : String | IO, content_type : String? = nil) : CrystalLLM::StoredFile
+      file = super
+      CrystalLLM::StoredFile.new(path: file.path, byte_size: file.byte_size, content_type: file.content_type,
+        updated_at: file.updated_at)
     end
   end
 
@@ -298,6 +314,23 @@ describe CrystalLLM::Chat do
       report = CE.report(S.run_code(chat, %w[notes.md keep.txt]))
 
       report["read_again"].should eq("This run changed files you had read: notes.md. Read them before you edit them.")
+    end
+
+    it "keeps the report when it cannot read back a file the run changed" do
+      store = S::LosingStore.new
+      sandbox = FakeSandbox.new(handler: CE.handler do |run|
+        File.write(File.join(run.directory.not_nil!, "notes.md"), "changed")
+        store.losing = true
+        FakeSandbox.result(stdout: "done")
+      end)
+      chat = CE.chat(sandbox).with_code_execution.with_file_store(store)
+      store.write("notes.md", "original")
+      chat.tools["read_file"].call(path: "notes.md")
+
+      report = CE.report(S.run_code(chat))
+
+      report["stdout"].should eq("done")
+      report["read_again"].as_s.should contain("notes.md")
     end
 
     it "says nothing about files the model has not read" do

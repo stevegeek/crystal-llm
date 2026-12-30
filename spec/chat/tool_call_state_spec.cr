@@ -1,6 +1,7 @@
 # ported from spec/ruby_llm/chat/tool_call_state_spec.rb @ ruby_llm 2.3.0
 
 require "../spec_helper"
+require "../support/chat_helpers"
 
 private def call(id : String, name : String = "lookup", namespace : String? = nil) : CrystalLLM::ToolCall
   CrystalLLM::ToolCall.new(id: id, name: name, namespace: namespace)
@@ -125,5 +126,19 @@ describe CrystalLLM::Chat::ToolCallState do
     state.decline_note(call("2")).should be_nil
     state.remembered?(call("9", "other")).should be_false
     state.escalation_spent?(call("2")).should be_false
+  end
+
+  it "keeps a paused call paused on a copy of the chat, independently of the original" do
+    state = CrystalLLM::Chat::ToolCallState.new
+    chat = ChatSpec.chat
+    chat.add_message(role: :assistant, content: "", tool_calls: {"call_1" => call("call_1", "deploy")})
+    chat.tool_call_state = state
+    state.record_input(call("call_1"), json_hash(%({"requests": [{"key": "env", "params": {}, "response": null}]})))
+
+    branch = chat.dup
+    branch.@tool_call_state.record_input(call("call_1"), nil)
+
+    (chat.waiting? && chat.pending_questions.any? { |question| !question.approval? }).should be_true
+    (branch.waiting? && branch.pending_questions.any? { |question| !question.approval? }).should be_false
   end
 end

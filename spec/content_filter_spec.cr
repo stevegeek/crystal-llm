@@ -1,5 +1,6 @@
-# ported from spec/ruby_llm/content_filter_spec.rb @ ruby_llm 2.3.0. The examples that parse provider
-# responses return with the protocols.
+# ported from spec/ruby_llm/content_filter_spec.rb @ ruby_llm 2.3.0.
+# The examples that parse provider responses are in spec/protocols, but for
+# "leaves out what carries no verdict".
 
 require "./spec_helper"
 
@@ -47,6 +48,13 @@ describe CrystalLLM::ContentFilter do
     filter.inspect.should eq(
       %(#<CrystalLLM::ContentFilter source: "prompt", category: "hate", severity: "safe", filtered: false>)
     )
+  end
+
+  it "leaves out what carries no verdict" do
+    body = JSON.parse(%({"content_filters": [{"source_type": "completion", "content_filter_results": {
+      "custom_blocklists": [{"id": "names"}, "names"], "profanity": {"details": []}}}]}))
+
+    CrystalLLM::Protocols::ChatCompletions::ContentFilters.parse_content_filters(body).should be_empty
   end
 
   it "has no verdicts by default, and leaves them out of to_h" do

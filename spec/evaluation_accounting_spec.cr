@@ -3,8 +3,8 @@
 # The task and the reviewer both use "fake-1" on one FakeLLM server (see
 # `EvalSpec.with_reviewer_server`): a task chat reports 9 input and 2
 # output tokens, a review 100 and 20, an embedding 3. The FakeLLM wire
-# format reports input and output tokens only, so the cache and thinking
-# buckets ruby_llm also sums are not checked here. Embeddings come from
+# format reports input and output tokens only, so the example that sums the
+# cache and thinking buckets scripts its replies. Embeddings come from
 # FakeOps ("embed-1", 3 input tokens).
 #
 # "includes child threads and fibers without mixing concurrent evaluations
@@ -39,6 +39,15 @@ class AccountingSpecGreeting < CrystalLLM::Evaluation
 end
 
 class AccountingSpecPlain < AccountingSpecGreeting
+end
+
+class AccountingSpecBuckets < CrystalLLM::Evaluation
+  evaluator model: "scripted-1", provider: :scripted
+  evaluation :correct, "The output greets the user"
+
+  def perform(input)
+    CrystalLLM.chat(model: "scripted-1").ask(input.as_s).content
+  end
 end
 
 class AccountingSpecSetupCalls < AccountingSpecGreeting
@@ -180,6 +189,23 @@ describe CrystalLLM::Evaluation do
       trial.to_h["task_tokens"].should eq(JSON::Any.new(trial.task_tokens.to_h))
       trial.to_h["evaluator_tokens"].should eq(JSON::Any.new(trial.evaluator_tokens.to_h))
     end
+  end
+
+  it "accounts for every repetition and the standard token buckets" do
+    answer = CrystalLLM::Message.new(role: :assistant, content: "Hello", input_tokens: 9, output_tokens: 2,
+      cache_read_tokens: 4, cache_write_tokens: 1)
+    review = CrystalLLM::Message.new(role: :assistant,
+      content: %({"correct": {"verdict": "pass", "reason": "It greets."}}), input_tokens: 90, output_tokens: 20,
+      cache_read_tokens: 12, cache_write_tokens: 3, thinking_tokens: 3)
+    ChatSpec.script(answer, review, answer, review)
+
+    report = AccountingSpecBuckets.run(dataset: accounting_cases, repetitions: 2)
+
+    report.passed?.should be_true
+    report.tokens.to_h.should eq({"input_tokens" => 198, "output_tokens" => 44, "cache_read_tokens" => 32,
+                                  "cache_write_tokens" => 8, "thinking_tokens" => 6})
+    report.first.task_tokens.input.should eq(9)
+    report.first.evaluator_tokens.input.should eq(90)
   end
 
   it "counts calls in setup and teardown even when their results are discarded" do

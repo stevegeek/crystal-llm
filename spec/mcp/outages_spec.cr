@@ -67,6 +67,10 @@ module OutagesSpec
     end
   end
 
+  # The one error CrystalLLM::MCP::Tool has a handler for, below.
+  class HandledError < CrystalLLM::MCP::Error
+  end
+
   def self.unavailable(status : Int32, provider_message : String? = nil) : CrystalLLM::MCP::Error
     CrystalLLM::MCP::Error.new(provider_message ? nil : "linear.internal.example answered HTTP #{status}",
       provider_message: provider_message, provider: "linear.internal.example",
@@ -213,6 +217,12 @@ module OutagesSpec
   end
 end
 
+class CrystalLLM::MCP::Tool
+  rescue_from OutagesSpec::HandledError do
+    "from the MCP tools"
+  end
+end
+
 describe CrystalLLM::MCP::Outages do
   around_each do |example|
     OutagesSpec.around { example.run }
@@ -234,6 +244,15 @@ describe CrystalLLM::MCP::Outages do
       server = OutagesSpec::RescuedLinear.new
 
       OutagesSpec.tool_result(OutagesSpec.unavailable(503), server).should eq("from the server")
+      CrystalLLM::MCP::Outages.down?(server).should be_false
+    end
+
+    it "lets a handler on MCP::Tool win" do
+      server = OutagesSpec::Linear.new
+      failure = OutagesSpec::HandledError.new("linear answered HTTP 503",
+        response: CrystalLLM::Transport::Response.new(status: 503))
+
+      OutagesSpec.tool_result(failure, server).should eq("from the MCP tools")
       CrystalLLM::MCP::Outages.down?(server).should be_false
     end
   end

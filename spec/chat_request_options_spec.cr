@@ -102,6 +102,12 @@ describe CrystalLLM::Chat do
     # Providers on the Responses API take a JSON object mode as
     # {text: {format: {type: 'json_object'}}}; on Chat Completions it's
     # {response_format: {type: 'json_object'}}.
+    it "requires provider options" do
+      chat = ChatSpec.chat
+
+      expect_raises(ArgumentError, "needs options") { chat.with_provider_options }
+    end
+
     it "openai supports response_format param" do
       OpenAISpec.with_base([ChatRequestOptionsSpec.responses_reply(%({"result": 8}))]) do |base, requests|
         chat = ChatRequestOptionsSpec.openai_chat(api_base: "#{base}/v1")

@@ -1,7 +1,34 @@
-# ported from spec/ruby_llm/chunk_spec.rb @ ruby_llm 2.3.0. The example that numbers the chunks
-# of a chat's responses returns with Chat.
+# ported from spec/ruby_llm/chunk_spec.rb @ ruby_llm 2.3.0.
 
 require "./spec_helper"
+require "./support/chat_helpers"
+
+module ChunkSpec
+  class LookupTool < CrystalLLM::Tool
+    description "Looks something up"
+    parameter :query, description: "What to look up"
+
+    def self.tool_name : String
+      "lookup"
+    end
+
+    def execute(query : String)
+      "Found #{query}"
+    end
+  end
+
+  # Streams *chunks*, then answers with *response*.
+  def self.stream(chunks : Array(CrystalLLM::Chunk), response : CrystalLLM::Message) : Proc(ChatSpec::Call, CrystalLLM::Message)
+    Proc(ChatSpec::Call, CrystalLLM::Message).new do |call|
+      chunks.each { |chunk| call.on_chunk.not_nil!.call(chunk) }
+      response
+    end
+  end
+
+  def self.chunk(content : String? = nil, **attributes) : CrystalLLM::Chunk
+    CrystalLLM::Chunk.new(**attributes, role: :assistant, content: content)
+  end
+end
 
 describe CrystalLLM::Chunk do
   it "is a Message" do
@@ -18,6 +45,22 @@ describe CrystalLLM::Chunk do
 
   it "has no index outside a stream" do
     CrystalLLM::Chunk.new(role: :assistant, content: "text").index.should be_nil
+  end
+
+  it "numbers the chunks of each response from 0, starting again after a tool call" do
+    call = CrystalLLM::ToolCall.new(id: "call_1", name: "lookup", arguments: {"query" => JSON::Any.new("blocks")})
+    ChatSpec.script(
+      ChunkSpec.stream([ChunkSpec.chunk, ChunkSpec.chunk(tool_calls: [call])],
+        CrystalLLM::Message.new(role: :assistant, content: "", tool_calls: [call])),
+      ChunkSpec.stream([ChunkSpec.chunk("Ruby "), ChunkSpec.chunk("blocks"), ChunkSpec.chunk],
+        CrystalLLM::Message.new(role: :assistant, content: "Ruby blocks")))
+
+    streamed = [] of {String, Int32?}
+    ChatSpec.scripted_chat.with_tools(ChunkSpec::LookupTool).ask("What are blocks?") do |chunk|
+      streamed << {chunk.content.to_s, chunk.index}
+    end
+
+    streamed.should eq([{"", 0}, {"", 1}, {"Ruby ", 0}, {"blocks", 1}, {"", 2}])
   end
 
   it "takes an index later" do

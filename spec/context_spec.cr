@@ -224,6 +224,20 @@ describe CrystalLLM::Context do
       end
     end
 
+    it "downloads a hosted image and a hosted video through the configuration that generated them" do
+      replies = [FakeLLM.json({images: [{url: "https://cdn.example.test/out.png"}], mime_type: "image/png"}),
+                 FakeLLM.json({id: "video-1", status: "completed"}),
+                 FakeLLM.json({status: "completed"}),
+                 FakeLLM::Reply.new(body: "mp4", content_type: "video/mp4")]
+      FakeOps.with_server(replies) do
+        context = ContextSpec.context
+
+        context.paint("A boat", model: "paint-1", provider: :fakeops).as(CrystalLLM::Image).config
+          .should be(context.config)
+        context.animate("A boat", model: "video-1", provider: :fakeops).config.should be(context.config)
+      end
+    end
+
     it "downloads media whose type is only known then through the configuration of the context" do
       png = String.new(Bytes[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
       handler = ->(http : HTTP::Server::Context, _count : Int32) do

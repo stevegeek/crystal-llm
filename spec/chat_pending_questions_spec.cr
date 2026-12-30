@@ -1,9 +1,7 @@
 # ported from spec/ruby_llm/chat_pending_questions_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm stubs `provider.complete`; these examples script the provider
-# instead. Not ported: "keeps the first decision when two threads answer and decline one
-# approval at once" and "keeps both answers when two threads answer the
-# questions of one call at once", which hold one thread inside a stubbed
-# method (`and_wrap_original`); Crystal has no method stubs. "says no with
+# instead. Threads are fibers, and the two examples that hold one inside a
+# method do so in a Chat subclass and in a reopened Question. "says no with
 # decline alone" checks instances, as Crystal has no `method_defined?`. The
 # `ActionController::Parameters` form is a Hash here, without the field
 # it would not permit (see Question).
@@ -11,7 +9,48 @@
 require "./spec_helper"
 require "./support/chat_helpers"
 
+class CrystalLLM::Question
+  # Runs between reading a call's questions and writing them back.
+  class_property before_answered_input : Proc(Question, Nil)? = nil
+
+  def answered_input(input : Hash(String, JSON::Any), response : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
+    @@before_answered_input.try(&.call(self))
+    previous_def
+  end
+end
+
 module ChatPendingQuestionsSpec
+  # Holds a refusal between finding the approval pending and recording it.
+  class HoldingChat < CrystalLLM::Chat
+    getter paused = Channel(Nil).new(1)
+    getter resume = Channel(Nil).new(1)
+
+    private def refuse(tool_call : CrystalLLM::ToolCall, note : JSON::Any?) : Nil
+      paused.send(nil)
+      resume.receive
+      super
+    end
+  end
+
+  # Runs *first*, and *second* once the first is held, then lets go of it.
+  def self.race(paused : Channel(Nil), resume : Channel(Nil), first : ->, second : ->) : Nil
+    done = Channel(Exception?).new(2)
+    run = ->(work : ->) do
+      spawn do
+        work.call
+        done.send(nil)
+      rescue error
+        done.send(error)
+      end
+    end
+    run.call(first)
+    paused.receive
+    run.call(second)
+    sleep 20.milliseconds
+    resume.send(nil)
+    2.times { done.receive.try { |error| raise error } }
+  end
+
   class_getter runs = [] of String
 
   class IssueRefund < CrystalLLM::Tool
@@ -430,6 +469,41 @@ describe CrystalLLM::Chat do
 
     answered.response.should eq({"action" => "accept", "content" => {"answer" => "window"}})
     declined.response.should eq({"action" => "decline"})
+  end
+
+  it "keeps the first decision when two threads answer and decline one approval at once" do
+    ChatSpec.script
+    chat = ChatPendingQuestionsSpec::HoldingChat.new(model: "scripted-1")
+    ChatPendingQuestionsSpec.ask_for(chat, "issue_refund")
+    declined, approved = Array.new(2) { chat.pending_questions.first }
+
+    ChatPendingQuestionsSpec.race(chat.paused, chat.resume, -> { declined.decline; nil }, -> { approved.answer; nil })
+    chat.complete
+
+    ChatPendingQuestionsSpec.runs.should be_empty
+    [declined, approved].map(&.answered?).should eq([true, false])
+  end
+
+  it "keeps both answers when two threads answer the questions of one call at once" do
+    ChatSpec.script
+    chat = ChatPendingQuestionsSpec.chat
+    ChatPendingQuestionsSpec.ask_two_at_once(chat)
+    environment, region = chat.pending_questions
+    paused = Channel(Nil).new(1)
+    resume = Channel(Nil).new(1)
+    CrystalLLM::Question.before_answered_input = ->(question : CrystalLLM::Question) do
+      if question.id == environment.id
+        paused.send(nil)
+        resume.receive
+      end
+    end
+
+    ChatPendingQuestionsSpec.race(paused, resume, -> { chat.answer(environment, "staging"); nil },
+      -> { chat.answer(region, "eu"); nil })
+
+    chat.pending_questions.should be_empty
+  ensure
+    CrystalLLM::Question.before_answered_input = nil
   end
 
   it "answers one of the questions a call asks at once, and leaves the others waiting" do

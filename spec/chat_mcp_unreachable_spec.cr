@@ -12,13 +12,12 @@
 # `request_timeout` there is (it counts whole seconds), so the server takes
 # longer than that to list its tools. "reports an outage once when chats
 # find it at the same time" lets two fibers find it at once, where ruby_llm
-# stubs `Outages.down?`.
+# stubs `Outages.down?`. ruby_llm shortens `MCP::Outages::BACKOFF`, a
+# constant, and sleeps; here `Outages.pass` moves the clock on.
 #
 # Not ported:
 # - "when the server never answers" (its four examples stub
-#   `MCP::Client::DISCOVERY_TIMEOUT`, a constant), the three "Retry-After"
-#   examples and "tries again after the backoff and offers the tools once
-#   the server is back" (they stub `MCP::Outages::BACKOFF`, a constant).
+#   `MCP::Client::DISCOVERY_TIMEOUT`, a constant).
 # - "still offers the tools when that context uses an adapter that refuses
 #   the address" (there is no `faraday_adapter`).
 # - "keeps the backoff for other contexts when the TLS settings change in
@@ -28,6 +27,13 @@
 require "./spec_helper"
 require "./support/chat_helpers"
 require "./support/mcp_helpers"
+
+module CrystalLLM::MCP::Outages
+  # Brings the end of every backoff *span* closer, as if it had passed.
+  def self.pass(span : Time::Span) : Nil
+    @@lock.synchronize { @@retry_at.transform_values! { |retry_at| retry_at - span } }
+  end
+end
 
 module ChatMCPUnreachableSpec
   @@servers = [] of TCPServer
@@ -169,6 +175,26 @@ module ChatMCPUnreachableSpec
     def tools : Array(CrystalLLM::Tool)
       raise CrystalLLM::ConnectionError.new("down")
     end
+  end
+
+  # The same server, whose tool listing fails until it is back.
+  class RecoveringFixture < Fixture
+    property? back = false
+
+    def tools : Array(CrystalLLM::Tool)
+      back? ? super : raise CrystalLLM::ConnectionError.new("down")
+    end
+  end
+
+  # Whether a server that answers with *status* and *headers* still sits out
+  # once the usual backoff has passed.
+  def self.down_after_backoff?(status : String, headers = {} of String => String) : Bool
+    CrystalLLM::MCP::Outages.clear
+    server = CrystalLLM.mcp(url: answering(status, headers), name: "linear")
+    CrystalLLM::MCP::Outages.tools(server)
+    CrystalLLM::MCP::Outages.down?(server).should be_true
+    CrystalLLM::MCP::Outages.pass((CrystalLLM::MCP::Outages::BACKOFF + 1).seconds)
+    CrystalLLM::MCP::Outages.down?(server)
   end
 
   # A transport that refuses the credentials.
@@ -395,6 +421,26 @@ describe CrystalLLM::Chat do
     HTTP::Client.post(uri, body: "{}").status_code.should eq(503)
   end
 
+  describe "Retry-After" do
+    it "waits as long as a server that limits the rate asks, in seconds" do
+      ChatMCPUnreachableSpec.down_after_backoff?("429 Too Many Requests", {"Retry-After" => "120"}).should be_true
+    end
+
+    it "waits until the date an unavailable server asks for" do
+      retry_at = HTTP.format_time(Time.utc + 120.seconds)
+
+      ChatMCPUnreachableSpec.down_after_backoff?("503 Service Unavailable", {"Retry-After" => retry_at}).should be_true
+    end
+
+    it "waits the usual backoff without one, or with one it cannot read" do
+      passed = HTTP.format_time(Time.utc - 30.seconds)
+
+      ChatMCPUnreachableSpec.down_after_backoff?("503 Service Unavailable").should be_false
+      ChatMCPUnreachableSpec.down_after_backoff?("503 Service Unavailable", {"Retry-After" => "soon"}).should be_false
+      ChatMCPUnreachableSpec.down_after_backoff?("503 Service Unavailable", {"Retry-After" => passed}).should be_false
+    end
+  end
+
   it "answers through the model while one server refuses the connection and another is unavailable" do
     reply = {id: "resp_1", object: "response", status: "completed", model: "gpt-5.4",
              output: [{type: "message", id: "msg_1", status: "completed", role: "assistant",
@@ -414,6 +460,24 @@ describe CrystalLLM::Chat do
 
     answer.content.should eq("Hello")
     (CrystalLLM::MCP::Outages.down?(refused) && CrystalLLM::MCP::Outages.down?(down)).should be_true
+  end
+
+  it "tries again after the backoff and offers the tools once the server is back" do
+    requests = ChatMCPUnreachableSpec.script
+    server = ChatMCPUnreachableSpec::RecoveringFixture.new
+    chat = ChatMCPUnreachableSpec.chat
+    chat.with_mcp(server)
+    chat.ask("Hi")
+    requests.last.tools.should be_empty
+    CrystalLLM::MCP::Outages.pass((CrystalLLM::MCP::Outages::BACKOFF + 1).seconds)
+    server.back = true
+
+    chat.ask("Again")
+
+    requests.last.tools.has_key?("echo").should be_true
+    ChatMCPUnreachableSpec.system_note(requests.last).should be_nil
+  ensure
+    server.try(&.close)
   end
 
   it "keeps the tools a chat already listed when another chat finds the server down" do

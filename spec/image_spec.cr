@@ -186,6 +186,16 @@ describe CrystalLLM::Image do
       end
     end
 
+    it "raises BadRequestError for a reference URL the provider refuses" do
+      reply = FakeLLM.json({error: {message: "Error while downloading https://example.com/missing.png. Upstream status code: 404."}}, status: 400)
+      FakeOps.with_server(reply) do |requests|
+        expect_raises(CrystalLLM::BadRequestError, /404/) do
+          CrystalLLM.paint("turn the logo to green", model: "paint-1", provider: :fakeops, with: "https://example.com/missing.png")
+        end
+        requests.size.should eq(1)
+      end
+    end
+
     it "edits the images passed with: and a mask" do
       FakeOps.with_server(image_reply) do |requests|
         CrystalLLM.paint("turn the logo to green", model: "paint-1", provider: :fakeops,

@@ -9,6 +9,15 @@ class CrystalLLM::Configuration
   option spec_provider_credential_provider : String? = nil
 end
 
+# Stands for a user without a home directory.
+module CrystalLLM::Support::Utils
+  class_property? no_cache_directory = false
+
+  def cache_directory : String?
+    Utils.no_cache_directory? ? nil : previous_def
+  end
+end
+
 describe CrystalLLM::Configuration do
   describe "defaults" do
     it "applies core default values" do
@@ -55,6 +64,14 @@ describe CrystalLLM::Configuration do
       CrystalLLM::Configuration.new.package_cache_dir.should eq(File.join(directory, "packages"))
     end
 
+    it "has no package cache without a cache directory" do
+      CrystalLLM::Support::Utils.no_cache_directory = true
+
+      CrystalLLM::Configuration.new.package_cache_dir.should be_nil
+    ensure
+      CrystalLLM::Support::Utils.no_cache_directory = false
+    end
+
     it "returns code execution files of up to 10 MB" do
       CrystalLLM::Configuration.new.code_execution_max_file_size.should eq(10 * 1024 * 1024)
     end
@@ -98,6 +115,14 @@ describe CrystalLLM::Configuration do
       config.inspect.should_not contain("client.test")
       config.inspect.should contain(%(@default_model="gpt-6.1-sol"))
       config.inspect.should start_with("#<CrystalLLM::Configuration ")
+    end
+
+    it "keeps TLS key material out of inspect" do
+      config = CrystalLLM::Configuration.new
+      config.ssl = {client_key: "PRIVATE-KEY-MATERIAL", ca_file: "/certs/internal-ca.pem"}
+
+      config.inspect.should_not contain("PRIVATE-KEY-MATERIAL")
+      config.ssl.inspect.should_not contain("PRIVATE-KEY-MATERIAL")
     end
 
     it "leaves body logging to the logger level" do

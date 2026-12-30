@@ -1,14 +1,8 @@
 # ported from spec/ruby_llm/chat_tool_attachments_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm calls the private `add_tool_result_message` with each result; here
 # a scripted tool returns the result and the chat saves it, which runs the
-# same method. The OpenAI wire formatting examples render on OpenAI. Not
-# ported (they need providers this spec does not depend on): "renders
-# Anthropic tool_result blocks with text and image", "renders Converse
-# toolResult blocks with text and image", "renders Gemini media parts
-# alongside the function response before Gemini 3", "renders Gemini 3 media
-# inside functionResponse.parts", "raises for tool audio on providers without
-# audio support" (DeepSeek), and "raises for tool PDFs on providers without
-# document support" (xAI).
+# same method.
+# The wire formatting examples render on the providers ruby_llm's do.
 
 require "./spec_helper"
 require "./support/chat_helpers"
@@ -53,11 +47,27 @@ module ChatToolAttachmentsSpec
     ]
   end
 
-  def self.chat_with_tool_attachment(protocol : String? = nil) : CrystalLLM::Chat
+  def self.configure : Nil
     CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
-    CrystalLLM.config.openai_api_key = "test-key"
-    chat = CrystalLLM.chat(model: "gpt-5.6-luna", provider: :openai, protocol: protocol).with_tools(DriveSearch)
-    chat.messages = messages_with_tool_attachment
+    CrystalLLM::Provider.register(:anthropic, CrystalLLM::Providers::Anthropic)
+    CrystalLLM::Provider.register(:bedrock, CrystalLLM::Providers::Bedrock)
+    CrystalLLM::Provider.register(:gemini, CrystalLLM::Providers::Gemini)
+    CrystalLLM::Provider.register(:deepseek, CrystalLLM::Providers::DeepSeek)
+    CrystalLLM::Provider.register(:xai, CrystalLLM::Providers::XAI)
+    CrystalLLM.configure do |config|
+      config.openai_api_key = config.anthropic_api_key = config.gemini_api_key = "test-key"
+      config.deepseek_api_key = config.xai_api_key = "test-key"
+      config.bedrock_api_key = "test-key"
+      config.bedrock_secret_key = "test-secret"
+      config.bedrock_region = "us-west-2"
+    end
+  end
+
+  def self.chat_with_tool_attachment(model : String = "gpt-5.6-luna", provider : String = "openai", *,
+                                     protocol : String? = nil, attachment : String = IMAGE_PATH) : CrystalLLM::Chat
+    configure
+    chat = CrystalLLM.chat(model: model, provider: provider, protocol: protocol).with_tools(DriveSearch)
+    chat.messages = messages_with_tool_attachment(attachment)
     chat
   end
 end
@@ -117,6 +127,52 @@ describe CrystalLLM::Chat do
   end
 
   describe "wire formatting" do
+    it "renders Anthropic tool_result blocks with text and image" do
+      chat = ChatToolAttachmentsSpec.chat_with_tool_attachment("claude-haiku-4-5", "anthropic")
+
+      tool_result = chat.render["messages"].as_a.last["content"][0]
+      tool_result["type"].should eq("tool_result")
+      tool_result["content"].as_a.map(&.["type"]).should eq(%w[text image])
+    end
+
+    it "renders Converse toolResult blocks with text and image" do
+      chat = ChatToolAttachmentsSpec.chat_with_tool_attachment("claude-haiku-4-5", "bedrock", protocol: "converse")
+
+      tool_result = chat.render["messages"].as_a.last["content"][0]["toolResult"]
+      tool_result["content"].as_a.first.should eq(JSON.parse(%({"text": "Found it"})))
+      tool_result["content"].as_a.last.as_h.has_key?("image").should be_true
+    end
+
+    it "renders Gemini media parts alongside the function response before Gemini 3" do
+      chat = ChatToolAttachmentsSpec.chat_with_tool_attachment("gemini-2.5-flash", "gemini")
+
+      parts = chat.render["contents"].as_a.last["parts"].as_a
+      parts.first.as_h.has_key?("functionResponse").should be_true
+      parts.last.as_h.has_key?("inline_data").should be_true
+    end
+
+    it "renders Gemini 3 media inside functionResponse.parts" do
+      chat = ChatToolAttachmentsSpec.chat_with_tool_attachment("gemini-3-flash-preview", "gemini")
+
+      parts = chat.render["contents"].as_a.last["parts"].as_a
+      parts.size.should eq(1)
+      parts.first["functionResponse"]["parts"][0].as_h.has_key?("inline_data").should be_true
+    end
+
+    it "raises for tool audio on providers without audio support" do
+      chat = ChatToolAttachmentsSpec.chat_with_tool_attachment("deepseek-v4-flash", "deepseek",
+        attachment: File.expand_path("fixtures/ruby.wav", __DIR__))
+
+      expect_raises(CrystalLLM::UnsupportedAttachmentError) { chat.render }
+    end
+
+    it "raises for tool PDFs on providers without document support" do
+      chat = ChatToolAttachmentsSpec.chat_with_tool_attachment("grok-4-1-fast-non-reasoning", "xai",
+        protocol: "chat_completions", attachment: File.expand_path("fixtures/sample.pdf", __DIR__))
+
+      expect_raises(CrystalLLM::UnsupportedAttachmentError) { chat.render }
+    end
+
     it "splices a user item after Responses API tool results" do
       chat = ChatToolAttachmentsSpec.chat_with_tool_attachment
 
@@ -128,7 +184,7 @@ describe CrystalLLM::Chat do
     end
 
     it "splices a user message after Chat Completions tool results" do
-      chat = ChatToolAttachmentsSpec.chat_with_tool_attachment("chat_completions")
+      chat = ChatToolAttachmentsSpec.chat_with_tool_attachment(protocol: "chat_completions")
 
       messages = chat.render["messages"].as_a
       index = messages.index!(&.["role"].==("tool"))
@@ -141,7 +197,7 @@ describe CrystalLLM::Chat do
 
     it "keeps parallel Chat Completions tool results consecutive" do
       second_call = CrystalLLM::ToolCall.new(id: "call_2", name: "drive_search")
-      chat = ChatToolAttachmentsSpec.chat_with_tool_attachment("chat_completions")
+      chat = ChatToolAttachmentsSpec.chat_with_tool_attachment(protocol: "chat_completions")
       chat.messages[1] = CrystalLLM::Message.new(role: :assistant, content: nil,
         tool_calls: [ChatToolAttachmentsSpec.tool_call, second_call])
       chat.messages << CrystalLLM::Message.new(role: :tool, content: "Found it too", tool_call_id: "call_2")

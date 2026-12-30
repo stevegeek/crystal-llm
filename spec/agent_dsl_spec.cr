@@ -24,9 +24,8 @@
 # `code_execution` needs CodeExecution), "rejects a context object combined
 # with a configuration block" (does not compile), the `have_received`
 # halves of "does not build runtime context for static or missing
-# contexts" (the rest is ported), and "does not rebind a chat already
-# built with the resolved context" (both stub methods on objects at run
-# time), and "falls back to a generic directory for anonymous agents"
+# contexts" (the rest is ported: it stubs methods on objects at run time),
+# and "falls back to a generic directory for anonymous agents"
 # (every Crystal class has a name).
 
 require "./spec_helper"
@@ -414,6 +413,18 @@ private module Support
   end
 end
 
+# Counts the contexts chats are moved to.
+module AgentDSLSpec
+  class_property rebinds = 0
+end
+
+class CrystalLLM::Chat
+  def with_context(context : CrystalLLM::Context?) : self
+    AgentDSLSpec.rebinds += 1
+    previous_def
+  end
+end
+
 describe CrystalLLM::Agent do
   before_each { AgentDSLSpec.configure }
 
@@ -514,6 +525,18 @@ describe CrystalLLM::Agent do
 
       agent.context.should be(context)
       agent.chat.provider.config.request_timeout.should eq(42)
+    end
+
+    it "does not rebind a chat already built with the resolved context" do
+      context = CrystalLLM.context { |config| config.request_timeout = 42 }
+      agent = AgentDSLSpec::BoundContextAgent
+      agent.context(context)
+      AgentDSLSpec.rebinds = 0
+
+      agent.chat.context.should be(context)
+      agent.new.chat.context.should be(context)
+
+      AgentDSLSpec.rebinds.should eq(0)
     end
 
     it "builds an isolated context from a configuration block" do

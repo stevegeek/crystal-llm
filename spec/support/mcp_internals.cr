@@ -48,9 +48,15 @@ class CrystalLLM::MCP::Listener
   # What a listener does instead of waiting before it listens again.
   property spec_pause : Proc(Exception?, Nil)?
 
+  # Receives the seconds it would wait; it then waits none.
+  property spec_wait : Proc(Float64, Nil)?
+
   private def pause(seconds : Float64, ending : Exception?) : Nil
     if stub = @spec_pause
       stub.call(ending)
+    elsif wait = @spec_wait
+      wait.call(seconds)
+      previous_def(0.0, ending)
     else
       previous_def(seconds, ending)
     end

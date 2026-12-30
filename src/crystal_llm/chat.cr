@@ -1803,6 +1803,8 @@ module CrystalLLM
 
     # :ditto:
     def with_provider_options(**provider_options) : self
+      raise ArgumentError.new("with_provider_options needs options, or nil to clear them") if provider_options.empty?
+
       with_provider_options(provider_options)
     end
 
@@ -1882,6 +1884,16 @@ module CrystalLLM
     # :ditto:
     def with_schema(schema, *, validate = nil, retries : Int = 1) : self
       with_schema(schema.to_json_schema, validate: validate, retries: retries)
+    end
+
+    # Sets a JSON Schema written as keywords. Without any, it removes the
+    # schema.
+    #
+    #     chat.with_schema(type: "object", properties: {name: {type: "string"}})
+    def with_schema(*, validate = nil, retries : Int = 1, **json_schema) : self
+      return with_schema(nil, validate: validate, retries: retries) if json_schema.empty?
+
+      with_schema(json_schema, validate: validate, retries: retries)
     end
 
     # Registers a callback that runs before each assistant response or tool

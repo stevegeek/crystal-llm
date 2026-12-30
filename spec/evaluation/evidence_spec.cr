@@ -1,9 +1,6 @@
 # ported from spec/ruby_llm/evaluation/evidence_spec.rb @ ruby_llm 2.3.0
 #
 # Not ported:
-# - "lists every question the chat waits on, not only approvals": it stubs
-#   `chat.pending_questions` with `allow(...).to receive`, which Crystal
-#   cannot do to a Chat.
 # - The half of "snapshots text and evidence before the returned chat
 #   changes" that rewrites a message's content in place: Crystal Strings
 #   are immutable. The half that adds a message later is ported.
@@ -78,6 +75,16 @@ class EvidenceSpecLookup < CrystalLLM::Tool
 
   def execute
     raise "This tool must not run while collecting evidence"
+  end
+end
+
+class EvidenceSpecAsking < CrystalLLM::Tool
+  def self.tool_name : String
+    "find_order"
+  end
+
+  def execute
+    ask("Which order?")
   end
 end
 
@@ -272,6 +279,17 @@ describe CrystalLLM::Evaluation::Evidence do
     result.data["pending_questions"].should eq(JSON.parse(%(["call-1"])))
     result.data["messages"].as_a.last["role"].should eq("assistant")
     result.data["messages"].as_a.none? { |message| message["role"] == "tool" }.should be_true
+  end
+
+  it "lists every question the chat waits on, not only approvals" do
+    call = CrystalLLM::ToolCall.new(id: "call-1", name: "find_order")
+    ChatSpec.script(CrystalLLM::Message.new(role: :assistant, content: "", tool_calls: [call]))
+    chat = ChatSpec.scripted_chat.with_tools(EvidenceSpecAsking)
+    chat.ask("Refund my order")
+    asked = chat.pending_questions
+    asked.map(&.approval?).should eq([false])
+
+    evidence(chat).data["pending_questions"].should eq(JSON.parse(asked.map(&.id).to_json))
   end
 
   it "keeps transcripts of nested agents distinct" do

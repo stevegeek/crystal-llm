@@ -519,6 +519,53 @@ describe CrystalLLM::Transport::Connection do
       end
     end
 
+    it "refuses a redirect from HTTPS to plain HTTP" do
+      certificate = File.expand_path("../fixtures/transport/localhost.crt", __DIR__)
+      context = OpenSSL::SSL::Context::Server.new
+      context.certificate_chain = certificate
+      context.private_key = certificate.sub(/crt\z/, "key")
+      server = HTTP::Server.new do |exchange|
+        exchange.response.status_code = 302
+        exchange.response.headers["Location"] = "http://127.0.0.1/logo.png"
+      end
+      address = server.bind_tls("127.0.0.1", 0, context)
+      spawn { server.listen }
+      Fiber.yield
+      begin
+        config = CrystalLLM::Configuration.new
+        config.ssl = {verify: false}
+        expect_raises(CrystalLLM::Error, "Download from 127.0.0.1 redirected to an unsafe http URL") do
+          Connection.download("https://127.0.0.1:#{address.port}/logo.png", config)
+        end
+      ensure
+        server.close
+      end
+    end
+
+    it "raises for a redirect to a location that is not a URL" do
+      handler = ->(context : HTTP::Server::Context, _count : Int32) do
+        context.response.status_code = 302
+        context.response.headers["Location"] = "http://[cdn.example.com/logo.png"
+      end
+      TransportSpec.with_server(handler) do |base, _requests|
+        expect_raises(CrystalLLM::Error, "Download from 127.0.0.1 redirected to an invalid URL") do
+          Connection.download("#{base}/logo.png")
+        end
+      end
+    end
+
+    it "raises for a redirect that names no location" do
+      handler = ->(context : HTTP::Server::Context, _count : Int32) do
+        context.response.status_code = 302
+        context.response.print("<html>Moved</html>")
+      end
+      TransportSpec.with_server(handler) do |base, _requests|
+        expect_raises(CrystalLLM::Error, "Download from 127.0.0.1 failed with status 302") do
+          Connection.download("#{base}/logo.png")
+        end
+      end
+    end
+
     it "raises for a download the server refuses" do
       handler = ->(context : HTTP::Server::Context, _count : Int32) { context.response.status_code = 403 }
       TransportSpec.with_server(handler) do |base, _requests|

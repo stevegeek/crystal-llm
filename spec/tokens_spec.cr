@@ -63,6 +63,8 @@ describe CrystalLLM::Tokens do
     it "is nil when no tool ran" do
       CrystalLLM::Tokens.new(server_tool_use: {"web_search_requests" => 0}).server_tool_use.should be_nil
       CrystalLLM::Tokens.new(input: 10).server_tool_use.should be_nil
+      CrystalLLM::Tokens.new(server_tool_use: {} of String => Int32, cache_write_by_ttl: {} of String => Int32)
+        .server_tool_use.should be_nil
     end
   end
 

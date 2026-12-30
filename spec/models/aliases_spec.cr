@@ -2,6 +2,24 @@
 
 require "../spec_helper"
 
+class CrystalLLM::Models::Aliases
+  class_property spec_loads = 0
+  class_property? spec_slow = false
+
+  def self.spec_forget : Nil
+    @@aliases = nil
+  end
+
+  # Lets other fibers run while it loads.
+  def self.load_aliases : Hash(String, Hash(String, String))
+    return previous_def unless spec_slow?
+
+    self.spec_loads += 1
+    sleep 0.05.seconds
+    previous_def
+  end
+end
+
 describe CrystalLLM::Models::Aliases do
   aliases = CrystalLLM::Models::Aliases
 
@@ -13,6 +31,19 @@ describe CrystalLLM::Models::Aliases do
   it "loads the aliases once" do
     aliases.aliases.should be(aliases.aliases)
     aliases.reload.should_not be(nil)
+  end
+
+  it "loads the aliases once when fibers ask for them together" do
+    aliases.spec_loads = 0
+    aliases.spec_slow = true
+    aliases.spec_forget
+    results = Channel(Hash(String, Hash(String, String))).new(8)
+    8.times { spawn { results.send(aliases.aliases) } }
+
+    Array.new(8) { results.receive.object_id }.uniq!.size.should eq(1)
+    aliases.spec_loads.should eq(1)
+  ensure
+    aliases.spec_slow = false
   end
 
   it "resolves an alias to the provider's own id" do

@@ -1,17 +1,12 @@
 # ported from spec/ruby_llm/file_store/directory_spec.rb @ ruby_llm 2.3.0
-# Each example gets a temporary folder, removed afterwards. Not ported,
-# because each stubs a method of Ruby's File, Find, or SecureRandom to change
-# the folder at an exact moment, which Crystal cannot do:
-# - "never writes through a link at its temporary name" (the temporary file
-#   is opened with O_CREAT | O_EXCL, which refuses a link there);
-# - "writes through a hidden temporary file, which listings never show";
-# - the four examples of "when the folder changes while it is listed";
-# - "uses the file name without opening files whose type is known";
-# - "sniffs unknown types without reading the whole file into a string";
-# - "does not sniff a file replaced by a symbolic link before opening it";
-# - "does not wait on a file replaced by a named pipe before opening it";
-# - the three examples of File::NONBLOCK and File::NOFOLLOW as Windows has
-#   them (the store always opens with O_NOFOLLOW and O_NONBLOCK).
+# Each example gets a temporary folder, removed afterwards. Where ruby_llm
+# stubs a method of File to change the folder at an exact moment, the spec
+# reopens Directory to run a hook before it visits or opens a path. Not
+# ported: the two examples of File::NONBLOCK and of a link that is opened
+# although File::NOFOLLOW is given, as on Windows (the store always opens with
+# O_NOFOLLOW and O_NONBLOCK). "leaves out a hidden folder that vanishes and
+# comes back" removes the folder before the walk reaches it. The files of
+# "sniffs unknown types without reading the whole file" is too large to read.
 # "keeps listing other files when an unknown file cannot be opened" makes
 # the file unreadable with chmod where ruby_llm stubs File.open.
 # "writes binary content whatever the default encoding" has no counterpart:
@@ -19,6 +14,55 @@
 
 require "../spec_helper"
 require "../support/file_store_contract"
+
+class CrystalLLM::FileStore::Directory
+  class_property before_visit : Proc(String, Nil)? = nil
+  class_property before_open : Proc(String, Nil)? = nil
+
+  private def visit(path : String, files : Array(StoredFile)) : Nil
+    @@before_visit.try(&.call(path))
+    previous_def
+  end
+
+  private def open(full : String, flags : Int32, & : IO::FileDescriptor -> T) : T forall T
+    @@before_open.try(&.call(full))
+    previous_def(full, flags) { |io| yield io }
+  end
+end
+
+# An IO that runs a block when it is read.
+private class WatchedIO < IO
+  def initialize(content : String, &@on_read : ->)
+    @content = IO::Memory.new(content)
+  end
+
+  def read(slice : Bytes) : Int32
+    @on_read.call
+    @content.read(slice)
+  end
+
+  def write(slice : Bytes) : Nil
+    raise IO::Error.new("read only")
+  end
+end
+
+# Runs *change* once, just before the store looks at *path*.
+private def change_before_visit(path : String, &change : ->) : Nil
+  changed = false
+  CrystalLLM::FileStore::Directory.before_visit = ->(visited : String) do
+    unless changed || visited != path
+      changed = true
+      change.call
+    end
+    nil
+  end
+end
+
+private def change_before_open(path : String, &change : ->) : Nil
+  CrystalLLM::FileStore::Directory.before_open = ->(opened : String) { change.call if opened == path; nil }
+end
+
+private PNG_PATH = File.join(__DIR__, "../fixtures/ruby.png")
 
 private def with_store(& : CrystalLLM::FileStore::Directory, String ->) : Nil
   FileStoreSpec.with_tempdir do |root|
@@ -35,6 +79,11 @@ private def contract_store : CrystalLLM::FileStore::Directory
 end
 
 describe CrystalLLM::FileStore::Directory do
+  after_each do
+    CrystalLLM::FileStore::Directory.before_visit = nil
+    CrystalLLM::FileStore::Directory.before_open = nil
+  end
+
   it_behaves_like_a_file_store { contract_store }
   it_behaves_like_a_file_store_that_writes_under_its_lock { contract_store }
   it_behaves_like_a_file_store_that_streams_what_it_writes { contract_store }
@@ -65,6 +114,45 @@ describe CrystalLLM::FileStore::Directory do
     end
   end
 
+  it "never writes through a link at its temporary name" do
+    with_store do |store, root|
+      outside = File.tempfile("crystal_llm-outside", &.print("safe"))
+      linked = false
+      CrystalLLM::FileStore::Directory.before_open = ->(path : String) do
+        if path.ends_with?(".tmp")
+          File.symlink(outside.path, path)
+          linked = true
+        end
+        nil
+      end
+
+      expect_raises(File::AlreadyExistsError) { store.write("plan.md", "x") }
+      linked.should be_true
+      File.read(outside.path).should eq("safe")
+      Dir.children(root).should be_empty
+    ensure
+      outside.try(&.delete)
+    end
+  end
+
+  it "writes through a hidden temporary file, which listings never show" do
+    with_store do |store, root|
+      names = [] of String
+      listed = [] of String
+      content = WatchedIO.new("x") do
+        names = Dir.children(File.join(root, "notes"))
+        listed = store.list.map(&.path)
+      end
+
+      store.write("notes/plan.md", content)
+
+      names.size.should eq(1)
+      names.first.should match(/\A\.[0-9a-f]{32}\.tmp\z/)
+      listed.should be_empty
+      store.read("notes/plan.md").should eq("x")
+    end
+  end
+
   it "writes the longest name a filesystem allows" do
     with_store do |store, _root|
       name = "a" * 255
@@ -82,6 +170,117 @@ describe CrystalLLM::FileStore::Directory do
 
       store.list.map(&.path).should eq(["in/a.txt"])
       store.list("in/a.txt").map(&.path).should eq(["in/a.txt"])
+    end
+  end
+
+  describe "when the folder changes while it is listed" do
+    it "lists the other files when one is deleted" do
+      with_store do |store, root|
+        %w[a.txt b.txt c.txt].each { |name| store.write(name, name) }
+        change_before_visit(File.join(root, "b.txt")) { File.delete(File.join(root, "b.txt")) }
+
+        store.list.map(&.path).should eq(%w[a.txt c.txt])
+      end
+    end
+
+    it "lists the other files when a write moves its temporary file into place" do
+      with_store do |store, root|
+        %w[a.txt c.txt].each { |name| store.write(name, name) }
+        temporary = File.join(root, ".b.txt.tmp")
+        File.write(temporary, "b")
+        change_before_visit(temporary) { File.rename(temporary, File.join(root, "b.txt")) }
+
+        paths = store.list.map(&.path)
+        paths.should contain("a.txt")
+        paths.should contain("c.txt")
+      end
+    end
+
+    it "lists the other files when a folder is replaced by a file" do
+      with_store do |store, root|
+        %w[a.txt notes/plan.md].each { |name| store.write(name, name) }
+        change_before_visit(File.join(root, "notes/plan.md")) do
+          FileUtils.rm_r(File.join(root, "notes"))
+          File.write(File.join(root, "notes"), "now a file")
+        end
+
+        store.list.map(&.path).should eq(["a.txt"])
+      end
+    end
+
+    it "leaves out a hidden folder that vanishes and comes back" do
+      with_store do |store, root|
+        store.write("a.txt", "a")
+        Dir.mkdir(File.join(root, ".cache"))
+        File.write(File.join(root, ".cache/data.txt"), "cached")
+        change_before_visit(File.join(root, ".cache")) { FileUtils.rm_r(File.join(root, ".cache")) }
+
+        store.list.map(&.path).should eq(["a.txt"])
+      end
+    end
+  end
+
+  it "uses the file name without opening files whose type is known" do
+    with_store do |store, _root|
+      store.write("notes.txt", "notes")
+      opened = [] of String
+      CrystalLLM::FileStore::Directory.before_open = ->(path : String) { opened << path; nil }
+
+      store.find("notes.txt").content_type.should eq("text/plain")
+      store.list.first.content_type.should eq("text/plain")
+      opened.should be_empty
+    end
+  end
+
+  it "sniffs unknown types without reading the whole file" do
+    with_store do |store, root|
+      File.copy(PNG_PATH, File.join(root, "logo"))
+      File.open(File.join(root, "logo"), "r+", &.truncate(64_i64 * 1024 ** 3))
+
+      store.find("logo").content_type.should eq("image/png")
+    end
+  end
+
+  it "never reads a file replaced by a symbolic link as it opens" do
+    with_store do |store, root|
+      outside = File.tempfile("crystal_llm-outside", &.print("secret"))
+      full = File.join(root, "notes.txt")
+      File.write(full, "notes")
+      change_before_open(full) do
+        File.delete(full)
+        File.symlink(outside.path, full)
+      end
+
+      expect_raises(CrystalLLM::FileNotFoundError) { store.read("notes.txt") }
+    ensure
+      outside.try(&.delete)
+    end
+  end
+
+  it "does not sniff a file replaced by a symbolic link before opening it" do
+    with_store do |store, root|
+      store.write("logo", "data")
+      full = File.join(root, "logo")
+      change_before_open(full) do
+        File.delete(full)
+        File.symlink(File.expand_path(PNG_PATH), full)
+      end
+
+      store.find("logo").content_type.should eq("application/octet-stream")
+    end
+  end
+
+  it "does not wait on a file replaced by a named pipe before opening it" do
+    pending!("mkfifo is not installed") unless Process.find_executable("mkfifo")
+    with_store do |store, root|
+      store.write("pipe", "data")
+      full = File.join(root, "pipe")
+      change_before_open(full) do
+        File.delete(full)
+        Process.run("mkfifo", [full]).success?.should be_true
+      end
+
+      store.find("pipe").content_type.should eq("application/octet-stream")
     end
   end
 
