@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat/tool_concurrency_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat/tool_concurrency_spec.rb @ ruby_llm 2.3.0
 
 require "../spec_helper"
 
@@ -260,6 +260,17 @@ describe CrystalLLM::Chat::ToolConcurrency do
     end
     error.should be(failure)
     finished.sort.should eq(%w[first second])
+  end
+
+  it "reports every result before raising the first callback failure" do
+    reported = [] of {String, String}
+    on_result = ->(call : CrystalLLM::ToolCall, value : String) do
+      reported << {call.name, value}
+      raise "callback #{reported.size} failed"
+    end
+
+    expect_raises(Exception, "callback 1 failed") { run(tool_calls, on_result: on_result) { "ok" } }
+    reported.sort.should eq([{"first", "ok"}, {"second", "ok"}])
   end
 
   it "waits for remaining workers when a result callback fails" do

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_unfinished_history_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_unfinished_history_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm stubs `complete` on an OpenAI chat; these examples script the
 # provider instead, and render on OpenAI where the payload matters.
 

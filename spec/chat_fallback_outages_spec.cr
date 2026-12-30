@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_fallback_outages_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_fallback_outages_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm stubs OpenAI and Anthropic over HTTP; here every model is the fake
 # provider's, on one local server that answers each model from its own list:
 # the primary is "fake-1", the stand-in "fake-2", and the second stand-in

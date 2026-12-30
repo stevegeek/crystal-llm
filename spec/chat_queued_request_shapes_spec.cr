@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_queued_request_shapes_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_queued_request_shapes_spec.rb @ ruby_llm 2.3.0.
 # The example runs on ruby_llm's eight wire formats, on the fake provider, and
 # on OpenAI's Chat Completions, each against a local server.
 

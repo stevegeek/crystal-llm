@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_tool_search_model_switch_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_tool_search_model_switch_spec.rb @ ruby_llm 2.3.0
 
 require "./spec_helper"
 require "./support/chat_helpers"
@@ -114,7 +114,7 @@ describe CrystalLLM::Chat do
       raw = [ChatToolSearchModelSwitchSpec::THINKING] + ChatToolSearchModelSwitchSpec::ANTHROPIC_SEARCH +
             [ChatToolSearchModelSwitchSpec::TOOL_USE]
 
-      ChatToolSearchModelSwitchSpec.types(ChatToolSearchModelSwitchSpec.replayed_turn("claude-sonnet-4-5", raw))
+      ChatToolSearchModelSwitchSpec.types(ChatToolSearchModelSwitchSpec.replayed_turn("claude-sonnet-4-6", raw))
         .should eq(%w[server_tool_use tool_search_tool_result tool_use])
     end
 
@@ -130,7 +130,7 @@ describe CrystalLLM::Chat do
       web_search = %({"type": "server_tool_use", "id": "srvtoolu_2", "name": "web_search", "input": {}})
       raw = [web_search] + ChatToolSearchModelSwitchSpec::ANTHROPIC_SEARCH + [ChatToolSearchModelSwitchSpec::TOOL_USE]
 
-      ChatToolSearchModelSwitchSpec.types(ChatToolSearchModelSwitchSpec.replayed_turn("claude-sonnet-4-5", raw))
+      ChatToolSearchModelSwitchSpec.types(ChatToolSearchModelSwitchSpec.replayed_turn("claude-sonnet-4-6", raw))
         .should eq(%w[tool_use])
     end
   end

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_cancellation_fibers_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_cancellation_fibers_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm's tools start a child Fiber or an Async task, which inherit
 # the fiber storage, and another thread cancels the chat. Here the tools spawn
 # a child fiber that carries the storage across with

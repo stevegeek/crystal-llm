@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_file_store_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_file_store_spec.rb @ ruby_llm 2.3.0
 # ruby_llm chats on OpenAI and Anthropic and stubs `provider.complete`.
 # Here a chat that needs answers runs on the scripted provider
 # (`ChatSpec.script`), one whose provider cannot take an Office document
@@ -347,6 +347,29 @@ describe CrystalLLM::Chat do
   end
 
   describe "attachments" do
+    it "keeps both same-name attachments when chat copies render concurrently" do
+      ChatSpec.script
+      chat = ChatSpec.scripted_chat.with_file_store
+      store = chat.file_store.not_nil!
+      copy = chat.dup
+      {chat => "first", copy => "second"}.each do |branch, content|
+        attachment = CrystalLLM::Attachment.new(IO::Memory.new(content), filename: "report.txt")
+        branch.ask_later("Read the report", with: attachment)
+      end
+
+      rendered = Channel(Nil).new
+      [chat, copy].each do |branch|
+        spawn do
+          branch.render
+          rendered.send(nil)
+        end
+      end
+      2.times { rendered.receive }
+
+      store.list.map(&.path).sort!.should eq(%w[report-2.txt report.txt])
+      store.list.map { |file| store.read(file.path) }.sort!.should eq(%w[first second])
+    end
+
     it "keeps every attachment and shows the latest question its own in full" do
       chat = S.chat.with_file_store
       chat.add_message(role: :user, content: "What is this?", attachments: [S::IMAGE])
@@ -761,6 +784,20 @@ describe CrystalLLM::Chat do
 
       spilled.spilled_path.should eq("results/search_drive-call1.json")
       whole.spilled_path.should be_nil
+    end
+
+    it "keeps a long error an error, with its start and the file holding all of it" do
+      chat = spilling_chat.call.with_file_store(inline_limit: 10)
+
+      spilled = chat.chat_file_store_spec_tool_result(tool_call,
+        CrystalLLM::Tool.result({"error" => "e" * 3_000, "status" => 500}))
+
+      message = spilled.tool_error_message.to_s
+      message.should start_with("e" * 2_000)
+      message.should contain("[This result has ")
+      message.should_not contain("e" * 2_001)
+      spilled.spilled_path.should eq("results/search_drive-call1.json")
+      JSON.parse(chat.file_store.not_nil!.read(spilled.spilled_path.to_s))["status"].should eq(500)
     end
 
     it "names no file for a message the chat did not spill" do

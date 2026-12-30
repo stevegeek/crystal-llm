@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_tools_spec.rb @ ruby_llm 2.2.3. Each live
+# ported from spec/ruby_llm/chat_tools_spec.rb @ ruby_llm 2.3.0. Each live
 # example that iterates over providers is one example against the fake
 # provider's server, which answers with the tool calls a model would make;
 # ruby_llm's stubs of `provider.complete` script the provider instead, and

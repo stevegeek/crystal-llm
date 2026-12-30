@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/tool_ask_spec.rb @ ruby_llm 2.2.3: the examples
+# ported from spec/ruby_llm/tool_ask_spec.rb @ ruby_llm 2.3.0: the examples
 # that need no chat, and the Tool-level forms of those that ask through one.
 # ruby_llm specifies Tool#ask through a chat; spec/chat_tool_ask_spec.cr has
 # those examples as upstream runs them. Here `ToolRunner` runs, pauses, and

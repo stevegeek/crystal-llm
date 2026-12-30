@@ -1,5 +1,6 @@
-# ported from spec/ruby_llm/chat_count_tokens_spec.rb @ ruby_llm 2.2.3
-# The live contexts (OpenAI, Moonshot, Anthropic, Gemini, Vertex AI) ask
+# ported from spec/ruby_llm/chat_count_tokens_spec.rb @ ruby_llm 2.3.0
+# The live contexts (OpenAI, Moonshot, Anthropic, Gemini, Vertex AI,
+# Hetzner) ask
 # the same of every provider, so their examples run once against a
 # counting provider on the fake wire format, whose local server answers
 # one token per four bytes of the request it received. "with a provider
@@ -86,6 +87,18 @@ describe CrystalLLM::Chat do
         count.should be > 0
         chat.messages.should be_empty
         requests.first.resource.should eq("/v1/count_tokens")
+      end
+    end
+
+    it "raises what the provider answers for a model it cannot count for" do
+      handler = ->(context : HTTP::Server::Context, _count : Int32) do
+        TransportSpec.json(context, 404, %({"error": {"message": "route not found"}}))
+      end
+      TransportSpec.with_server(handler) do |base|
+        ChatSpec.configure("#{base}/v1")
+        CrystalLLM::Provider.register(:counting, ChatCountTokensSpec::CountingProvider)
+
+        expect_raises(CrystalLLM::Error, /route not found/) { ChatCountTokensSpec.chat.count_tokens("Hello") }
       end
     end
 

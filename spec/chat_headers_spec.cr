@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_headers_spec.rb @ ruby_llm 2.2.3. ruby_llm
+# ported from spec/ruby_llm/chat_headers_spec.rb @ ruby_llm 2.3.0. ruby_llm
 # stubs `provider.complete` and `connection.post`; these examples script the
 # provider, and send the request to the fake provider's local server to see
 # the headers it carries.

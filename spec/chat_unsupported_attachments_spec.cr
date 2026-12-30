@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_unsupported_attachments_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_unsupported_attachments_spec.rb @ ruby_llm 2.3.0
 # Upstream chats on Anthropic, which cannot send an Office document. Here a
 # fake provider plays that part: it refuses .docx files, raising
 # UnsupportedAttachmentError when it renders one, and sends the text of the

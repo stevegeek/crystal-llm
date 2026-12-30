@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/agent_instrumentation_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/agent_instrumentation_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm stubs `provider.complete` on each chat; here every chat runs on
 # the scripted provider (`ChatSpec.script`), which answers the calls of all
 # chats in order, and events are recorded by a CaptureInstrumenter. The

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_citations_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_citations_spec.rb @ ruby_llm 2.3.0
 # The live examples run against a local server that answers with the
 # responses upstream recorded for them (spec/fixtures/cassettes/chat).
 # facts.txt is upstream's fixture. "warns when citations are requested"

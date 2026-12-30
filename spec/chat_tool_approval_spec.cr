@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_tool_approval_spec.rb @ ruby_llm 2.2.3. ruby_llm
+# ported from spec/ruby_llm/chat_tool_approval_spec.rb @ ruby_llm 2.3.0. ruby_llm
 # stubs `provider.complete`; these examples script the provider instead.
 # Every upstream example is ported.
 
@@ -93,6 +93,47 @@ describe CrystalLLM::Chat do
     response.try(&.content).should eq("All done")
     chat.complete?.should be_true
     (chat.waiting? && chat.pending_questions.any?(&.approval?)).should be_false
+  end
+
+  it "marks an approval accepted when the question or the chat approves it" do
+    approved = [true, false].map do |by_question|
+      chat = ChatToolApprovalSpec.stubbed_chat(ChatToolApprovalSpec.tool_call_message({"call_1" => "dangerous"}),
+        ChatToolApprovalSpec.final_message, tools: {ChatToolApprovalSpec::Dangerous})
+      chat.ask("Do the thing")
+      question = chat.pending_questions.find!(&.approval?)
+
+      by_question ? question.approve : chat.approve(question)
+      question
+    end
+
+    approved.all?(&.answered?).should be_true
+    approved.map(&.response).should eq([CrystalLLM::Question::ACCEPTED, CrystalLLM::Question::ACCEPTED])
+  end
+
+  it "leaves an approval unanswered when its call already has a result" do
+    chat = ChatToolApprovalSpec.stubbed_chat(ChatToolApprovalSpec.tool_call_message({"call_1" => "dangerous"}),
+      ChatToolApprovalSpec.final_message, tools: {ChatToolApprovalSpec::Dangerous})
+    chat.ask("Do the thing")
+    question = chat.pending_questions.find!(&.approval?)
+    chat.add_message(role: :tool, content: "done", tool_call_id: "call_1")
+
+    chat.approve(question)
+
+    question.answered?.should be_false
+  end
+
+  it "closes the calls that wait for a decision when the chat is cancelled" do
+    chat = ChatToolApprovalSpec.stubbed_chat(ChatToolApprovalSpec.tool_call_message({"call_1" => "dangerous"}),
+      ChatToolApprovalSpec.final_message, tools: {ChatToolApprovalSpec::Dangerous})
+    chat.ask("Do the thing")
+    chat.cancel
+
+    expect_raises(CrystalLLM::CancelledError) { chat.complete }
+    chat.waiting?.should be_false
+    chat.cancelled?.should be_false
+    chat.messages.last.cancelled?.should be_true
+    chat.ask("Never mind").content.should eq("All done")
+    ChatToolApprovalSpec.executions.should be_empty
   end
 
   it "accepts a ToolCall for approve" do

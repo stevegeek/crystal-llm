@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_provider_uploads_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_provider_uploads_spec.rb @ ruby_llm 2.3.0
 # Upstream chats on Anthropic, with its inline request limit lowered to 16
 # bytes so the notes are uploaded, and compacts on xAI. Here a fake provider
 # plays both parts against a local server: it uploads any file over 16 bytes
@@ -21,6 +21,10 @@ module ChatProviderUploadsSpec
 
     def render_compaction_payload(messages : Array(CrystalLLM::Message)) : Payload
       json(model: request_model.id, messages: messages.map { |message| render_message(message) })
+    end
+
+    def manual_compaction?(compaction : Payload) : Bool
+      true
     end
 
     def compaction_url : String
@@ -47,9 +51,16 @@ module ChatProviderUploadsSpec
     end
   end
 
+  # The fake Files API, which also deletes files.
+  class DeletingFiles < FakeLLM::Files
+    def delete(file_id : String) : CrystalLLM::Transport::Response?
+      @connection.delete("files/#{file_id}")
+    end
+  end
+
   class Uploads < CrystalLLM::Provider
     protocol :chat, UploadingChat
-    protocol :files, FakeLLM::Files
+    protocol :files, DeletingFiles
 
     def self.configuration_options : Array(String)
       %w[fake_api_key fake_api_base]
@@ -100,6 +111,7 @@ module ChatProviderUploadsSpec
     property replies = [] of FakeLLM::Reply
     property compactions = [] of FakeLLM::Reply
     getter uploads = [] of String
+    getter deleted = [] of String
 
     def handler : HTTP::Server::Context, Int32 -> Nil
       ->(context : HTTP::Server::Context, _count : Int32) do
@@ -110,11 +122,14 @@ module ChatProviderUploadsSpec
           uploads << id
           TransportSpec.json(context, 200, file(id))
         elsif request.method == "GET" && (id = path.lchop?("/v1/files/"))
-          if id == "file_old"
+          if id == "file_old" && !deleted.includes?(id)
             TransportSpec.json(context, 200, file(id))
           else
             TransportSpec.json(context, 404, %({"error": {"message": "File not found: #{id}"}}))
           end
+        elsif request.method == "DELETE" && (id = path.lchop?("/v1/files/"))
+          deleted << id
+          TransportSpec.json(context, 200, %({"id": "#{id}", "deleted": true}))
         elsif path == "/v1/chat"
           answer(context, replies.shift? || raise "No chat reply left")
         elsif path == "/v1/compact"
@@ -309,6 +324,23 @@ describe CrystalLLM::Chat do
       end
       setup.server.uploads.should be_empty
       setup.chat_requests.size.should eq(1)
+    end
+  end
+
+  it "uploads again on the next turn after the application deleted the file" do
+    ChatProviderUploadsSpec.with_setup do |setup|
+      setup.server.ids = ["file_new"]
+      setup.server.replies = [ChatProviderUploadsSpec.reply, ChatProviderUploadsSpec.reply]
+      chat = setup.chat
+      chat.ask("Summarize these notes", with: setup.notes)
+
+      CrystalLLM::UploadedFile.delete("file_old", provider: :uploads)
+      chat.ask("Continue")
+
+      setup.server.deleted.should eq(["file_old"])
+      setup.server.uploads.should eq(["file_new"])
+      setup.sent_file("file_old").should eq(1)
+      setup.sent_file("file_new").should eq(1)
     end
   end
 

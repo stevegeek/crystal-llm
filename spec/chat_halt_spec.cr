@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_halt_spec.rb @ ruby_llm 2.2.3. Crystal runs
+# ported from spec/ruby_llm/chat_halt_spec.rb @ ruby_llm 2.3.0. Crystal runs
 # tool calls on fibers only, so `concurrency: :threads` is
 # `concurrency: :fibers`.
 

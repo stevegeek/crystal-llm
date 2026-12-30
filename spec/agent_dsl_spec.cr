@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/agent_dsl_spec.rb @ ruby_llm 2.2.3. Each
+# ported from spec/ruby_llm/agent_dsl_spec.rb @ ruby_llm 2.3.0. Each
 # upstream `Class.new(RubyLLM::Agent)` is a named class; declarations an
 # example makes at run time are made on a class of its own. Chats are built
 # on the models upstream names, with placeholder keys, and send nothing.
@@ -132,6 +132,23 @@ module AgentDSLSpec
 
   class ModelOptionsAgent < CrystalLLM::Agent
     model provider: :openai, assume_model_exists: true
+  end
+
+  class CachingBlockAgent < CrystalLLM::Agent
+    class_property value : Bool | CrystalLLM::CachedContent | Hash(String, String) = true
+    model "gpt-5.4-nano", provider: :openai
+    caching { CachingBlockAgent.value }
+  end
+
+  class DescribedParent < CrystalLLM::Agent
+    description "Researches flights"
+  end
+
+  class CharterAgent < DescribedParent
+  end
+
+  class PrivateFlightAgent < DescribedParent
+    description "Researches private flights"
   end
 
   class DefaultCachingAgent < CrystalLLM::Agent
@@ -582,6 +599,19 @@ describe CrystalLLM::Agent do
       chat.headers.should eq({"X-Tenant" => "acme"})
     end
 
+    it "accepts every caching value from a block that Chat#with_caching accepts" do
+      cache = CrystalLLM::CachedContent.new(name: "cachedContents/abc123")
+      build = ->(value : Bool | CrystalLLM::CachedContent | Hash(String, String)) do
+        AgentDSLSpec::CachingBlockAgent.value = value
+        AgentDSLSpec::CachingBlockAgent.chat.caching
+      end
+
+      build.call(true).should eq({} of String => JSON::Any)
+      build.call(cache).should eq(CrystalLLM.chat(model: "gpt-5.4-nano", provider: :openai).with_caching(cache).caching)
+      build.call(false).should be_false
+      build.call({"ttl" => "1h"}).should eq({"ttl" => JSON::Any.new("1h")})
+    end
+
     it "picks the model when the chat is built" do
       agent = AgentDSLSpec::QualityModelAgent
 
@@ -765,6 +795,12 @@ describe CrystalLLM::Agent do
       child.chat.citations.should be_true
       child.model.should eq({"model" => "gpt-5.4-nano", "provider" => "openai"})
       child.model.should_not be(parent.model)
+    end
+
+    it "copies the description, which a subclass can replace" do
+      AgentDSLSpec::CharterAgent.to_tool.description.should eq("Researches flights")
+      {AgentDSLSpec::PrivateFlightAgent.description, AgentDSLSpec::DescribedParent.description}
+        .should eq({"Researches private flights", "Researches flights"})
     end
 
     it "copies instruction declarations with their options" do

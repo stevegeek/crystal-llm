@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_tool_attachments_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_tool_attachments_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm calls the private `add_tool_result_message` with each result; here
 # a scripted tool returns the result and the chat saves it, which runs the
 # same method. The OpenAI wire formatting examples render on OpenAI. Not

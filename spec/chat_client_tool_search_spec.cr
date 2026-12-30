@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_client_tool_search_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_client_tool_search_spec.rb @ ruby_llm 2.3.0
 # The live xAI example runs against a local server that answers with the
 # responses upstream recorded for it.
 
@@ -104,6 +104,17 @@ module ChatClientToolSearchSpec
     CrystalLLM.chat(model: "gemini-2.5-flash", provider: :gemini)
   end
 
+  # What Mistral answers with *message*.
+  def self.mistral_answer(**message) : String
+    {id: "c", model: "mistral-small-latest", choices: [{index: 0, message: {role: "assistant"}.merge(message)}],
+     usage: {prompt_tokens: 1, completion_tokens: 1}}.to_json
+  end
+
+  def self.mistral_call(name : String, arguments) : String
+    mistral_answer(tool_calls: [{id: "call_#{name}", type: "function",
+                                 function: {name: name, arguments: arguments.to_json}}])
+  end
+
   # A chat on xAI, pointed at *base* when given.
   def self.grok(base : String? = nil) : CrystalLLM::Chat
     CrystalLLM::Provider.register(:xai, CrystalLLM::Providers::XAI)
@@ -143,6 +154,42 @@ module ChatClientToolSearchSpec
 end
 
 describe CrystalLLM::Chat do
+  describe "on a fallback without tool search, for a model that has it" do
+    it "loads the tools the fallback searched for" do
+      answers = [ChatClientToolSearchSpec.mistral_call("tool_search", {query: "select:weather_lookup"}),
+                 ChatClientToolSearchSpec.mistral_call("weather_lookup", {city: "Berlin"}),
+                 ChatClientToolSearchSpec.mistral_answer(content: "Sunny")]
+      handler = ->(context : HTTP::Server::Context, _count : Int32) do
+        context.response.content_type = "application/json"
+        if context.request.path.ends_with?("/messages")
+          context.response.status_code = 529
+          context.response.print(%({"error": {"message": "overloaded"}}))
+        else
+          context.response.print(answers.shift)
+        end
+      end
+      TransportSpec.with_server(handler) do |base, requests|
+        config = CrystalLLM.config
+        CrystalLLM::Provider.register(:anthropic, CrystalLLM::Providers::Anthropic)
+        CrystalLLM::Provider.register(:mistral, CrystalLLM::Providers::Mistral)
+        config.anthropic_api_key = "test-key"
+        config.anthropic_api_base = base
+        config.mistral_api_key = "test-key"
+        config.mistral_api_base = "#{base}/v1"
+        config.max_retries = 0
+        chat = CrystalLLM.chat(model: "claude-sonnet-4-6", provider: :anthropic)
+          .with_tools(ChatClientToolSearchSpec::WeatherLookup, defer: true).with_fallbacks("mistral-small-latest")
+
+        chat.ask("Weather in Berlin?").content.should eq("Sunny")
+        offered = requests.reject(&.resource.ends_with?("/messages")).map do |request|
+          JSON.parse(request.body)["tools"].as_a.map(&.["function"]["name"].as_s)
+        end
+        offered.should eq([%w[tool_search], %w[tool_search weather_lookup], %w[tool_search weather_lookup]])
+        chat.messages.reverse.find!(&.tool_result?).content.should eq("Sunny in Berlin")
+      end
+    end
+  end
+
   describe "on a provider without tool search" do
     it "offers the tools that are not deferred and a tool_search tool" do
       chat = ChatClientToolSearchSpec.chat

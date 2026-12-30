@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_server_tool_approval_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_server_tool_approval_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm stubs `complete` on an OpenAI Responses chat; here a provider
 # that speaks the Responses protocol answers from a script instead. The
 # examples that move the chat to Anthropic move it to the fake provider's

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_cache_until_here_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_cache_until_here_spec.rb @ ruby_llm 2.3.0
 # The live examples of "Bedrock cache points" and "prompt cache round-trip"
 # run offline: a local server answers with the responses ruby_llm recorded
 # in their cassettes (see spec/support/recorded_chat.cr).

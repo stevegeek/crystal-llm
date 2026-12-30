@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_fallbacks_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_fallbacks_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm stubs model resolution and each provider's `complete`; here the
 # models "primary-model", "fallback-model", and "second-fallback-model" are
 # "scripted-1", "scripted-2", and "scripted-3" of the scripted provider,
@@ -6,7 +6,8 @@
 # another provider moves to the fake one ("fake-2"), on a local server. A
 # fallback that cannot be used is a model the registry lacks, or one of a
 # provider without its key (OpenAI). ruby_llm's `Faraday::TimeoutError` is
-# an `IO::TimeoutError`. Every upstream example is ported.
+# an `IO::TimeoutError`, and the retries a fallback leaves out are asked for
+# through `Transport::Connection::FALLBACK`. Every upstream example is ported.
 
 require "./spec_helper"
 require "./support/chat_helpers"
@@ -33,6 +34,29 @@ module ChatFallbacksSpec
       call.on_chunk.try(&.call(CrystalLLM::Chunk.new(role: "assistant", content: chunk, model: model)))
       block.call
     end
+  end
+
+  # Raises *error* once a request that got a reply is reported.
+  class RaisingInstrumenter < CrystalLLM::Instrumenter
+    def initialize(@error : Exception)
+    end
+
+    def instrument(name : String, payload : CrystalLLM::Support::Instrumentation::Payload,
+                   &block : CrystalLLM::Support::Instrumentation::Payload -> T) : T forall T
+      result = block.call(payload)
+      raise @error if name == "chat.crystal_llm" && payload["response"]?
+      result
+    end
+  end
+
+  def self.raise_after_reply(error : Exception) : Nil
+    CrystalLLM.config.instrumenter = RaisingInstrumenter.new(error)
+  end
+
+  # The scripted model *id* with *fields* of its own.
+  def self.model(id : String, **fields) : CrystalLLM::Model
+    CrystalLLM::Model.new(FakeLLM.model(id).to_h.merge(CrystalLLM::Support::JSONValue.object(**fields))
+      .merge({"provider" => JSON::Any.new("scripted")}))
   end
 
   def self.models(calls : Array(ChatSpec::Call)) : Array(String)
@@ -119,6 +143,34 @@ describe CrystalLLM::Chat do
     chat.ask("Hello").content.should eq("second answer")
   end
 
+  it "reports a deprecated fallback given as a Model" do
+    calls = ChatSpec.script(CrystalLLM::RateLimitError.new("primary rate limited"), ChatFallbacksSpec.reply("unused"))
+    retiring = ChatFallbacksSpec.model("retiring-fallback-model", metadata: {shutdown_date: "2999-01-01"})
+    chat = ChatSpec.scripted_chat.with_fallbacks(retiring)
+    CrystalLLM.config.model_deprecation_behavior = :raise
+
+    chat.ask_later("Hello")
+
+    expect_raises(CrystalLLM::DeprecationError, /retiring-fallback-model is deprecated/) { chat.generate }
+    ChatFallbacksSpec.models(calls).should eq(["scripted-1"])
+  end
+
+  it "skips a fallback it cannot ask to think and tries the next one" do
+    calls = ChatSpec.script(CrystalLLM::ServerError.new("first down"),
+      ChatFallbacksSpec.reply("second answer", "scripted-3"))
+    toggle = [{type: "toggle"}]
+    CrystalLLM.config.model_registry_store = ChatSpec::RegistryStore.new([
+      ChatFallbacksSpec.model("scripted-1", reasoning_options: toggle), ChatFallbacksSpec.model("scripted-2"),
+      ChatFallbacksSpec.model("scripted-3", reasoning_options: toggle),
+    ])
+    CrystalLLM::Models.reset!
+    chat = ChatSpec.scripted_chat.with_thinking.with_fallbacks("scripted-2", "scripted-3")
+
+    chat.ask("Hello").content.should eq("second answer")
+    chat.model.id.should eq("scripted-1")
+    ChatFallbacksSpec.models(calls).should eq(%w[scripted-1 scripted-3])
+  end
+
   it "raises the provider error when no fallback is usable" do
     calls = ChatSpec.script(CrystalLLM::ServerError.new("first down"))
     CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
@@ -183,6 +235,138 @@ describe CrystalLLM::Chat do
     end
     chunks.should eq(["partial"])
     ChatFallbacksSpec.models(calls).should eq(["scripted-1"])
+  end
+
+  it "does not fall back when a message callback raises" do
+    calls = ChatSpec.script(ChatFallbacksSpec.reply("answer", "scripted-1"), ChatFallbacksSpec.reply("unused"))
+    chat = ChatSpec.scripted_chat.with_fallbacks("scripted-2")
+    chat.after_message { |message| raise CrystalLLM::RateLimitError.new("audit") if message.role == "assistant" }
+
+    expect_raises(CrystalLLM::RateLimitError, "audit") { chat.ask("Hello") }
+    chat.messages.map(&.content).should eq(%w[Hello answer])
+    ChatFallbacksSpec.models(calls).should eq(["scripted-1"])
+  end
+
+  it "reports a fallback as succeeded when after_message raises on its reply" do
+    calls = ChatSpec.script(CrystalLLM::ServerError.new("down"),
+      ChatFallbacksSpec.reply("fallback answer", "scripted-2"), ChatFallbacksSpec.reply("unused"))
+    chat = ChatSpec.scripted_chat.with_fallbacks("scripted-2", "scripted-3")
+    after_events = [] of CrystalLLM::Fallback
+    chat.after_message { |message| raise CrystalLLM::RateLimitError.new("audit") if message.role == "assistant" }
+    chat.after_fallback { |event| after_events << event }
+
+    expect_raises(CrystalLLM::RateLimitError, "audit") { chat.ask("Hello") }
+    chat.messages.map(&.content).should eq(["Hello", "fallback answer"])
+    after_events.size.should eq(1)
+    after_events.first.succeeded?.should be_true
+    after_events.first.failed?.should be_false
+    after_events.first.response.try(&.content).should eq("fallback answer")
+    after_events.first.fallback_error.should be_nil
+    ChatFallbacksSpec.models(calls).should eq(%w[scripted-1 scripted-2])
+  end
+
+  it "reports a failed fallback as failed after an earlier request succeeded" do
+    ChatSpec.script(ChatFallbacksSpec.reply("first answer", "scripted-1"), CrystalLLM::ServerError.new("down"),
+      CrystalLLM::ServerError.new("also down"))
+    chat = ChatSpec.scripted_chat.with_fallbacks("scripted-2")
+    after_events = [] of CrystalLLM::Fallback
+    chat.after_fallback { |event| after_events << event }
+
+    chat.ask("Hello")
+    expect_raises(CrystalLLM::ServerError, "also down") { chat.ask("Again") }
+    after_events.size.should eq(1)
+    after_events.first.failed?.should be_true
+    after_events.first.response.should be_nil
+  end
+
+  it "keeps a recorded fallback reply when a subscriber raises after it" do
+    calls = ChatSpec.script(CrystalLLM::ServerError.new("down"),
+      ChatFallbacksSpec.reply("fallback answer", "scripted-2"), ChatFallbacksSpec.reply("second answer", "scripted-3"))
+    chat = ChatSpec.scripted_chat.with_fallbacks("scripted-2", "scripted-3")
+    after_events = [] of CrystalLLM::Fallback
+    chat.after_fallback { |event| after_events << event }
+    ChatFallbacksSpec.raise_after_reply(CrystalLLM::RateLimitError.new("subscriber"))
+
+    expect_raises(CrystalLLM::RateLimitError, "subscriber") { chat.ask("Hello") }
+    chat.messages.map(&.content).should eq(["Hello", "fallback answer"])
+    after_events.map(&.response.try(&.content)).should eq(["fallback answer"])
+    after_events.first.succeeded?.should be_true
+    ChatFallbacksSpec.models(calls).should eq(%w[scripted-1 scripted-2])
+  end
+
+  it "does not fall back when a subscriber raises after the primary model replied" do
+    calls = ChatSpec.script(ChatFallbacksSpec.reply("answer", "scripted-1"),
+      ChatFallbacksSpec.reply("second answer", "scripted-2"))
+    chat = ChatSpec.scripted_chat.with_fallbacks("scripted-2")
+    ChatFallbacksSpec.raise_after_reply(CrystalLLM::RateLimitError.new("subscriber"))
+
+    expect_raises(CrystalLLM::RateLimitError, "subscriber") { chat.ask("Hello") }
+    chat.messages.map(&.content).should eq(%w[Hello answer])
+    ChatFallbacksSpec.models(calls).should eq(["scripted-1"])
+  end
+
+  it "does not retry without a parameter when a subscriber raises after the reply" do
+    calls = ChatSpec.script(ChatFallbacksSpec.reply("answer", "scripted-1"), ChatFallbacksSpec.reply("unused"))
+    chat = ChatSpec.scripted_chat.with_temperature(0.2).with_fallbacks(drop_unsupported: true)
+    ChatFallbacksSpec.raise_after_reply(
+      CrystalLLM::UnsupportedParameterError.new("subscriber", parameter: "temperature"))
+
+    expect_raises(CrystalLLM::UnsupportedParameterError, "subscriber") { chat.ask("Hello") }
+    chat.messages.map(&.content).should eq(%w[Hello answer])
+    calls.size.should eq(1)
+  end
+
+  it "forgets a recorded reply once the request ends with an error" do
+    ChatSpec.script(ChatFallbacksSpec.reply("answer", "scripted-1"))
+    chat = ChatSpec.scripted_chat.with_fallbacks(drop_unsupported: true)
+    ChatFallbacksSpec.raise_after_reply(CrystalLLM::RateLimitError.new("subscriber"))
+
+    expect_raises(CrystalLLM::RateLimitError, "subscriber") { chat.ask("Hello") }
+    chat.@generated_response.should be_nil
+  end
+
+  it "falls back after a reply recorded before fallbacks were configured" do
+    ChatSpec.script(ChatFallbacksSpec.reply("first answer", "scripted-1"), CrystalLLM::ServerError.new("down"),
+      ChatFallbacksSpec.reply("fallback answer", "scripted-2"))
+    chat = ChatSpec.scripted_chat
+
+    chat.ask("Hello")
+    chat.with_fallbacks("scripted-2")
+
+    chat.ask("Again").content.should eq("fallback answer")
+  end
+
+  it "reports a fallback once and does not fall back again when after_fallback raises" do
+    calls = ChatSpec.script(CrystalLLM::ServerError.new("down"), ChatFallbacksSpec.reply("answer", "scripted-2"),
+      ChatFallbacksSpec.reply("unused"))
+    chat = ChatSpec.scripted_chat.with_fallbacks("scripted-2", "scripted-3")
+    reported = [] of String?
+    chat.after_fallback do |fallback|
+      reported << fallback.id
+      raise CrystalLLM::RateLimitError.new("audit")
+    end
+
+    expect_raises(CrystalLLM::RateLimitError, "audit") { chat.ask("Hello") }
+    reported.should eq(["scripted-2"])
+    ChatFallbacksSpec.models(calls).should eq(%w[scripted-1 scripted-2])
+  end
+
+  it "leaves the retries of requests made in callbacks and streaming blocks as configured" do
+    ready = -> { !CrystalLLM::Transport::Connection::FALLBACK.get.nil? }
+    in_request = [] of Bool
+    in_application = [] of Bool
+    ChatSpec.script(ChatFallbacksSpec.streaming("answer", "scripted-1") do
+      in_request << ready.call
+      ChatFallbacksSpec.reply("answer", "scripted-1")
+    end)
+    chat = ChatSpec.scripted_chat.with_fallbacks("scripted-2")
+    chat.before_message { in_application << ready.call }.after_message { |_message| in_application << ready.call }
+
+    chat.ask("Hello") { in_application << ready.call }
+
+    # ask runs both callbacks for the question too.
+    in_application.uniq.should eq([false])
+    in_request.should eq([true])
   end
 
   it "does not fall back on an error its run reports as an interruption" do

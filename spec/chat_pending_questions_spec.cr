@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_pending_questions_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_pending_questions_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm stubs `provider.complete`; these examples script the provider
 # instead. Not ported: "keeps the first decision when two threads answer and decline one
 # approval at once" and "keeps both answers when two threads answer the

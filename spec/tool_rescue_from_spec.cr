@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/tool_rescue_from_spec.rb @ ruby_llm 2.2.3: the
+# ported from spec/ruby_llm/tool_rescue_from_spec.rb @ ruby_llm 2.3.0: the
 # examples that need no chat, and the Tool-level forms of those that run the
 # tool through one. ruby_llm specifies Tool.rescue_from through a chat, the
 # one place the handlers run; spec/chat_tool_rescue_from_spec.cr has those

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_request_options_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_request_options_spec.rb @ ruby_llm 2.3.0.
 # The live examples that loop over the chat models run once each: the
 # OpenAI ones against a local server speaking the Responses API and Chat
 # Completions, the others against the fake provider, checking that the

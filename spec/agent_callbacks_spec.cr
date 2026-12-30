@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/agent_callbacks_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/agent_callbacks_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm stubs `provider.complete`; these examples script the provider
 # instead. Callbacks are declared when a class is defined, so each example
 # has its own agent class, and the events go to a class-level list. The
@@ -179,5 +179,15 @@ describe CrystalLLM::Agent do
     chat.ask("Hi")
 
     AgentCallbacksSpec.events.should eq(["first"])
+  end
+
+  it "runs the callbacks of a copied chat on the agent that took the copy over" do
+    ChatSpec.script(AgentCallbacksSpec.answer)
+    chat = AgentCallbacksSpec::Copied.chat(name: "first")
+    branch = AgentCallbacksSpec::Copied.new(chat: chat.dup.dup, name: "second")
+
+    branch.ask("Hi")
+
+    AgentCallbacksSpec.events.should eq(["second"])
   end
 end

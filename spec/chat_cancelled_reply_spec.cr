@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_cancelled_reply_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_cancelled_reply_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm stubs `provider.complete` (and `tool_approval_response`); these
 # examples script the provider, whose fake protocol answers approvals.
 

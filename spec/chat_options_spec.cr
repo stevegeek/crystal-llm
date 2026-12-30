@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_options_spec.rb @ ruby_llm 2.2.3. ruby_llm
+# ported from spec/ruby_llm/chat_options_spec.rb @ ruby_llm 2.3.0. ruby_llm
 # reads the chat's instance variables; these examples read the getters
 # (`tool_prefs`, `concurrency`, `schema`). The examples run on the fake
 # provider's "fake-1" instead of an OpenAI model.

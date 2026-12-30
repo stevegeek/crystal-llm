@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_loop_spec.rb @ ruby_llm 2.2.3. ruby_llm
+# ported from spec/ruby_llm/chat_loop_spec.rb @ ruby_llm 2.3.0. ruby_llm
 # stubs `provider.complete`; these examples script the provider instead.
 # The MCP::Prompt examples build a prompt of a server that is never
 # contacted, where ruby_llm allocates one.
@@ -177,6 +177,21 @@ describe CrystalLLM::Chat do
       calls.should be_empty
       chat.complete?.should be_false
       chat.messages.last.role.should eq("user")
+    end
+  end
+
+  describe "#say" do
+    it "answers through #ask" do
+      calls = ChatSpec.script(ChatSpec.streamed("hello"))
+      chat = ChatLoopSpec.chat
+      chunks = [] of String?
+
+      chat.say("Echo", with: File.join(__DIR__, "fixtures/ruby.png")) { |chunk| chunks << chunk.content }
+        .content.should eq("hello")
+
+      calls.first.messages.last.content.should eq("Echo")
+      calls.first.messages.last.attachments.size.should eq(1)
+      chunks.should eq(["hello"])
     end
   end
 

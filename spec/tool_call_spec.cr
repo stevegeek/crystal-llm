@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/tool_call_spec.rb @ ruby_llm 2.2.3. The examples that render a chat
+# ported from spec/ruby_llm/tool_call_spec.rb @ ruby_llm 2.3.0. The examples that render a chat
 # request return with Chat.
 
 require "./spec_helper"

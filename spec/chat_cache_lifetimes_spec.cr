@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_cache_lifetimes_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_cache_lifetimes_spec.rb @ ruby_llm 2.3.0
 # Ruby's `1.hour` is Crystal's `1.hour`, a `Time::Span`, which the chat keeps as
 # its seconds. "sends Gemini caches seconds" calls the Gemini protocol, which
 # holds the Caches module, instead of a bare object extended with it.

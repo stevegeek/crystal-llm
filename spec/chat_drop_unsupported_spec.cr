@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_drop_unsupported_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_drop_unsupported_spec.rb @ ruby_llm 2.3.0.
 # The OpenAI examples run the OpenAI provider against a local server, on
 # "gpt-4o" (assumed to exist). Where ruby_llm stubs `provider.complete`, the
 # scripted provider answers instead. The "with_fallbacks(*models,
@@ -47,6 +47,55 @@ module ChatDropUnsupportedSpec
       config.max_retries = 0
       yield requests
     end
+  end
+
+  # Runs the Anthropic provider against a local server whose replies
+  # *handler* computes from each request body, and yields the bodies.
+  def self.with_anthropic(handler : Proc(JSON::Any, FakeLLM::Reply), & : Array(JSON::Any) ->) : Nil
+    bodies = [] of JSON::Any
+    received = [] of Array(TransportSpec::Request)
+    server = ->(context : HTTP::Server::Context, count : Int32) do
+      bodies << JSON.parse(received.first[count - 1].body)
+      reply = handler.call(bodies.last)
+      context.response.status_code = reply.status
+      context.response.content_type = reply.content_type
+      context.response.print(reply.body)
+    end
+    TransportSpec.with_server(server) do |base, requests|
+      received << requests
+      CrystalLLM::Provider.register(:anthropic, CrystalLLM::Providers::Anthropic)
+      config = CrystalLLM.config
+      config.anthropic_api_key = "test-key"
+      config.anthropic_api_base = base
+      config.max_retries = 0
+      yield bodies
+    end
+  end
+
+  def self.anthropic_chat : CrystalLLM::Chat
+    CrystalLLM.chat(model: "claude-haiku-4-5", provider: :anthropic, assume_model_exists: true)
+  end
+
+  def self.anthropic_error(message : String) : FakeLLM::Reply
+    FakeLLM.json({type: "error", error: {type: "invalid_request_error", message: message}}, status: 400)
+  end
+
+  def self.anthropic_answer : FakeLLM::Reply
+    FakeLLM.json({id: "msg_1", type: "message", role: "assistant", model: "claude-haiku-4-5",
+                  content: [{type: "text", text: "done"}], stop_reason: "end_turn",
+                  usage: {input_tokens: 1, output_tokens: 1}})
+  end
+
+  # Rejects a request *rejected* picks out with *message*, and answers the
+  # others.
+  def self.anthropic_rejecting(message : String, &rejected : Hash(String, JSON::Any) -> Bool) : Proc(JSON::Any, FakeLLM::Reply)
+    ->(body : JSON::Any) { rejected.call(body.as_h) ? anthropic_error(message) : anthropic_answer }
+  end
+
+  REJECTED_TEMPERATURE = "temperature: Input should be less than or equal to 1"
+
+  def self.unsupported_field(parameter : String, field : String) : CrystalLLM::UnsupportedParameterError
+    unsupported(parameter).tap { |error| error.request_field = field }
   end
 
   def self.openai_chat(protocol : String) : CrystalLLM::Chat
@@ -226,6 +275,190 @@ describe CrystalLLM::Chat do
         chat.ask("Hi").content.should eq("done")
       end
     end
+
+    it "retries the Responses API without only the reasoning effort it rejected" do
+      answer = {id: "resp_1", status: "completed", model: "gpt-4o",
+                output: [{type: "message", role: "assistant", content: [{type: "output_text", text: "done"}]}],
+                usage: {input_tokens: 1, output_tokens: 1}}
+      rejection = ChatDropUnsupportedSpec.openai_error(
+        "Unsupported value: 'xhigh' is not supported with this model.", "reasoning.effort", "unsupported_value")
+      bodies = [] of JSON::Any
+      handler = ->(body : JSON::Any) do
+        bodies << body
+        body["reasoning"]?.try(&.["effort"]?) ? FakeLLM.json(rejection, status: 400) : FakeLLM.json(answer)
+      end
+      ChatDropUnsupportedSpec.with_openai(handler) do
+        chat = ChatDropUnsupportedSpec.openai_chat("responses")
+          .with_provider_options(reasoning: {effort: "xhigh", summary: "auto"}).with_fallbacks(drop_unsupported: true)
+
+        chat.ask("Hi").content.should eq("done")
+        bodies.last["reasoning"].should eq({"summary" => "auto"})
+      end
+    end
+
+    it "retries Chat Completions without a reasoning effort set as a provider option" do
+      answer = {id: "chatcmpl-1", model: "gpt-4o", usage: {prompt_tokens: 1, completion_tokens: 1},
+                choices: [{index: 0, message: {role: "assistant", content: "done"}, finish_reason: "stop"}]}
+      rejection = ChatDropUnsupportedSpec.openai_error(
+        "Unsupported value: 'reasoning_effort' does not support 'xhigh' with this model.", "reasoning_effort",
+        "unsupported_value")
+      handler = ->(body : JSON::Any) do
+        body.as_h.has_key?("reasoning_effort") ? FakeLLM.json(rejection, status: 400) : FakeLLM.json(answer)
+      end
+      ChatDropUnsupportedSpec.with_openai(handler) do
+        chat = ChatDropUnsupportedSpec.openai_chat("chat_completions").with_provider_options(reasoning_effort: "xhigh")
+          .with_fallbacks(drop_unsupported: true)
+
+        chat.ask("Hi").content.should eq("done")
+        chat.provider_options.should eq({"reasoning_effort" => "xhigh"})
+      end
+    end
+  end
+
+  describe "UnsupportedParameterError from Anthropic, with bodies it returned" do
+    {
+      "service_tier: Input should be 'auto' or 'standard_only'"               => "service_tier",
+      "top_k: Input should be greater than or equal to 0"                     => "top_k",
+      "metadata.user_id: String should have at most 256 characters"           => "metadata.user_id",
+      "temperature: Input should be less than or equal to 1"                  => "temperature",
+      "thinking.budget_tokens: Input should be greater than or equal to 1024" => "thinking",
+      "output_config.effort: Input should be 'low', 'medium' or 'high'"       => "thinking",
+    }.each do |message, parameter|
+      it "raises with #{parameter.inspect} for #{message.split(':').first}" do
+        ChatDropUnsupportedSpec.with_anthropic(->(_body : JSON::Any) { ChatDropUnsupportedSpec.anthropic_error(message) }) do
+          error = expect_raises(CrystalLLM::UnsupportedParameterError) { ChatDropUnsupportedSpec.anthropic_chat.ask("Hi") }
+          error.parameter.should eq(parameter)
+          error.message.should eq(message)
+        end
+      end
+    end
+
+    [
+      "messages.0.content: Field required",
+      "max_tokens: 100000 > 64000, which is the maximum allowed number of output tokens for claude-haiku-4-5",
+      "model: Field required",
+      "system.0.text: Field required",
+      "tools.0.custom.input_schema: JSON schema is invalid",
+      "tool_choice.type: Field required",
+      "output_config.format.schema: JSON schema is invalid",
+      "`temperature` and `top_p` cannot both be specified for this model. Please use only one.",
+      %(Unexpected role "tool". Allowed roles are "user" or "assistant".),
+    ].each do |message|
+      it "raises a plain BadRequestError for #{message.split(':').first}" do
+        ChatDropUnsupportedSpec.with_anthropic(->(_body : JSON::Any) { ChatDropUnsupportedSpec.anthropic_error(message) }) do
+          error = expect_raises(CrystalLLM::BadRequestError) { ChatDropUnsupportedSpec.anthropic_chat.ask("Hi") }
+          error.should_not be_a(CrystalLLM::UnsupportedParameterError)
+        end
+      end
+    end
+
+    it "retries without the provider option it rejected" do
+      handler = ChatDropUnsupportedSpec.anthropic_rejecting("service_tier: Input should be 'auto' or 'standard_only'",
+        &.has_key?("service_tier"))
+      ChatDropUnsupportedSpec.with_anthropic(handler) do
+        chat = ChatDropUnsupportedSpec.anthropic_chat.with_provider_options(service_tier: "priority")
+          .with_fallbacks(drop_unsupported: true)
+
+        chat.ask("Hi").content.should eq("done")
+        chat.provider_options.should eq({"service_tier" => "priority"})
+      end
+    end
+
+    it "retries without the temperature it rejected" do
+      handler = ChatDropUnsupportedSpec.anthropic_rejecting(ChatDropUnsupportedSpec::REJECTED_TEMPERATURE,
+        &.has_key?("temperature"))
+      ChatDropUnsupportedSpec.with_anthropic(handler) do
+        chat = ChatDropUnsupportedSpec.anthropic_chat.with_temperature(1.5).with_fallbacks(drop_unsupported: true)
+
+        chat.ask("Hi").content.should eq("done")
+      end
+    end
+
+    it "retries without a temperature set as a provider option" do
+      handler = ChatDropUnsupportedSpec.anthropic_rejecting(ChatDropUnsupportedSpec::REJECTED_TEMPERATURE,
+        &.has_key?("temperature"))
+      ChatDropUnsupportedSpec.with_anthropic(handler) do |bodies|
+        chat = ChatDropUnsupportedSpec.anthropic_chat.with_provider_options(temperature: 1.5)
+          .with_fallbacks(drop_unsupported: true)
+
+        chat.ask("Hi").content.should eq("done")
+        bodies.map(&.["temperature"]?).should eq([1.5, nil])
+        chat.provider_options.should eq({"temperature" => 1.5})
+      end
+    end
+
+    it "retries without both the temperature setting and the provider option" do
+      handler = ChatDropUnsupportedSpec.anthropic_rejecting(ChatDropUnsupportedSpec::REJECTED_TEMPERATURE,
+        &.has_key?("temperature"))
+      ChatDropUnsupportedSpec.with_anthropic(handler) do |bodies|
+        chat = ChatDropUnsupportedSpec.anthropic_chat.with_temperature(0.5).with_provider_options(temperature: 1.5)
+          .with_fallbacks(drop_unsupported: true)
+
+        chat.ask("Hi").content.should eq("done")
+        bodies.size.should eq(2)
+        bodies.last.as_h.has_key?("temperature").should be_false
+        {chat.temperature, chat.provider_options}.should eq({0.5, {"temperature" => 1.5}})
+      end
+    end
+
+    it "retries without only the metadata entry it rejected" do
+      handler = ChatDropUnsupportedSpec.anthropic_rejecting(
+        "metadata.user_id: String should have at most 256 characters") { |body| !body["metadata"]["user_id"]?.nil? }
+      ChatDropUnsupportedSpec.with_anthropic(handler) do |bodies|
+        chat = ChatDropUnsupportedSpec.anthropic_chat
+          .with_provider_options(metadata: {user_id: "u" * 300, tag: "a"}).with_fallbacks(drop_unsupported: true)
+
+        chat.ask("Hi").content.should eq("done")
+        bodies.last["metadata"].should eq({"tag" => "a"})
+      end
+    end
+
+    it "retries without effort set as a provider option" do
+      handler = ChatDropUnsupportedSpec.anthropic_rejecting("output_config.effort: Input should be 'low' or 'high'",
+        &.has_key?("output_config"))
+      ChatDropUnsupportedSpec.with_anthropic(handler) do
+        chat = ChatDropUnsupportedSpec.anthropic_chat.with_provider_options(output_config: {effort: "max"})
+          .with_fallbacks(drop_unsupported: true)
+
+        chat.ask("Hi").content.should eq("done")
+      end
+    end
+
+    it "raises when the request is rejected again without the provider option" do
+      handler = ChatDropUnsupportedSpec.anthropic_rejecting(ChatDropUnsupportedSpec::REJECTED_TEMPERATURE) { true }
+      ChatDropUnsupportedSpec.with_anthropic(handler) do |bodies|
+        chat = ChatDropUnsupportedSpec.anthropic_chat.with_provider_options(temperature: 1.5)
+          .with_fallbacks(drop_unsupported: true)
+
+        expect_raises(CrystalLLM::UnsupportedParameterError) { chat.ask("Hi") }
+        bodies.size.should eq(2)
+        chat.provider_options.should eq({"temperature" => 1.5})
+      end
+    end
+
+    it "reports the same messages from Claude on Bedrock" do
+      model = "eu.anthropic.claude-haiku-4-5-20251001-v1:0"
+      handler = ->(context : HTTP::Server::Context, _count : Int32) do
+        context.response.status_code = 400
+        context.response.content_type = "application/json"
+        context.response.headers["X-Amzn-ErrorType"] = "ValidationException"
+        context.response.print({message: ChatDropUnsupportedSpec::REJECTED_TEMPERATURE}.to_json)
+      end
+      TransportSpec.with_server(handler) do |base|
+        CrystalLLM::Provider.register(:bedrock, CrystalLLM::Providers::Bedrock)
+        context = CrystalLLM.context do |config|
+          config.bedrock_api_key = "key"
+          config.bedrock_secret_key = "secret"
+          config.bedrock_region = "eu-central-1"
+          config.bedrock_api_base = base
+          config.max_retries = 0
+        end
+        bedrock = context.chat(model: model, provider: :bedrock, assume_model_exists: true)
+
+        error = expect_raises(CrystalLLM::UnsupportedParameterError) { bedrock.ask("Hi") }
+        error.parameter.should eq("temperature")
+      end
+    end
   end
 
   describe "with_fallbacks(drop_unsupported: true)" do
@@ -273,6 +506,62 @@ describe CrystalLLM::Chat do
 
       sent.last.provider_options.should eq({"seed" => 1})
       chat.provider_options.should eq({"top_p" => 0.5, "seed" => 1})
+    end
+
+    it "drops only the nested provider option the provider names" do
+      sent = ChatDropUnsupportedSpec.respond_with(
+        ChatDropUnsupportedSpec.unsupported_field("metadata", "metadata.user_id"), ChatDropUnsupportedSpec.answer)
+      chat = ChatDropUnsupportedSpec.chat
+      chat.with_provider_options(metadata: {user_id: "u1", tag: "a"}).with_fallbacks(drop_unsupported: true)
+
+      chat.ask("Hi")
+
+      sent.last.provider_options.should eq({"metadata" => {"tag" => "a"}})
+      chat.provider_options.should eq({"metadata" => {"user_id" => "u1", "tag" => "a"}})
+    end
+
+    it "drops a nested provider option that holds nil" do
+      sent = ChatDropUnsupportedSpec.respond_with(
+        ChatDropUnsupportedSpec.unsupported_field("metadata", "metadata.user_id"), ChatDropUnsupportedSpec.answer)
+      chat = ChatDropUnsupportedSpec.chat
+      chat.with_provider_options(metadata: {user_id: nil, tag: "a"}).with_fallbacks(drop_unsupported: true)
+
+      chat.ask("Hi")
+
+      sent.last.provider_options.should eq({"metadata" => {"tag" => "a"}})
+      chat.provider_options.should eq({"metadata" => {"user_id" => nil, "tag" => "a"}})
+    end
+
+    it "drops the whole provider option when nothing is left in it" do
+      sent = ChatDropUnsupportedSpec.respond_with(
+        ChatDropUnsupportedSpec.unsupported_field("metadata", "metadata.user_id"), ChatDropUnsupportedSpec.answer)
+      chat = ChatDropUnsupportedSpec.chat
+      chat.with_provider_options(metadata: {user_id: "u1"}, seed: 1).with_fallbacks(drop_unsupported: true)
+
+      chat.ask("Hi")
+
+      sent.last.provider_options.should eq({"seed" => 1})
+    end
+
+    it "drops the whole provider option when the path goes through a list" do
+      sent = ChatDropUnsupportedSpec.respond_with(ChatDropUnsupportedSpec.unsupported_field("stop", "stop.0"),
+        ChatDropUnsupportedSpec.answer)
+      chat = ChatDropUnsupportedSpec.chat
+      chat.with_provider_options(stop: ["END"], seed: 1).with_fallbacks(drop_unsupported: true)
+
+      chat.ask("Hi")
+
+      sent.last.provider_options.should eq({"seed" => 1})
+    end
+
+    it "keeps a provider option that does not hold the rejected nested key" do
+      sent = ChatDropUnsupportedSpec.respond_with(
+        ChatDropUnsupportedSpec.unsupported_field("metadata", "metadata.user_id"), ChatDropUnsupportedSpec.answer)
+      chat = ChatDropUnsupportedSpec.chat
+      chat.with_provider_options(metadata: {tag: "a"}).with_fallbacks(drop_unsupported: true)
+
+      expect_raises(CrystalLLM::UnsupportedParameterError) { chat.ask("Hi") }
+      sent.size.should eq(1)
     end
 
     it "drops each parameter the model rejects in turn, and puts every one back" do

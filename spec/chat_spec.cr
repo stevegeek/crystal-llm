@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_spec.rb @ ruby_llm 2.2.3. The live examples
+# ported from spec/ruby_llm/chat_spec.rb @ ruby_llm 2.3.0. The live examples
 # run against the scripted fake provider, and "binds skills and code
 # execution to the copy" runs code in a FakeSandbox.
 
@@ -197,7 +197,8 @@ describe CrystalLLM::Chat do
 
       chat.tools.keys.should eq(["weather"])
       branch.tools.keys.should eq(%w[weather search])
-      chat.tool_options.should eq({choice: nil, calls: nil, concurrency: nil, workers: nil, rounds: nil})
+      chat.tool_options.should eq({choice: nil, calls: nil, concurrency: nil, workers: nil, rounds: nil, cost: nil,
+                                   timeout: nil})
       branch.tool_options[:calls].should eq("one")
       chat.temperature.should be_nil
       chat.provider_tools.should be_empty

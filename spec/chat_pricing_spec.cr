@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_pricing_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_pricing_spec.rb @ ruby_llm 2.3.0
 # Every upstream example is ported; the stubbed endpoint is a local server.
 
 require "./spec_helper"

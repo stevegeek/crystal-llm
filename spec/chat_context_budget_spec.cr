@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_context_budget_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_context_budget_spec.rb @ ruby_llm 2.3.0
 # ruby_llm stubs the model's context window and `provider.complete`; here
 # the chat runs on a scripted model whose registry entry has the window
 # (or none), and the scripted provider records what it is sent.
@@ -15,11 +15,17 @@ require "./support/chat_helpers"
 
 module ChatContextBudgetSpec
   class Fetch < CrystalLLM::Tool
-    def initialize(@content : String)
+    @content : String | JSON::Any
+
+    def initialize(@content, @name : String = "fetch", @description : String? = nil)
     end
 
     def name : String
-      "fetch"
+      @name
+    end
+
+    def description : String?
+      @description
     end
 
     def execute
@@ -27,8 +33,21 @@ module ChatContextBudgetSpec
     end
   end
 
-  def self.tool_returning(name : String, content : String) : Fetch
-    Fetch.new(content)
+  def self.tool_returning(name : String, content : String, description : String? = nil) : Fetch
+    Fetch.new(content, name, description)
+  end
+
+  def self.tool_returning(name : String, content : NamedTuple) : Fetch
+    Fetch.new(JSON.parse(content.to_json), name)
+  end
+
+  # Asks a chat whose "fetch" returns *content* and may take a quarter of
+  # the window, and returns the result message.
+  def self.fetched(content) : CrystalLLM::Message
+    current = chat.with_tools(tool_returning("fetch", content)).with_context_budget(per_result: 0.25)
+    script_answers(call_message("fetch"), answer)
+    current.ask("Fetch")
+    current.messages.find!(&.tool_result?)
   end
 
   # A chat on a scripted model whose context window is *window*.
@@ -194,6 +213,37 @@ describe CrystalLLM::Chat do
       result.should contain("narrower")
     end
 
+    it "cuts the message of a long error and keeps it an error" do
+      result = ChatContextBudgetSpec.fetched({error: "z" * 100_000})
+
+      result.content.to_s.size.should be < 100_000
+      result.tool_error_message.to_s.should start_with("z" * 1_000)
+      result.tool_error_message.to_s.should contain("narrower")
+    end
+
+    it "keeps a long error within its share, whatever else the result holds" do
+      result = ChatContextBudgetSpec.fetched({error: "failed", rows: "r" * 100_000})
+
+      result.content.to_s.size.should be <= 5_000
+      result.tool_error_message.to_s.should start_with("failed\n\n[Result truncated: 6 of 100")
+    end
+
+    it "keeps a long error within its share when its message is escaped" do
+      result = ChatContextBudgetSpec.fetched({error: "\"" * 100_000})
+
+      result.content.to_s.size.should be <= 5_000
+      result.tool_error_message.to_s.should start_with("\"" * 2_000)
+      result.tool_error_message.to_s.should contain("narrower")
+    end
+
+    it "cuts a long result that is not an error as text" do
+      result = ChatContextBudgetSpec.fetched({rows: "r" * 100_000})
+
+      result.content.to_s.should start_with(%({"rows":"rrr))
+      result.content.to_s.should contain("narrower")
+      result.tool_error_message.should be_nil
+    end
+
     it "leaves a result within its share alone" do
       chat = ChatContextBudgetSpec.chat
       chat.with_tools(ChatContextBudgetSpec.tool_returning("fetch", "short")).with_context_budget(per_result: 0.25)
@@ -216,6 +266,21 @@ describe CrystalLLM::Chat do
       result = chat.messages.find!(&.tool_result?).content.not_nil!
       result.should contain("read_file")
       result.should_not contain("narrower")
+    end
+
+    it "leaves the result of a tool search whole, so the tools it found load" do
+      tools = Array.new(10) do |index|
+        ChatContextBudgetSpec.tool_returning("invoices_#{index}", "ok", "Manages invoices. " * 12)
+      end
+      chat = ChatContextBudgetSpec.chat.with_tools(tools, defer: true).with_context_budget(window: 8192, per_result: 0.1)
+      search = CrystalLLM::ToolCall.new(id: "call_1", name: "tool_search",
+        arguments: {"query" => JSON::Any.new("invoices"), "limit" => JSON::Any.new(10_i64)})
+      ChatContextBudgetSpec.script_answers(
+        CrystalLLM::Message.new(role: :assistant, content: "", tool_calls: [search]), ChatContextBudgetSpec.answer)
+
+      chat.ask("Find the invoice tools")
+
+      chat.render["tools"].as_a.size.should eq(11)
     end
 
     it "does nothing without a context window" do

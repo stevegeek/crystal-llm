@@ -482,7 +482,7 @@ describe "CrystalLLM::Agent bound to a record" do
     agent.step.try(&.content).should eq("Nine")
     agent.ask_later("10")
     agent.step { |chunk| stream.call(chunk) }.try(&.content).should eq("Ten")
-    agent.compact.content.should eq("Compacted")
+    agent.compact.not_nil!.content.should eq("Compacted")
     agent.count_tokens("11").should eq(42)
 
     record.calls.should eq(%w[ask ask+stream say say+stream ask_later complete ask_later complete+stream
@@ -501,13 +501,13 @@ describe "CrystalLLM::Agent bound to a record" do
     record.calls.should eq(["generate"])
   end
 
-  it "raises when the record's generate or compact returns no Message" do
+  it "raises when the record's generate returns no Message, and returns nil when it had nothing to compact" do
     record = AgentRecordHandleSpec::AgentC.create.as(AgentRecordHandleSpec::ChatC)
     record.busy = true
     agent = AgentRecordHandleSpec::AgentC.new(chat: record)
 
     expect_raises(CrystalLLM::Error, "AgentRecordHandleSpec::ChatC#generate returned no Message") { agent.generate }
-    expect_raises(CrystalLLM::Error, "AgentRecordHandleSpec::ChatC#compact returned no Message") { agent.compact }
+    agent.compact.should be_nil
   end
 
   it "runs the forms a record does not define on its to_llm chat" do

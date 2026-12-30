@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_schema_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_schema_spec.rb @ ruby_llm 2.3.0
 # The live examples (each structured output model, and "handles complex
 # nested schemas") run against the scripted provider: they check the schema
 # the chat hands the provider and how the answer is read back. Not ported:

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/agent_tool_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/agent_tool_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm stubs `provider.complete` on the calling chat and on each
 # subagent's chat; here one scripted provider answers both in turn, and a
 # subagent's replies record the owner and the messages of its request. The
@@ -31,6 +31,26 @@ end
 
 private class HouseResearchAgent < ResearchAgent
   owner HOUSE
+end
+
+private class RescuingResearchAgent < ResearchAgent
+  rescue_from(CrystalLLM::RateLimitError) { "Research is busy" }
+end
+
+private class SearchingResearchAgent < ResearchAgent
+  tools LookupOnceTool
+
+  class_property ran = [] of String
+
+  class LookupOnceTool < CrystalLLM::Tool
+    def self.tool_name : String
+      "lookup"
+    end
+
+    def execute
+      SearchingResearchAgent.ran << "lookup"
+    end
+  end
 end
 
 private class PlainAgent < CrystalLLM::Agent
@@ -172,6 +192,42 @@ describe CrystalLLM::AgentTool do
     chat.messages.last.content.should eq("It shipped in December.")
   end
 
+  it "returns an error the model can correct when it leaves out an input" do
+    ChatSpec.script
+
+    ResearchAgent.to_tool.call(task: "Look it up")
+      .should eq(JSON.parse(%({"error": "Invalid tool arguments: missing keyword: region"})))
+    AgentToolSpec.sub_requests.should be_empty
+  end
+
+  it "keeps an input given to to_tool when the model sends it again" do
+    ChatSpec.script(AgentToolSpec.sub_answer)
+
+    ResearchAgent.to_tool(region: "EU").call(task: "Look it up", region: "US", extra: "x")
+
+    AgentToolSpec.sub_requests.size.should eq(1)
+    AgentToolSpec.sub_requests.first[1].first.should eq("Research for EU.")
+  end
+
+  it "lets the model retry a call that left out an input" do
+    chat, _calls = AgentToolSpec.parent_chat(
+      AgentToolSpec.calling("research_agent", {"task" => "Look it up"}),
+      AgentToolSpec.calling("research_agent", {"task" => "Look it up", "region" => "EU"}, id: "call_2"),
+      AgentToolSpec.sub_answer, AgentToolSpec.answer("Done"))
+
+    chat.with_tools(ResearchAgent).ask("Go")
+
+    chat.messages.select(&.tool_result?).map(&.content)
+      .should eq([%({"error":"Invalid tool arguments: missing keyword: region"}), "Ruby 4.0 shipped in December."])
+    AgentToolSpec.sub_requests.map(&.[1]).should eq([["Research for EU.", "Look it up"]])
+  end
+
+  it "returns the value of a rescue_from handler of the agent" do
+    ChatSpec.script(CrystalLLM::RateLimitError.new("slow down"))
+
+    RescuingResearchAgent.to_tool(region: "EU").call(task: "Look it up").should eq("Research is busy")
+  end
+
   it "runs under the owner of the chat that called it" do
     chat, _calls = AgentToolSpec.parent_chat(
       AgentToolSpec.calling("research_agent", {"task" => "Look it up", "region" => "EU"}),
@@ -192,6 +248,25 @@ describe CrystalLLM::AgentTool do
 
     AgentToolSpec.sub_requests.size.should eq(1)
     AgentToolSpec.sub_requests.first[0].should be(ALICE)
+  end
+
+  it "stops the agent at its next check when the chat that called it is cancelled" do
+    chats = [] of CrystalLLM::Chat
+    lookup = Proc(ChatSpec::Call, CrystalLLM::Message).new do |call|
+      AgentToolSpec.sub_requests << {nil, call.messages.map(&.content.to_s)}
+      chats.first.cancel
+      AgentToolSpec.calling("lookup", {} of String => String)
+    end
+    chat, _calls = AgentToolSpec.parent_chat(
+      AgentToolSpec.calling("searching_research_agent", {"task" => "Look it up", "region" => "EU"}),
+      lookup, AgentToolSpec.sub_answer, AgentToolSpec.answer("Done"))
+    chats << chat
+
+    expect_raises(CrystalLLM::CancelledError) { chat.with_tools(SearchingResearchAgent).ask("Go") }
+    AgentToolSpec.sub_requests.size.should eq(1)
+    SearchingResearchAgent.ran.should be_empty
+    chat.cancelled?.should be_false
+    chat.messages.last.cancelled?.should be_true
   end
 
   it "goes wherever tools go, such as another agent" do

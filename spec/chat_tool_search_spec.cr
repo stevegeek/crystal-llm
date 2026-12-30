@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_tool_search_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_tool_search_spec.rb @ ruby_llm 2.3.0
 # Upstream runs these live against each of TOOL_SEARCH_MODELS. Here they run
 # against a local server that answers with the responses upstream recorded
 # for them: for openai/gpt-5.4 the output items and usage of each, rebuilt

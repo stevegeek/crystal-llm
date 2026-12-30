@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_request_shape_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/chat_request_shape_spec.rb @ ruby_llm 2.3.0.
 # ruby_llm's examples refuse a Gemini chat (and an OpenAI one for compaction
 # and the failed response event); here a fake chat is refused by a local
 # server, and the OpenAI examples run against one too. The turns read as the
