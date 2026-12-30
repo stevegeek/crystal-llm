@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.openai.com/v1/audio/transcriptions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"text\":\"Ruby is a programming language designed for developer happiness.\",\"task\":\"transcribe\",\"duration\":3.7,\"segments\":[{\"type\":\"transcript.text.segment\",\"text\":\" Ruby is a programming language designed for developer happiness.\",\"speaker\":\"A\",\"start\":0.0,\"end\":3.1499999999999995,\"id\":\"seg_0\"}],\"usage\":{\"type\":\"tokens\",\"total_tokens\":181,\"input_tokens\":37,\"input_token_details\":{\"text_tokens\":0,\"audio_tokens\":37},\"output_tokens\":144}}"
+  }
+]

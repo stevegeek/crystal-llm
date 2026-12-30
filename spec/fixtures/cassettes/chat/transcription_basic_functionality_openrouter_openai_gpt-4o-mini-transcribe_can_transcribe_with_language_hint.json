@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://openrouter.ai/api/v1/audio/transcriptions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"text\":\"Ruby is a programming language designed for developer happiness.\",\"usage\":{\"total_tokens\":49,\"input_tokens\":37,\"output_tokens\":12,\"cost\":0.00010625}}"
+  }
+]

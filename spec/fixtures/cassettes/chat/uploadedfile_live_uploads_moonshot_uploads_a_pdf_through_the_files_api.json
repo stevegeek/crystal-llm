@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.moonshot.ai/v1/files",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"id\":\"file_01mahg7hs5ez3t7ktmxf2h57k2\",\"object\":\"file\",\"bytes\":18810,\"created_at\":1798031263,\"filename\":\"sample.pdf\",\"purpose\":\"file-extract\",\"status\":\"ready\",\"status_details\":\"\",\"file_type\":\"application/pdf\"}\n"
+  }
+]

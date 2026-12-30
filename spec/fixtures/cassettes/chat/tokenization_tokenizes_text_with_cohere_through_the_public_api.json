@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.cohere.com/v1/tokenize",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"tokens\":[99506,6644,21024,12765,21],\"token_strings\":[\"Ruby\",\" makes\",\" AI\",\" useful\",\".\"],\"meta\":{\"api_version\":{\"version\":\"1\"}}}"
+  }
+]

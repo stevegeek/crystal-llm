@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.minimax.io/v1/speech_to_text",
+    "status": 200,
+    "content_type": "application/json; charset=utf-8",
+    "body": "{\"text\":\"Ruby is a programming language designed for developer happiness.\",\"duration\":3.7,\"trace_id\":\"077afc6c242f8f430f2f57b2e7f5d8ac\"}"
+  }
+]

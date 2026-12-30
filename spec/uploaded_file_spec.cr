@@ -3,6 +3,8 @@
 require "./spec_helper"
 require "./support/live_cassette"
 
+private PDF = File.join(__DIR__, "fixtures", "sample.pdf")
+
 describe CrystalLLM::UploadedFile do
   it "holds what the provider reports about a file" do
     created = Time.utc(2026, 1, 2)
@@ -72,6 +74,107 @@ describe CrystalLLM::UploadedFile do
             CrystalLLM::UploadedFile.find(file.id, provider: provider, context: context)
           end
         end
+      end
+    end
+  end
+
+  describe "live uploads" do
+    # Mistral's Files API only accepts JSONL batches, fine-tune data, or OCR
+    # documents, so the PDF goes up with purpose "ocr" there.
+    {"anthropic" => nil, "gemini" => nil, "meta" => "user_data", "mistral" => "ocr", "moonshot" => nil,
+     "openai" => "user_data", "xai" => nil}.each do |provider, purpose|
+      it "#{provider} uploads a PDF through the Files API" do
+        LiveCassette.with("uploadedfile_live_uploads_#{provider}_uploads_a_pdf_through_the_files_api",
+          provider) do |context|
+          file = context.upload(PDF, provider: provider, purpose: purpose)
+
+          file.id.should_not be_empty
+          file.byte_size.should eq(File.size(PDF))
+        end
+      end
+    end
+
+    {"openai" => {"gpt-5.6-luna", "user_data"}, "meta" => {"muse-spark-1.3", "user_data"},
+     "gemini" => {"gemini-2.5-flash", nil}}.each do |provider, (model, purpose)|
+      it "#{provider}/#{model} reuses an uploaded file in chat" do
+        cassette = "uploadedfile_live_uploads_#{provider}_#{model.gsub('.', '_')}_reuses_an_uploaded_file_in_chat"
+        LiveCassette.with(cassette, provider) do |context, requests|
+          file = context.upload(PDF, provider: provider, purpose: purpose)
+          response = context.chat(model: model, provider: provider)
+            .ask("Summarize this document in one sentence.", with: file)
+
+          response.content.to_s.should match(/pdf|document|lorem|sample/i)
+          requests.last.body.should contain(file.uri || file.id)
+        end
+      end
+    end
+
+    it "moonshot/kimi-k3 reuses an uploaded file in chat and downloads its text" do
+      LiveCassette.with("uploadedfile_live_uploads_moonshot_kimi-k3_reuses_an_uploaded_file_in_chat_and_downloads_its_text",
+        "moonshot") do |context|
+        file = context.upload(PDF, provider: :moonshot)
+        response = context.chat(model: "kimi-k3", provider: :moonshot)
+          .ask("Summarize this document in one sentence.", with: file)
+
+        response.content.to_s.should match(/pdf|document|lorem|sample/i)
+        context.download(file.id, provider: :moonshot).to_s.should match(/sample pdf/i)
+      end
+    end
+
+    it "moonshot/kimi-k3 reads an uploaded image by reference" do
+      LiveCassette.with("uploadedfile_live_uploads_moonshot_kimi-k3_reads_an_uploaded_image_by_reference",
+        "moonshot") do |context|
+        file = context.upload(File.join(__DIR__, "fixtures", "ruby.png"), provider: :moonshot)
+
+        context.chat(model: "kimi-k3", provider: :moonshot)
+          .ask("What gemstone is in this image? One word.", with: file).content.to_s.should match(/ruby/i)
+      end
+    end
+
+    it "meta downloads an uploaded file" do
+      LiveCassette.with("uploadedfile_live_uploads_meta_downloads_an_uploaded_file", "meta") do |context|
+        file = context.upload(PDF, provider: :meta, purpose: "user_data")
+
+        CrystalLLM::UploadedFile.download(file.id, provider: :meta, context: context).to_blob.bytesize
+          .should eq(File.size(PDF))
+      end
+    end
+  end
+
+  describe "without a provider" do
+    # Requests go to the provider of the default model: OpenAI's, or
+    # Anthropic's in a context that sets another one.
+    it "uploads, finds, and downloads with the provider of the default model" do
+      StubServer.run do |stubs|
+        StubServer.configure("openai", stubs.base)
+        CrystalLLM.config.default_model = "gpt-5.4"
+        upload = stubs.on("POST", "/v1/files", {id: "file_123", bytes: 6, filename: "batch.jsonl"})
+        stubs.on("GET", "/v1/files/file_123", {id: "file_123", bytes: 6, filename: "batch.jsonl"})
+        stubs.on("GET", "/v1/files/file_123/content", "jsonl\n", content_type: "application/octet-stream")
+        batch = CrystalLLM::Attachment.new(IO::Memory.new("jsonl\n"), filename: "batch.jsonl")
+
+        CrystalLLM::UploadedFile.upload(batch, purpose: "batch").provider.should eq("openai")
+        CrystalLLM::UploadedFile.find("file_123").filename.should eq("batch.jsonl")
+        CrystalLLM::UploadedFile.download("file_123").to_s.should eq("jsonl\n")
+        upload.count.should eq(1)
+      end
+    end
+
+    it "uploads and downloads with the provider of the context's default model" do
+      StubServer.run do |stubs|
+        StubServer.configure("openai", stubs.base)
+        CrystalLLM.config.default_model = "gpt-5.4"
+        context = CrystalLLM.context do |config|
+          StubServer.configure("anthropic", stubs.base, config)
+          config.default_model = "claude-haiku-4-5"
+        end
+        stubs.on("POST", "/v1/files", {id: "file_123", size_bytes: 8, filename: "document.pdf"})
+        stubs.on("GET", "/v1/files/file_123/content", "content\n", content_type: "application/octet-stream")
+        document = CrystalLLM::Attachment.new(IO::Memory.new("content\n"), filename: "document.pdf")
+
+        context.upload(document).provider.should eq("anthropic")
+        context.download("file_123").to_s.should eq("content\n")
+        stubs.requests.all? { |request| request.headers.has_key?("x-api-key") }.should be_true
       end
     end
   end

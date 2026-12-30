@@ -1,6 +1,7 @@
 # ported from spec/ruby_llm/tokenization_spec.rb @ ruby_llm 2.3.0
 
 require "./spec_helper"
+require "./support/live_cassette"
 require "./support/fake_operations"
 
 describe CrystalLLM::Tokenization do
@@ -55,6 +56,19 @@ describe CrystalLLM::Tokenization do
 
     expect_raises(CrystalLLM::Error, /doesn't support text tokenization/) do
       CrystalLLM.tokenize("Ruby", model: "fake-1", provider: :fake, assume_model_exists: true)
+    end
+  end
+
+  {"xai" => "grok-4.3", "cohere" => "command-a-03-2025"}.each do |provider, model|
+    it "tokenizes text with #{provider} through the public API" do
+      LiveCassette.with("tokenization_tokenizes_text_with_#{provider}_through_the_public_api", provider) do |context|
+        result = context.tokenize("Ruby makes AI useful.", model: model, provider: provider)
+
+        result.model.should eq(model)
+        result.ids.should_not be_empty
+        result.count.should eq(result.ids.size)
+        result.raw.not_nil!.as_h.should_not be_empty
+      end
     end
   end
 end

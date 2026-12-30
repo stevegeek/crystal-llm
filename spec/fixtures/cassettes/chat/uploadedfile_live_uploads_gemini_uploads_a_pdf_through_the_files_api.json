@@ -1,0 +1,19 @@
+[
+  {
+    "method": "post",
+    "uri": "https://generativelanguage.googleapis.com/upload/v1beta/files",
+    "status": 200,
+    "content_type": "text/plain; charset=utf-8",
+    "headers": {
+      "x-goog-upload-url": "https://generativelanguage.googleapis.com/upload/v1beta/files?upload_id=AEM5jnGnaqOgH-6xhY6GrKc5ivv16l7p2Pjh2APWSH5Qr_AF-j87wmvmmI-spN-grmim-dhNzRKIDyDWt6l9Bn91-l33YCZmP6ub7MWNuQs58Ac&upload_protocol=resumable"
+    },
+    "body": ""
+  },
+  {
+    "method": "post",
+    "uri": "https://generativelanguage.googleapis.com/upload/v1beta/files?upload_id=AEM5jnGnaqOgH-6xhY6GrKc5ivv16l7p2Pjh2APWSH5Qr_AF-j87wmvmmI-spN-grmim-dhNzRKIDyDWt6l9Bn91-l33YCZmP6ub7MWNuQs58Ac&upload_protocol=resumable",
+    "status": 200,
+    "content_type": "application/json; charset=UTF-8",
+    "body": "{\n  \"file\": {\n    \"name\": \"files/mxsgbrf84bma\",\n    \"displayName\": \"sample.pdf\",\n    \"mimeType\": \"application/pdf\",\n    \"sizeBytes\": \"18810\",\n    \"createTime\": \"2026-12-23T13:07:36.120561Z\",\n    \"updateTime\": \"2026-12-23T13:07:36.120561Z\",\n    \"expirationTime\": \"2026-12-25T13:07:35.400677953Z\",\n    \"sha256Hash\": \"MjI5ZGVmYmIwY2VlNmYwMjY3M2E1Y2RlMjkwZDA2NzNlNzVhMGRjMzFjZWM0Mzk4OWM4YWIyYTRlY2E3ZTFiYg==\",\n    \"uri\": \"https://generativelanguage.googleapis.com/v1beta/files/mxsgbrf84bma\",\n    \"state\": \"ACTIVE\",\n    \"source\": \"UPLOADED\"\n  }\n}\n"
+  }
+]

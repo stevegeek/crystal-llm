@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.mistral.ai/v1/ocr",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"pages\":[{\"index\":0,\"markdown\":\"|  invoice | amount | due  |\\n| --- | --- | --- |\\n|  12345 | 10.00 | 2027-01-01  |\\n|  67890 | 25.50 | 2027-02-01  |\",\"images\":[],\"tables\":[],\"hyperlinks\":[],\"header\":null,\"footer\":null,\"dimensions\":null,\"confidence_scores\":null,\"blocks\":null}],\"model\":\"mistral-ocr-latest\",\"document_annotation\":null,\"usage_info\":{\"pages_processed\":1,\"doc_size_bytes\":65}}"
+  }
+]

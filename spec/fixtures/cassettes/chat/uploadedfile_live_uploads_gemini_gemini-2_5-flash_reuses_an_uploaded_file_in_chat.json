@@ -1,0 +1,26 @@
+[
+  {
+    "method": "post",
+    "uri": "https://generativelanguage.googleapis.com/upload/v1beta/files",
+    "status": 200,
+    "content_type": "text/plain; charset=utf-8",
+    "headers": {
+      "x-goog-upload-url": "https://generativelanguage.googleapis.com/upload/v1beta/files?upload_id=AEM5jnEX9I6x--yBufNXA-DVjrR-YQFLygx6PfhWhWeKMZHbFWsgZDRlaDSMnYFDYYgl9b3J4XPdAdabDEWjX7_-5xKPkOoI3pane0psYlHI5w&upload_protocol=resumable"
+    },
+    "body": ""
+  },
+  {
+    "method": "post",
+    "uri": "https://generativelanguage.googleapis.com/upload/v1beta/files?upload_id=AEM5jnEX9I6x--yBufNXA-DVjrR-YQFLygx6PfhWhWeKMZHbFWsgZDRlaDSMnYFDYYgl9b3J4XPdAdabDEWjX7_-5xKPkOoI3pane0psYlHI5w&upload_protocol=resumable",
+    "status": 200,
+    "content_type": "application/json; charset=UTF-8",
+    "body": "{\n  \"file\": {\n    \"name\": \"files/uzlb6x537wer\",\n    \"displayName\": \"sample.pdf\",\n    \"mimeType\": \"application/pdf\",\n    \"sizeBytes\": \"18810\",\n    \"createTime\": \"2026-12-23T13:08:21.037429Z\",\n    \"updateTime\": \"2026-12-23T13:08:21.037429Z\",\n    \"expirationTime\": \"2026-12-25T13:08:20.382939966Z\",\n    \"sha256Hash\": \"MjI5ZGVmYmIwY2VlNmYwMjY3M2E1Y2RlMjkwZDA2NzNlNzVhMGRjMzFjZWM0Mzk4OWM4YWIyYTRlY2E3ZTFiYg==\",\n    \"uri\": \"https://generativelanguage.googleapis.com/v1beta/files/uzlb6x537wer\",\n    \"state\": \"ACTIVE\",\n    \"source\": \"UPLOADED\"\n  }\n}\n"
+  },
+  {
+    "method": "post",
+    "uri": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+    "status": 200,
+    "content_type": "application/json; charset=UTF-8",
+    "body": "{\n  \"candidates\": [\n    {\n      \"content\": {\n        \"parts\": [\n          {\n            \"text\": \"This document is a sample PDF file featuring standard \\\"lorem ipsum\\\" placeholder text.\",\n            \"thoughtSignature\": \"EqMBCqABAVjVB3vPahD84cm8sRgw0Fsd4upNOr5JTLqaHcqjetXsvBlRUdsRIBdo4gXUVdXah8YIDu6Kcg61Ws/Gny6s+QSe5IQNr52cb40bJepZFfVHPUkQ2s2Z0fld3FBbjj0pevor2V75fSF/s4fSE7hbO4bIubeipKIT+zzt5SvMsRg6+t299TNVmpH67fyf6dDdQC4v5++35fimuRFDjuwidQ==\"\n          }\n        ],\n        \"role\": \"model\"\n      },\n      \"finishReason\": \"STOP\",\n      \"index\": 0\n    }\n  ],\n  \"usageMetadata\": {\n    \"promptTokenCount\": 529,\n    \"candidatesTokenCount\": 17,\n    \"totalTokenCount\": 546,\n    \"promptTokensDetails\": [\n      {\n        \"modality\": \"TEXT\",\n        \"tokenCount\": 9\n      },\n      {\n        \"modality\": \"IMAGE\",\n        \"tokenCount\": 520\n      }\n    ],\n    \"serviceTier\": \"standard\"\n  },\n  \"modelVersion\": \"gemini-3.5-flash-lite\",\n  \"responseId\": \"xccra5j8JoSO28oP-ZLdgAk\"\n}\n"
+  }
+]

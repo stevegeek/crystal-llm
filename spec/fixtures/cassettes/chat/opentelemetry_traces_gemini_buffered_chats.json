@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+    "status": 200,
+    "content_type": "application/json; charset=UTF-8",
+    "body": "{\n  \"candidates\": [\n    {\n      \"content\": {\n        \"parts\": [\n          {\n            \"text\": \"hello\",\n            \"thoughtSignature\": \"EqQBCqEBAVjVB3sG/E3RtQCkJNHPVe8nlnfrTQiqkQxhD9ItDx3JHJMYKYNZQ9hcu7gcqQdsWzzd0/Ybro2hM+9AKpcpz8fMRScHlSLZb/PLH8LkxAzpQRyZ7QbV4ey/cLOlpsS6V67ESK+GhD9Y5QBHxdrxdV+CqioUwIOrBqE/gm3lUh+cSj3hlFamCsBefBdnwnCmfFa2y4ONqrNljLaYhl++geg=\"\n          }\n        ],\n        \"role\": \"model\"\n      },\n      \"finishReason\": \"STOP\",\n      \"index\": 0\n    }\n  ],\n  \"usageMetadata\": {\n    \"promptTokenCount\": 8,\n    \"candidatesTokenCount\": 1,\n    \"totalTokenCount\": 9,\n    \"promptTokensDetails\": [\n      {\n        \"modality\": \"TEXT\",\n        \"tokenCount\": 8\n      }\n    ],\n    \"serviceTier\": \"standard\"\n  },\n  \"modelVersion\": \"gemini-3.5-flash-lite\",\n  \"responseId\": \"Rskra860FIPKkdUP_LGh8Q8\"\n}\n"
+  }
+]

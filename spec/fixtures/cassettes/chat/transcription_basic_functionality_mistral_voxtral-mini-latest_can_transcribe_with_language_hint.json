@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.mistral.ai/v1/audio/transcriptions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"voxtral-mini-latest\",\"text\":\"Ruby is a programming language designed for developer happiness.\",\"language\":null,\"segments\":[],\"usage\":{\"prompt_audio_seconds\":3,\"prompt_tokens\":5,\"total_tokens\":391,\"completion_tokens\":11,\"prompt_tokens_details\":{\"cached_tokens\":1,\"audio_tokens\":375},\"service_tier\":\"standard\"},\"finish_reason\":null}"
+  }
+]

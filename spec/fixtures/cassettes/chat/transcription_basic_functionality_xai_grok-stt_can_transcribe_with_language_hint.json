@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.x.ai/v1/stt",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"text\":\"Ruby is a programming language designed for developer happiness.\",\"language\":\"en\",\"duration\":3.7,\"words\":[{\"text\":\"Ruby\",\"start\":0.121,\"end\":0.442},{\"text\":\"is\",\"start\":0.784,\"end\":0.865},{\"text\":\"a\",\"start\":0.905,\"end\":0.925},{\"text\":\"programming\",\"start\":0.965,\"end\":1.468},{\"text\":\"language\",\"start\":1.488,\"end\":1.83},{\"text\":\"designed\",\"start\":1.87,\"end\":2.313},{\"text\":\"for\",\"start\":2.353,\"end\":2.453},{\"text\":\"developer\",\"start\":2.493,\"end\":2.976},{\"text\":\"happiness.\",\"start\":3.016,\"end\":3.539}]}"
+  }
+]

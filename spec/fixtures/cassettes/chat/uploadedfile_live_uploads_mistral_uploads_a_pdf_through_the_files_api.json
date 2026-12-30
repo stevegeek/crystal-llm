@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.mistral.ai/v1/files",
+    "status": 200,
+    "content_type": "application/json; charset=utf-8",
+    "body": "{\"id\": \"bb9e30b1-970f-4a42-b682-8c0079e7c242\", \"object\": \"file\", \"bytes\": 18810, \"created_at\": 1786389977, \"filename\": \"sample.pdf\", \"purpose\": \"ocr\", \"sample_type\": \"ocr_input\", \"num_lines\": 0, \"mimetype\": \"application/pdf\", \"source\": \"upload\", \"signature\": \"da49bbe37855af62a6a8809453d17b83\", \"expires_at\": null, \"visibility\": \"workspace\"}"
+  }
+]

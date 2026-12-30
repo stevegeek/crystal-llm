@@ -1,0 +1,16 @@
+[
+  {
+    "method": "post",
+    "uri": "https://oauth2.googleapis.com/token",
+    "status": 200,
+    "content_type": "application/json; charset=utf-8",
+    "body": "{\n  \"access_token\": \"<GOOGLE_ACCESS_TOKEN>\",\n  \"expires_in\": 3599,\n  \"scope\": \"https://www.googleapis.com/auth/sqlservice.login https://www.googleapis.com/auth/userinfo.email openid https://www.googleapis.com/auth/cloud-platform\",\n  \"token_type\": \"Bearer\",\n  \"id_token\": \"<GOOGLE_ID_TOKEN>\"\n}"
+  },
+  {
+    "method": "post",
+    "uri": "https://aiplatform.googleapis.com/v1beta1/projects/<GOOGLE_CLOUD_PROJECT>/locations/<GOOGLE_CLOUD_LOCATION>/publishers/google/models/gemini-2.5-flash:generateContent",
+    "status": 200,
+    "content_type": "application/json; charset=UTF-8",
+    "body": "{\n  \"candidates\": [\n    {\n      \"content\": {\n        \"role\": \"model\",\n        \"parts\": [\n          {\n            \"text\": \"Ruby is a programming language designed for developer happiness.\"\n          }\n        ]\n      },\n      \"finishReason\": \"STOP\"\n    }\n  ],\n  \"usageMetadata\": {\n    \"promptTokenCount\": 119,\n    \"candidatesTokenCount\": 10,\n    \"totalTokenCount\": 156,\n    \"trafficType\": \"ON_DEMAND\",\n    \"promptTokensDetails\": [\n      {\n        \"modality\": \"TEXT\",\n        \"tokenCount\": 19\n      },\n      {\n        \"modality\": \"AUDIO\",\n        \"tokenCount\": 100\n      }\n    ],\n    \"candidatesTokensDetails\": [\n      {\n        \"modality\": \"TEXT\",\n        \"tokenCount\": 10\n      }\n    ],\n    \"thoughtsTokenCount\": 27\n  },\n  \"modelVersion\": \"gemini-2.5-flash\",\n  \"createTime\": \"2026-12-23T13:15:56.762551Z\",\n  \"responseId\": \"jMkra7fFLumHu_EP0O3GiAk\"\n}\n"
+  }
+]
