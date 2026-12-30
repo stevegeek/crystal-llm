@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/hetzner/chat.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/hetzner/chat.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -6,13 +6,6 @@ module CrystalLLM
     class Hetzner < Provider
       # Chat methods of the Hetzner Inference API integration.
       module Chat
-        REJECTED_EFFORT = /\AUnexpected reasoning effort /
-
-        # The API names a rejected effort only in its message.
-        def parse_unsupported_parameter(response : Transport::Response) : String?
-          super || ("thinking" if parse_error(response).to_s.matches?(REJECTED_EFFORT))
-        end
-
         def supported_attachment?(attachment : Attachment) : Bool
           Protocols::ChatCompletions::Media.supported_attachment?(
             attachment, document_attachments: :none, audio_attachments: false
@@ -31,6 +24,12 @@ module CrystalLLM
 
         private def apply_prompt_cache_params(payload : Protocol::Payload, caching : Protocol::Caching) : Nil
           prompt_cache_options(caching) if caching
+        end
+
+        # Hetzner reports the prompt tokens it writes to its cache as
+        # created_cache_tokens but bills them at the input price.
+        private def cache_write_tokens(usage : Hash(String, JSON::Any)) : Int64?
+          0_i64 unless usage.empty?
         end
 
         private def render_content(content : String?,

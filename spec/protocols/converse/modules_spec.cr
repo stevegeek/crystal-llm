@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/converse/{media,reasoning,request_shapes}_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/converse/{media,reasoning,request_shapes}_spec.rb @ ruby_llm 2.3.0
 #
 # request_shapes "describes a refused conversation without its contents"
 # drives a chat through the secret conversation of the chat request-shape
@@ -69,6 +69,8 @@ describe CrystalLLM::Protocols::Converse::Media do
       .should eq(j({video: {format: "mp4", source: {bytes: Base64.strict_encode("mp4 bytes")}}}.to_json))
     Media.render_content(nil, [file("mov bytes", "clip.mov")])[0].dig("video", "format").should eq("mov")
     Media.render_content(nil, [file("3gp bytes", "clip.3gp")])[0].dig("video", "format").should eq("three_gp")
+    Media.render_content(nil, [file("flv bytes", "clip.flv")])[0].dig("video", "format").should eq("flv")
+    Media.render_content(nil, [file("mka bytes", "clip.mka")])[0].dig("audio", "format").should eq("mka")
   end
 
   it "raises for audio and document formats Bedrock does not accept" do

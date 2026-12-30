@@ -1,6 +1,6 @@
 # ported from spec/ruby_llm/protocols/invoke_model_spec.rb and
 # spec/ruby_llm/protocols/invoke_model/{titan_multimodal_embeddings,cohere_embeddings,nova_embeddings,
-# stability_images}_spec.rb @ ruby_llm 2.2.3
+# stability_images}_spec.rb @ ruby_llm 2.3.0
 #
 # The requests go to a local server; ruby_llm stubs them.
 require "../spec_helper"

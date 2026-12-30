@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/anthropic/streaming_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/anthropic/streaming_spec.rb @ ruby_llm 2.3.0
 #
 # Where ruby_llm stubs HTTP, the events here come from a server on 127.0.0.1
 # through the real transport and the Anthropic provider.
@@ -42,6 +42,29 @@ private SEARCH        = %({"type": "server_tool_use", "id": "srv_1", "name": "we
 
 private CITATION = %({"type": "char_location", "cited_text": "Matz created Ruby in 1995", "document_index": 0,
   "document_title": "facts.txt", "start_char_index": 0, "end_char_index": 25})
+
+# A whole streamed turn with *events* in it.
+private def turn(stop_reason : String, *events : String) : FakeLLM::Reply
+  AnthropicSpec.sse([MESSAGE_START] + events.to_a +
+                    [%({"type": "message_delta", "delta": {"stop_reason": "#{stop_reason}"}, "usage": {}}), MESSAGE_STOP])
+end
+
+# Counts how often it ran.
+private class UnrunnableWeather < CrystalLLM::Tool
+  description "Returns the weather in a city"
+  parameter :city, description: "City name"
+
+  getter runs = 0
+
+  def self.tool_name : String
+    "weather"
+  end
+
+  def execute(city : String)
+    @runs += 1
+    "ran for #{city}"
+  end
+end
 
 private CITED_BLOCKS = [
   {"Matz made Ruby.", true},
@@ -201,6 +224,91 @@ describe CrystalLLM::Protocols::Anthropic::Streaming do
     second.raw_content.should be_nil
     second.server_tool_calls.should be_empty
     protocol.stream_json_keys.should eq([1])
+  end
+
+  describe "a pause_turn continuation that ends in cited text" do
+    search = %({"type": "server_tool_use", "id": "srv_1", "name": "web_search", "input": {}})
+    citation = %({"type": "web_search_result_location", "url": "https://a.example", "cited_text": "two"})
+    text = %({"type": "text", "text": "two", "citations": [#{citation}]})
+
+    it "keeps the citations for replay" do
+      AnthropicSpec.with_chat(FakeLLM.json(%({"content": [#{search}], "stop_reason": "pause_turn"})),
+        FakeLLM.json(%({"content": [#{text}], "stop_reason": "end_turn"}))) do |chat, _requests|
+        chat.ask("Search").raw_content.should eq(j("[#{search}, #{text}]"))
+      end
+    end
+
+    it "keeps the citations of a streamed continuation for replay" do
+      first = turn("pause_turn", block_start(0, search), block_stop(0))
+      last = turn("end_turn", block_start(0, %({"type": "text", "text": ""})),
+        delta(0, %({"type": "citations_delta", "citation": #{citation}})), text_delta(0, "two"), block_stop(0))
+      AnthropicSpec.with_chat(first, last) do |chat, _requests|
+        chat.ask("Search") { |_chunk| }.raw_content.should eq(j("[#{search}, #{text}]"))
+      end
+    end
+  end
+
+  describe "a stream that never matched its schema" do
+    weather = %({"type": "tool_use", "id": "toolu_1", "name": "weather", "input": {}})
+
+    it "runs none of the tool calls, finished or left open" do
+      search = %({"type": "server_tool_use", "id": "srv_1", "name": "web_search", "input": {}})
+      reply = turn("schema_enforcement_failed", block_start(0, search), block_stop(0),
+        block_start(1, weather), input_json(1, %({"city":"Rome"})), block_stop(1),
+        block_start(2, %({"type": "tool_use", "id": "toolu_2", "name": "weather", "input": {}})),
+        input_json(2, %({"ci)))
+      AnthropicSpec.with_chat(reply) do |chat, requests|
+        tool = UnrunnableWeather.new
+        message = chat.with_tools(tool).ask("Weather in Rome?") { |_chunk| }
+
+        message.finish_reason.should eq("schema_enforcement_failed")
+        message.tool_calls.should be_empty
+        message.raw_content.should eq(j("[#{search}]"))
+        tool.runs.should eq(0)
+        requests.size.should eq(1)
+      end
+    end
+
+    it "runs no tool call of a stream without server tools" do
+      reply = turn("schema_enforcement_failed", block_start(0, weather), input_json(0, %({"city":"Rome"})),
+        block_stop(0))
+      AnthropicSpec.with_chat(reply) do |chat, requests|
+        tool = UnrunnableWeather.new
+        message = chat.with_tools(tool).ask("Weather in Rome?") { |_chunk| }
+
+        message.finish_reason.should eq("schema_enforcement_failed")
+        message.tool_calls.should be_empty
+        message.raw_content.should be_nil
+        tool.runs.should eq(0)
+        requests.size.should eq(1)
+      end
+    end
+  end
+
+  describe "a turn that starts with an MCP server tool list" do
+    listing = %({"type": "mcp_tool_listing", "mcp_server_name": "docs",
+      "tools": [{"name": "search", "description": "Searches", "input_schema": {"type": "object"}}]})
+    text = %({"type": "text", "text": "hello"})
+
+    it "keeps the list of a turn that called no tool and replays it unchanged" do
+      reply = FakeLLM.json(%({"content": [#{listing}, #{text}], "stop_reason": "end_turn"}))
+      AnthropicSpec.with_chat(reply) do |chat, _requests|
+        response = chat.ask("Hi")
+
+        response.raw_content.should eq(j("[#{listing}, #{text}]"))
+        response.server_tool_calls.should be_empty
+        JSON.parse(chat.render.to_json)["messages"].as_a.last.should eq(
+          j(%({"role": "assistant", "content": [#{listing}, #{text}]})))
+      end
+    end
+
+    it "keeps the list of a streamed turn" do
+      reply = turn("end_turn", block_start(0, listing), block_stop(0),
+        block_start(1, %({"type": "text", "text": ""})), text_delta(1, "hello"), block_stop(1))
+      AnthropicSpec.with_chat(reply) do |chat, _requests|
+        chat.ask("Hi") { |_chunk| }.raw_content.should eq(j("[#{listing}, #{text}]"))
+      end
+    end
   end
 
   describe "content block reconstruction" do

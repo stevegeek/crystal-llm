@@ -1,5 +1,5 @@
 # ported from spec/ruby_llm/providers/bedrock_spec.rb, providers/bedrock/connection_spec.rb,
-# providers/bedrock/capabilities_spec.rb, and providers/bedrock/models_spec.rb @ ruby_llm 2.2.3
+# providers/bedrock/capabilities_spec.rb, and providers/bedrock/models_spec.rb @ ruby_llm 2.3.0
 #
 # Signatures are checked against values an independent SigV4 implementation
 # computed (it reproduces the signing key of the AWS documentation's example),
@@ -367,6 +367,84 @@ describe CrystalLLM::Providers::Bedrock do
     end
   end
 
+  # ruby_llm runs these on Faraday 1, which hands over a body before its
+  # status; the outcomes hold here as well.
+  describe "streaming" do
+    # A frame starts with its length, so a 123-byte frame starts with "\0\0\0{".
+    frame_of_123_bytes = ->(build : Proc(String, Bytes)) do
+      (0..123).map { |size| build.call("." * size) }.find! { |encoded| encoded.size == 123 }
+    end
+
+    stream_converse = ->(base : String, chunks : Array(String)) do
+      BedrockSpec.provider(BedrockSpec.config(base, max_retries: 0)).complete([BedrockSpec.user("Hello")],
+        tools: BedrockSpec.tools, temperature: nil, model: model("amazon.nova-2-lite-v1:0")) do |chunk|
+        chunks << chunk.content.to_s
+      end
+    end
+
+    it "streams an answer whose first frame starts with \"{\" after its zero bytes" do
+      first = frame_of_123_bytes.call(->(padding : String) {
+        BedrockSpec.frame({":event-type" => "contentBlockDelta", ":message-type" => "event"},
+          {contentBlockIndex: 0, delta: {text: "Hi#{padding}"}}.to_json)
+      })
+      body = BedrockSpec.join(first, BedrockSpec.event("messageStop", {stopReason: "end_turn"}),
+        BedrockSpec.event("metadata", {usage: {inputTokens: 3, outputTokens: 1}}))
+      BedrockSpec.with_server(BedrockSpec.stream_handler(body)) do |base, _requests|
+        chunks = [] of String
+        stream_converse.call(base, chunks)
+
+        first[0, 4].should eq(Bytes[0, 0, 0, 123])
+        chunks.join.should start_with("Hi")
+      end
+    end
+
+    it "raises RateLimitError for a throttlingException frame that starts with \"{\" after its zero bytes" do
+      throttled = frame_of_123_bytes.call(->(padding : String) {
+        BedrockSpec.exception("throttlingException", {message: "Too many requests#{padding}"}.to_json)
+      })
+      BedrockSpec.with_server(BedrockSpec.stream_handler(throttled)) do |base, _requests|
+        expect_raises(CrystalLLM::RateLimitError, /Too many requests/) { stream_converse.call(base, [] of String) }
+      end
+    end
+
+    {400 => {"ValidationException", CrystalLLM::BadRequestError},
+     403 => {"AccessDeniedException", CrystalLLM::ForbiddenError},
+     429 => {"ThrottlingException", CrystalLLM::RateLimitError}}.each do |status, (type, error_class)|
+      it "raises #{error_class} for a #{status} #{type} from converse-stream" do
+        reply = BedrockSpec.json_handler({message: "#{type} message"}.to_json, status, {"x-amzn-ErrorType" => type})
+        BedrockSpec.with_server(reply) do |base, _requests|
+          error = expect_raises(CrystalLLM::Error, "#{type} message") { stream_converse.call(base, [] of String) }
+          error.class.should eq(error_class)
+        end
+      end
+    end
+
+    it "raises the error a JSON body sent as a success reports" do
+      BedrockSpec.with_server(BedrockSpec.json_handler(%({"message": "Service overloaded"}))) do |base, _requests|
+        expect_raises(CrystalLLM::ServerError, "Service overloaded") { stream_converse.call(base, [] of String) }
+      end
+    end
+
+    it "calls a success body that is neither JSON nor an event stream unreadable" do
+      BedrockSpec.with_server(BedrockSpec.json_handler(%({"message": "cut off))) do |base, _requests|
+        expect_raises(CrystalLLM::Error, "Bedrock returned an unreadable event stream") do
+          stream_converse.call(base, [] of String)
+        end
+      end
+    end
+  end
+
+  # An addition: AWS answers 424 when a model fails on its side.
+  it "raises a ServerError for a 424" do
+    reply = BedrockSpec.json_handler(%({"message": "The model failed"}), 424)
+    BedrockSpec.with_server(reply) do |base, _requests|
+      expect_raises(CrystalLLM::ServerError, "The model failed") do
+        BedrockSpec.provider(BedrockSpec.config(base, max_retries: 0)).complete([BedrockSpec.user("Hello")],
+          tools: BedrockSpec.tools, temperature: nil, model: model("amazon.nova-2-lite-v1:0"))
+      end
+    end
+  end
+
   describe "retried requests" do
     # The first attempt fails once SigV4's five-minute window has passed.
     fail_once = ->(body : String, content_type : String) do
@@ -414,6 +492,20 @@ describe CrystalLLM::Providers::Bedrock do
         requests.last.resource.should eq("/model/amazon.nova-2-lite-v1:0/converse-stream")
         requests.last.headers["Accept"].should eq("application/vnd.amazon.eventstream")
         requests.map(&.headers["X-Amz-Date"]).should eq(%w[20261002T141202Z 20261002T141802Z])
+      end
+    end
+
+    it "reraises a connection error from a converse-stream block without retrying" do
+      body = BedrockSpec.event("contentBlockDelta", {contentBlockIndex: 0, delta: {text: "Hi"}})
+      BedrockSpec.with_server(BedrockSpec.stream_handler(body)) do |base, requests|
+        original = CrystalLLM::ConnectionError.new("consumer failed")
+        error = expect_raises(CrystalLLM::ConnectionError) do
+          BedrockSpec.provider(BedrockSpec.config(base)).complete([BedrockSpec.user("Hello")],
+            tools: BedrockSpec.tools, temperature: nil, model: model("amazon.nova-2-lite-v1:0")) { |_chunk| raise original }
+        end
+
+        error.should be(original)
+        requests.size.should eq(1)
       end
     end
 
@@ -547,6 +639,19 @@ describe CrystalLLM::Providers::Bedrock do
         expect_signed.call("#{base}/bedrock", requests[1], requests[1].resource, "bedrock")
         URI.parse(requests[1].resource).query_params.to_h.should eq({"typeEquals" => "SYSTEM_DEFINED", "nextToken" => "a+b="})
         expect_signed.call("#{base}/mantle", requests[2], "/mantle/v1/models", "bedrock-mantle")
+      end
+    end
+
+    it "sends the request headers unsigned beside a control plane signature" do
+      BedrockSpec.with_server(reply) do |base, requests|
+        config = BedrockSpec.config("#{base}/bedrock")
+        config.request_headers = {"X-Gateway-Key" => "gw-secret", "Authorization" => "Bearer gateway"}
+        provider = BedrockSpec.provider(config)
+        provider.signed_get(provider.control_api_base, "/foundation-models")
+
+        expect_signed.call("#{base}/bedrock", requests[0], "/bedrock/foundation-models", "bedrock")
+        requests[0].headers["X-Gateway-Key"].should eq("gw-secret")
+        requests[0].headers["Authorization"].should_not contain("x-gateway-key")
       end
     end
 

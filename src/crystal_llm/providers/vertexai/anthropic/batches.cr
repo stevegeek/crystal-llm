@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/vertexai/anthropic/batches.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/vertexai/anthropic/batches.rb @ ruby_llm 2.3.0
 require "json"
 require "../../../protocols/vertexai/batch_prediction"
 
@@ -11,7 +11,16 @@ module CrystalLLM
           include CrystalLLM::Protocols::VertexAI::BatchPrediction
 
           private def vertex_batch_request(request : Protocol::Payload) : Protocol::Payload
-            json(custom_id: request["custom_id"]?, request: batch_payload(request))
+            json(custom_id: request["custom_id"]?, request: without_block_binding(batch_payload(request)))
+          end
+
+          # A batch row carries a body and no headers, so the binding would
+          # travel without the beta it needs.
+          private def without_block_binding(payload : Protocol::Payload) : Protocol::Payload
+            settings = payload["thinking"]?.try(&.as_h?)
+            return payload unless settings
+
+            payload.merge({"thinking" => JSON::Any.new(settings.reject("block_binding"))})
           end
 
           private def validate_batch_requests!(requests : Array(Protocol::Payload)) : Nil
@@ -34,13 +43,12 @@ module CrystalLLM
 
           private def parse_vertex_batch_result(line : JSON::Any, fallback_index : Int32) : CrystalLLM::Batch::Result?
             index = vertex_batch_result_index(line, fallback_index)
-            body = Support::JSONValue.dig?(line, "response", "body") || Support::JSONValue.dig?(line, "response")
+            body = vertex_batch_response(line)
 
             if body
               CrystalLLM::Batch::Result.new(index: index, result: parse_completion_body(body, raw: body.as_h?))
             else
-              message = Support::JSONValue.string?(Support::JSONValue.dig?(line, "status", "message")) ||
-                        batch_error_message(line)
+              message = vertex_batch_status_message(line)
               CrystalLLM::Batch::Result.new(index: index, failure_status: batch_failure(index.to_s, message))
             end
           end

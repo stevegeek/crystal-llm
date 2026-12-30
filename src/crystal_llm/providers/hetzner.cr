@@ -1,5 +1,7 @@
-# ported from lib/ruby_llm/providers/hetzner.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/hetzner.rb @ ruby_llm 2.3.0
 require "../protocols/chat_completions"
+require "../protocols/anthropic"
+require "./hetzner/anthropic"
 require "./hetzner/chat"
 
 # The options `register` defines at runtime in ruby_llm.
@@ -19,6 +21,19 @@ module CrystalLLM
       end
 
       protocol :chat_completions, Hetzner::ChatCompletions
+
+      # Hetzner counts tokens only on its Anthropic-compatible route,
+      # whichever protocol the chat itself runs on. Its cache takes no
+      # request option, so the count renders no cache markers.
+      #
+      # :nodoc:
+      def count_tokens(messages : Array(Message), *, model : Model, tools : Hash(String, Tool) = {} of String => Tool,
+                       tool_prefs : Protocol::Payload? = nil, thinking : Thinking::Config? = nil,
+                       schema : Protocol::Payload? = nil, citations : Bool = false, caching : Protocol::Caching = nil,
+                       protocol : String | Symbol | Nil = nil) : Int64
+        Hetzner::Anthropic.new(self, model).count_tokens(messages, tools: tools, tool_prefs: tool_prefs,
+          thinking: thinking, schema: schema, citations: citations, caching: false)
+      end
 
       def api_base : String
         configured_api_base("hetzner_api_base", "https://inference.hetzner.com/v1",
@@ -42,10 +57,9 @@ module CrystalLLM
         %w[hetzner_api_key]
       end
 
-      # Returns `true`: Hetzner Inference is experimental and changes its
-      # model selection faster than the registry tracks it, so model ids
-      # are accepted as given. Call `CrystalLLM.models.refresh` to pull the
-      # live catalog.
+      # Returns `true`: model ids are accepted as given, so models Hetzner
+      # adds work before the registry lists them. Call
+      # `CrystalLLM.models.refresh` to pull the live catalog.
       def self.assume_models_exist? : Bool
         true
       end

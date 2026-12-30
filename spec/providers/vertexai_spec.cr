@@ -411,10 +411,10 @@ describe CrystalLLM::Providers::VertexAI do
       end
     end
 
-    it "takes neither the block binding beta nor file references" do
+    it "binds thinking blocks to their conversation" do
       protocol = VertexAI::Anthropic.new(bare_provider, VertexSpec.model("claude-haiku-4-5"))
 
-      protocol.thinking_block_binding?.should be_false
+      protocol.thinking_block_binding?.should be_true
     end
   end
 

@@ -1,6 +1,6 @@
 # ported from spec/ruby_llm/providers/anthropic_spec.rb and the Anthropic
 # examples of provider_spec.rb, provider_api_base_spec.rb, and
-# provider_account_identity_spec.rb @ ruby_llm 2.2.3
+# provider_account_identity_spec.rb @ ruby_llm 2.3.0
 #
 # The requests of the end-to-end examples go to a server on 127.0.0.1, where
 # ruby_llm replays recorded ones.
@@ -316,7 +316,7 @@ describe CrystalLLM::Providers::Anthropic do
         complete(provider, provider_tools: entries, headers: {"Anthropic-Beta" => "mine"})
 
         payload = JSON.parse(requests.first.body)
-        requests.first.headers["anthropic-beta"].should eq("mcp-client-2025-11-20,mine")
+        requests.first.headers["anthropic-beta"].should eq("mcp-client-2026-11-21,mine")
         payload["mcp_servers"].should eq(j(%([{"type": "url", "name": "docs", "url": "https://mcp.example.com",
                                                "authorization_token": "token"}])))
         payload["tools"].should eq(j(%([{"type": "mcp_toolset", "mcp_server_name": "docs",

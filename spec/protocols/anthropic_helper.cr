@@ -269,4 +269,17 @@ module AnthropicSpec
                        & : CrystalLLM::Providers::Anthropic, Array(TransportSpec::Request) ->) : Nil
     with_server(replies.to_a) { |provider, requests| yield provider, requests }
   end
+
+  # The same server, with the global configuration pointing the Anthropic
+  # provider at it and a chat with *model*.
+  def self.with_chat(*replies : FakeLLM::Reply, model : String = "claude-haiku-4-5",
+                     & : CrystalLLM::Chat, Array(TransportSpec::Request) ->) : Nil
+    with_server(replies.to_a) do |provider, requests|
+      CrystalLLM::Provider.register(:anthropic, CrystalLLM::Providers::Anthropic)
+      CrystalLLM.config.anthropic_api_key = "test-key"
+      CrystalLLM.config.anthropic_api_base = provider.api_base
+      CrystalLLM.config.max_retries = 0
+      yield CrystalLLM.chat(model: model, provider: :anthropic), requests
+    end
+  end
 end

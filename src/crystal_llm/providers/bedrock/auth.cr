@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/bedrock/auth.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/bedrock/auth.rb @ ruby_llm 2.3.0
 require "digest/sha256"
 require "json"
 require "openssl/hmac"
@@ -134,6 +134,7 @@ module CrystalLLM
         private def prepare_signed_request(request : Transport::Request, params : Hash(String, String),
                                            headers : Hash(String, String)) : Nil
           params.each { |name, value| request.params[name] = value }
+          @config.request_headers.each { |name, value| request.headers[name] = value }
           headers.each { |name, value| request.headers[name] = value }
         end
 

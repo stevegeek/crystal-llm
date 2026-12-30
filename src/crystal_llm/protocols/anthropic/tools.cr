@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/anthropic/tools.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/anthropic/tools.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -32,8 +32,20 @@ module CrystalLLM
           "browser"  => "Not executed: an earlier action in this turn failed.",
         }
 
+        WAIT_TOOL = {"type" => JSON::Any.new("wait_20261101"), "name" => JSON::Any.new("wait")}
+
         def find_tool_uses(blocks : Array(JSON::Any)) : Array(JSON::Any)
           blocks.select { |block| block_type(block) == "tool_use" }
+        end
+
+        # A tool_use block that code running in a server tool made, rather
+        # than the model itself. Its turn replays as returned, with the
+        # caller the paused code waits on.
+        def programmatic_tool_use?(block : JSON::Any) : Bool
+          return false unless block_type(block) == "tool_use"
+
+          caller = block.as_h["caller"]?.try(&.as_h?)
+          !caller.nil? && caller["type"]?.try(&.as_s?) != "direct"
         end
 
         def tool_search_block?(block : JSON::Any) : Bool
@@ -49,12 +61,13 @@ module CrystalLLM
         end
 
         def render_tool_result_block(msg : Message, *, citations : Bool = false,
-                                     tool_call : ToolCall? = nil) : Hash(String, JSON::Any)
+                                     tool_call : ToolCall? = nil, background : Bool = true) : Hash(String, JSON::Any)
           block = Support::JSONValue.object(
             type: "tool_result",
             tool_use_id: msg.provider_call_id,
             content: render_tool_result_content(msg, citations: citations)
           )
+          block["status"] = JSON::Any.new("running") if background && msg.background?
           namespace = tool_call.try(&.namespace)
           return block unless namespace
 
@@ -95,13 +108,15 @@ module CrystalLLM
         end
 
         def function_for(tool : Tool) : Hash(String, JSON::Any)
+          return WAIT_TOOL.dup if tool.is_a?(CrystalLLM::Tools::Wait)
+
           input_schema = tool.parameters_schema ||
                          Tool::SchemaDefinition.from_parameters(tool.declared_parameters).try(&.json_schema)
 
           declaration = Support::JSONValue.object(
             name: tool.name,
             description: tool.description,
-            input_schema: input_schema || default_input_schema
+            input_schema: input_schema.try(&.reject("strict")) || default_input_schema
           )
           declaration["defer_loading"] = JSON::Any.new(true) if deferred?(tool)
 
@@ -199,8 +214,7 @@ module CrystalLLM
             type: "object",
             properties: {} of String => JSON::Any,
             required: [] of JSON::Any,
-            additionalProperties: false,
-            strict: true
+            additionalProperties: false
           )
         end
 

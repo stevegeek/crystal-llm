@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/bedrock/anthropic_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/providers/bedrock/anthropic_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm drives these through a chat; here the provider is called as a
 # chat calls it, against a local server.
@@ -90,6 +90,23 @@ describe CrystalLLM::Providers::Bedrock::Anthropic do
         source.should eq(j({type: "base64", media_type: "image/png", data: Base64.strict_encode(image)}.to_json))
       end
     end
+
+    it "fetches remote images through the chat context configuration when inlining" do
+      image = File.read(File.expand_path("../../fixtures/ruby.png", __DIR__))
+      handler = ->(context : HTTP::Server::Context, _index : Int32) do
+        context.response.content_type = "image/png"
+        context.response.print(image)
+        nil
+      end
+      BedrockSpec.with_server(handler) do |proxy, requests|
+        config = BedrockSpec.config(region: "eu-central-1")
+        config.http_proxy = proxy
+        message = BedrockSpec.user("What is this?", attachments: ["http://127.0.0.1:9/ruby.png"])
+        BedrockSpec.provider(config).render([message], tools: BedrockSpec.tools, temperature: nil, model: claude)
+
+        requests.map(&.resource).should eq(["http://127.0.0.1:9/ruby.png"])
+      end
+    end
   end
 
   describe "responses" do
@@ -137,6 +154,26 @@ describe CrystalLLM::Providers::Bedrock::Anthropic do
       body = BedrockSpec.exception("throttlingException", %({"message": "Too many requests"}))
       BedrockSpec.with_server(BedrockSpec.stream_handler(body)) do |base, _requests|
         expect_raises(CrystalLLM::RateLimitError, /Too many requests/) { complete(provider(base)) { } }
+      end
+    end
+
+    it "raises the error its HTTP status reports when streaming" do
+      reply = BedrockSpec.json_handler(%({"message": "Too many requests"}), 429,
+        {"x-amzn-ErrorType" => "ThrottlingException"})
+      BedrockSpec.with_server(reply) do |base, _requests|
+        expect_raises(CrystalLLM::RateLimitError, "Too many requests") { complete(provider(base)) { } }
+      end
+    end
+
+    it "reraises a connection error from the block without retrying" do
+      body = BedrockSpec.chunk_event({type: "content_block_delta", index: 0, delta: {type: "text_delta", text: "Hi"}})
+      BedrockSpec.with_server(BedrockSpec.stream_handler(body)) do |base, requests|
+        original = CrystalLLM::ConnectionError.new("consumer failed")
+        retrying = BedrockSpec.provider(BedrockSpec.config(base, region: "eu-central-1", max_retries: 1))
+
+        error = expect_raises(CrystalLLM::ConnectionError) { complete(retrying) { |_chunk| raise original } }
+        error.should be(original)
+        requests.size.should eq(1)
       end
     end
   end

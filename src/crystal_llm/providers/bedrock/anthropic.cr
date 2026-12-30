@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/bedrock/anthropic.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/bedrock/anthropic.rb @ ruby_llm 2.3.0
 require "base64"
 require "json"
 require "../../protocols/anthropic"
@@ -14,6 +14,7 @@ module CrystalLLM
       # so a prompt cache survives the tools a model loads on demand.
       class Anthropic < Protocols::Anthropic
         include Protocols::Bedrock::EventStream
+        include Protocols::Anthropic::InlineSources
 
         ANTHROPIC_VERSION = "bedrock-2023-05-31"
         TOOL_SEARCH_BETA  = "tool-search-tool-2025-10-19"
@@ -36,12 +37,19 @@ module CrystalLLM
                            stream : Bool = false, max_output_tokens : Int64? = nil, schema : Payload? = nil,
                            thinking : Thinking::Config? = nil, citations : Bool = false, caching : Caching = nil,
                            tool_prefs : Payload? = nil) : Payload
-          payload = super.reject("model", "stream")
-          payload["messages"] = inline_url_sources(payload["messages"])
-          if system = payload["system"]?
-            payload["system"] = inline_url_sources(system) if Support::JSONValue.truthy?(system)
-          end
+          payload = inline_payload_sources(super.reject("model", "stream"))
           payload.merge({"anthropic_version" => JSON::Any.new(ANTHROPIC_VERSION)})
+        end
+
+        def render_count_tokens_payload(messages : Array(Message), *, tools : ToolSet, model : Model,
+                                        tool_prefs : Payload? = nil, thinking : Thinking::Config? = nil,
+                                        schema : Payload? = nil, citations : Bool = false,
+                                        caching : Caching = nil) : Payload
+          counted = super
+          if settings = counted["thinking"]?.try(&.as_h?)
+            counted["thinking"] = JSON::Any.new(settings.reject("block_binding"))
+          end
+          counted
         end
 
         def parse_count_tokens_response(response : Transport::Response) : Int64
@@ -72,7 +80,7 @@ module CrystalLLM
           response = @connection.post(url, render_invoke_body(payload, headers).to_json, usage: @usage_tracker) do |request|
             without_beta_header(headers).each { |name, value| request.headers[name] = value }
           end
-          parse_completion_response(response)
+          with_advisor_usage { parse_completion_response(response) }
         end
 
         def stream_events(url : String, payload, additional_headers : Hash(String, String) = {} of String => String,
@@ -110,35 +118,6 @@ module CrystalLLM
 
         private def without_beta_header(headers : Headers) : Headers
           canonical_beta_headers(headers).reject(Chat::BETA_HEADER)
-        end
-
-        # Bedrock does not fetch URLs, so remote images and documents travel
-        # as their bytes.
-        private def inline_url_sources(blocks : JSON::Any) : JSON::Any
-          list = blocks.as_a?
-          return blocks unless list
-
-          JSON::Any.new(list.map do |block|
-            fields = block.as_h?
-            next block unless fields
-            next JSON::Any.new(inline_url_source(fields)) if url_source?(fields)
-
-            content = fields["content"]?
-            content && content.as_a? ? JSON::Any.new(fields.merge({"content" => inline_url_sources(content)})) : block
-          end)
-        end
-
-        private def url_source?(block : Hash(String, JSON::Any)) : Bool
-          source = block["source"]?.try(&.as_h?)
-          !source.nil? && Support::JSONValue.string?(source["type"]?) == "url"
-        end
-
-        private def inline_url_source(block : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
-          attachment = Attachment.new(Support::JSONValue.string?(Support::JSONValue.dig?(block, "source", "url")).to_s,
-            config: @config)
-          block.merge({
-            "source" => json_value({type: "base64", media_type: attachment.mime_type, data: attachment.encoded}),
-          })
         end
 
         # Application inference profile ARNs contain '/', which Bedrock

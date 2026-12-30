@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/bedrock/async_videos.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/bedrock/async_videos.rb @ ruby_llm 2.3.0
 require "json"
 require "uri"
 require "uuid"

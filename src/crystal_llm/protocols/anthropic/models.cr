@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/anthropic/models.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/anthropic/models.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -21,6 +21,10 @@ module CrystalLLM
           "structured_outputs" => "structured_output",
           "thinking"           => "reasoning",
         }
+
+        # The usage of the advisor's runs while a request is accounted for, or
+        # nil when none is.
+        @advisor_iterations : Array(JSON::Any)? = nil
 
         def list_models : Array(Model)
           models = [] of Model
@@ -148,7 +152,7 @@ module CrystalLLM
           fields = usage.try(&.as_h?)
           return {} of String => JSON::Any unless fields
 
-          iterations = fields["iterations"]?.try(&.as_a?)
+          iterations = executor_iterations(fields["iterations"]?.try(&.as_a?))
           return fields unless iterations && !iterations.empty?
 
           summed = fields.dup
@@ -158,6 +162,25 @@ module CrystalLLM
           end
           iteration_cache_creation(iterations).try { |breakdown| summed["cache_creation"] = JSON::Any.new(breakdown) }
           summed
+        end
+
+        # Advisor iterations ran on another model and are billed apart,
+        # except in a batch result, which records one entry per request.
+        private def executor_iterations(iterations : Array(JSON::Any)?) : Array(JSON::Any)?
+          return iterations unless @advisor_iterations && iterations
+
+          advisor, executor = iterations.partition do |item|
+            item.as_h?.try(&.["type"]?).try(&.as_s?) == "advisor_message"
+          end
+          @advisor_iterations = advisor
+          executor
+        end
+
+        private def advisor_tokens(usage : Hash(String, JSON::Any)) : Tokens
+          Tokens.new(input: usage_count(usage["input_tokens"]?), output: usage_count(usage["output_tokens"]?),
+            cache_read: usage_count(usage["cache_read_input_tokens"]?),
+            cache_write: usage_count(usage["cache_creation_input_tokens"]?),
+            cache_write_by_ttl: parse_cache_write_by_ttl({"usage" => JSON::Any.new(usage)}))
         end
 
         private def iteration_cache_creation(iterations : Array(JSON::Any)) : Hash(String, JSON::Any)?

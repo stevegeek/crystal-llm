@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/bedrock/mantle/anthropic.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/bedrock/mantle/anthropic.rb @ ruby_llm 2.3.0
 require "json"
 require "../../../protocols/anthropic"
 require "../mantle"
@@ -22,17 +22,17 @@ module CrystalLLM
             "anthropic/v1/messages/count_tokens"
           end
 
-          def thinking_block_binding? : Bool
-            false
-          end
-
           private def provider_file_references? : Bool
             false
           end
 
+          private def sync_response(payload : Payload, additional_headers : Headers = Headers.new) : Message
+            with_advisor_usage { super(payload, beta_headers(additional_headers, payload)) }
+          end
+
           private def post_count_tokens(payload : Payload) : Transport::Response
             url = count_tokens_url
-            signed_post(url, payload)
+            signed_post(url, payload, beta_headers(Headers.new, payload))
           end
 
           private def mantle_headers : Protocol::Headers

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/anthropic_compaction_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/anthropic_compaction_spec.rb @ ruby_llm 2.3.0
 require "./anthropic_helper"
 
 private def j(text : String) : JSON::Any

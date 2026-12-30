@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://inference.hetzner.com/v1/chat/completions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"Aleph-Alpha/Bienenelfe-1\",\"usage\":{\"prompt_tokens\":39,\"completion_tokens\":2,\"total_tokens\":41,\"completion_tokens_details\":{\"reasoning_tokens\":0},\"prompt_tokens_details\":{\"cached_tokens\":16,\"created_cache_tokens\":16,\"multimodal_tokens\":null}},\"choices\":[{\"message\":{\"content\":\"ok\",\"role\":\"assistant\",\"refusal\":null,\"annotations\":null,\"audio\":null,\"function_call\":null,\"reasoning\":null},\"index\":0,\"logprobs\":null,\"finish_reason\":\"stop\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"id\":\"chatcmpl-8f1dcd7e-4ff9-4e29-91b4-93783de362a7\",\"object\":\"chat.completion\",\"created\":1798031249,\"system_fingerprint\":null,\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null,\"metrics\":null}"
+  }
+]

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/converse/chat.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/converse/chat.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -201,6 +201,8 @@ module CrystalLLM
                             search_results : Bool = false, tool_text : Bool = false) : Array(JSON::Any)
           rendered = [] of JSON::Any
           tool_result_blocks = [] of JSON::Any
+          assistant_attachments = [] of JSON::Any
+          dropped_assistant = false
           calls = {} of ToolCall::Collection::Key => ToolCall
 
           messages.each do |msg|
@@ -212,21 +214,56 @@ module CrystalLLM
               next
             end
 
+            tool_result_blocks.concat(assistant_attachments)
+            assistant_attachments = render_assistant_attachments(msg, citations: citations)
             message = render_non_tool_message(msg, caching: caching, citations: citations, tool_text: tool_text)
             if message && joins_tool_results?(message, tool_result_blocks)
               tool_result_blocks.concat(message["content"].as_a)
               next
             end
 
-            unless tool_result_blocks.empty?
-              rendered << JSON::Any.new(json(role: "user", content: tool_result_blocks))
-              tool_result_blocks = [] of JSON::Any
-            end
-            rendered << JSON::Any.new(message) if message
+            flush_user_blocks(rendered, tool_result_blocks, merge: dropped_assistant)
+            dropped_assistant = apply_rendered_message(rendered, msg, message, merge: dropped_assistant)
           end
 
-          rendered << JSON::Any.new(json(role: "user", content: tool_result_blocks)) unless tool_result_blocks.empty?
+          tool_result_blocks.concat(assistant_attachments)
+          flush_user_blocks(rendered, tool_result_blocks, merge: dropped_assistant)
           rendered
+        end
+
+        def flush_user_blocks(rendered : Array(JSON::Any), blocks : Array(JSON::Any), *, merge : Bool = false) : Nil
+          return if blocks.empty?
+
+          append_rendered_message(rendered, json(role: "user", content: blocks.dup), merge: merge)
+          blocks.clear
+        end
+
+        # Returns whether an assistant message was left out just before the
+        # next one, so the user messages around it become one.
+        def apply_rendered_message(rendered : Array(JSON::Any), msg : Message, message : Payload?, *,
+                                   merge : Bool = false) : Bool
+          return msg.role == "assistant" || merge unless message
+
+          append_rendered_message(rendered, message, merge: merge)
+          false
+        end
+
+        def append_rendered_message(rendered : Array(JSON::Any), message : Payload, *, merge : Bool = false) : Nil
+          last = rendered.last?.try(&.as_h)
+          if merge && last && last["role"] == message["role"]
+            last["content"].as_a.concat(message["content"].as_a)
+          else
+            rendered << JSON::Any.new(message)
+          end
+        end
+
+        # Only user messages take images and documents, so a replayed turn's
+        # attachments ride the user message after it, behind any tool results.
+        def render_assistant_attachments(msg : Message, *, citations : Bool = false) : Array(JSON::Any)
+          return [] of JSON::Any unless msg.role == "assistant" && !msg.attachments.empty?
+
+          [JSON::Any.new(json(text: "Attachments from the assistant:"))] +
+            Media.render_content(nil, msg.attachments, used_document_names: @used_document_names, citations: citations)
         end
 
         def joins_tool_results?(message : Payload?, tool_result_blocks : Array(JSON::Any)) : Bool
@@ -235,6 +272,7 @@ module CrystalLLM
 
         def render_non_tool_message(msg : Message, *, caching : Caching = nil, citations : Bool = false,
                                     tool_text : Bool = false) : Payload?
+          msg = msg.with_attachments([] of Attachment) if msg.role == "assistant"
           content = render_message_content(msg, caching: caching, citations: citations, tool_text: tool_text)
           return nil if content.empty?
 
@@ -274,11 +312,16 @@ module CrystalLLM
           blocks = msg.role == "assistant" ? render_thinking_blocks(msg) : [] of JSON::Any
 
           blocks.concat(
-            Media.render_content(msg.content, msg.attachments, used_document_names: @used_document_names,
+            Media.render_content(replayed_text(msg), msg.attachments, used_document_names: @used_document_names,
               citations: citations)
           )
 
           blocks
+        end
+
+        # A turn can hold blank text, which Claude writes but Bedrock refuses.
+        def replayed_text(msg : Message) : String?
+          msg.content unless msg.content.to_s.strip.empty? && msg.role == "assistant"
         end
 
         # Reasoning rebuilt from thinking text goes back only to the

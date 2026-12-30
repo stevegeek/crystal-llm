@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/bedrock/batches.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/bedrock/batches.rb @ ruby_llm 2.3.0
 require "digest/sha256"
 require "json"
 require "random/secure"
@@ -168,9 +168,16 @@ module CrystalLLM
             return CrystalLLM::Batch::Result.new(index: index, result: parse_bedrock_model_output(output, model: model))
           end
 
-          message = Support::JSONValue.string?(Support::JSONValue.dig?(line, "error", "message")) ||
-                    Support::JSONValue.string?(Support::JSONValue.dig?(line, "errorMessage"))
-          CrystalLLM::Batch::Result.new(index: index, failure_status: batch_failure(record_id, message))
+          CrystalLLM::Batch::Result.new(index: index,
+            failure_status: batch_failure(record_id, bedrock_batch_error(line)))
+        end
+
+        private def bedrock_batch_error(line : JSON::Any) : String?
+          error = Support::JSONValue.dig?(line, "error")
+          if message = error.try(&.as_h?).try(&.["errorMessage"]?)
+            error = message if Support::JSONValue.truthy?(message)
+          end
+          batch_error_value(error) || Support::JSONValue.string?(Support::JSONValue.dig?(line, "errorMessage"))
         end
       end
     end

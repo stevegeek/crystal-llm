@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/invoke_model/embedding_batches.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/invoke_model/embedding_batches.rb @ ruby_llm 2.3.0
 require "digest/sha256"
 require "json"
 require "../bedrock/batches"
@@ -92,9 +92,7 @@ module CrystalLLM
           error = records.find { |record| !Support::JSONValue.truthy?(Support::JSONValue.dig?(record, "modelOutput")) }
           return unless error
 
-          batch_error_value(Support::JSONValue.dig?(error, "error")) ||
-            Support::JSONValue.string?(Support::JSONValue.dig?(error, "errorMessage")) ||
-            "Bedrock returned no model output"
+          bedrock_batch_error(error) || "Bedrock returned no model output"
         end
 
         private def consistent_embedding_metadata?(metadata : Array({Int32, Int32, Int32, Bool})) : Bool

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/anthropic/chat_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/anthropic/chat_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm calls the helpers on the `Chat` module or on an allocated
 # protocol. Here they are called on a protocol built for the Anthropic
@@ -15,6 +15,30 @@ end
 
 private def user(content : String?, **options) : CrystalLLM::Message
   AnthropicSpec.user(content, **options)
+end
+
+# Fails the example that runs it, by the count it keeps.
+private class UnrunnableWeather < CrystalLLM::Tool
+  description "Returns the weather in a city"
+  parameter :city, description: "City name"
+
+  getter runs = 0
+
+  def self.tool_name : String
+    "weather"
+  end
+
+  def execute(city : String)
+    @runs += 1
+    "ran for #{city}"
+  end
+end
+
+# A turn of the Anthropic provider that kept *raw_content*, its blocks.
+private def native_answer(raw_content : String) : CrystalLLM::Message
+  CrystalLLM::Provider.register(:anthropic, CrystalLLM::Providers::Anthropic)
+  content = j(raw_content).as_a.compact_map(&.["text"]?.try(&.as_s)).join
+  AnthropicSpec.assistant(content, provider: "anthropic", raw_content: j(raw_content))
 end
 
 private def blocks(text : String) : Array(JSON::Any)
@@ -173,6 +197,74 @@ describe CrystalLLM::Protocols::Anthropic::Chat do
       {citation.url, citation.title, citation.cited_text, citation.text}.should eq(
         {"https://example.com", "Example", "Ruby is fun", "is fun"})
       {citation.start_index, citation.end_index}.should eq({5, 11})
+    end
+  end
+
+  describe "a response that never matched its schema" do
+    call = %({"type": "tool_use", "id": "toolu_1", "name": "weather", "input": {"city": "Rome"}})
+    search = %({"type": "server_tool_use", "id": "srv_1", "name": "web_search", "input": {}})
+    text = %({"type": "text", "text": "{\\"city\\":"})
+
+    it "keeps the stop reason as its own finish reason" do
+      CrystalLLM::Protocols::Anthropic::Chat::FINISH_REASONS["schema_enforcement_failed"].should eq(
+        "schema_enforcement_failed")
+    end
+
+    it "drops the tool calls and keeps the rest" do
+      message = AnthropicSpec.parse(AnthropicSpec.body("[#{search}, #{text}, #{call}]",
+        stop_reason: "schema_enforcement_failed"))
+
+      message.finish_reason.should eq("schema_enforcement_failed")
+      message.tool_calls.should be_empty
+      message.content.should eq(%({"city":))
+      message.raw_content.should eq(j("[#{search}, #{text}]"))
+    end
+
+    it "keeps the tool calls of any other response" do
+      message = AnthropicSpec.parse(AnthropicSpec.body("[#{call}]", stop_reason: "tool_use"))
+
+      message.tool_calls.values.map(&.name).should eq(%w[weather])
+    end
+
+    it "runs none of the tool calls" do
+      reply = FakeLLM.json(AnthropicSpec.body("[#{call}]", stop_reason: "schema_enforcement_failed"))
+      AnthropicSpec.with_chat(reply) do |chat, requests|
+        tool = UnrunnableWeather.new
+
+        chat.with_tools(tool).ask("Weather in Rome?").finish_reason.should eq("schema_enforcement_failed")
+        tool.runs.should eq(0)
+        requests.size.should eq(1)
+      end
+    end
+  end
+
+  describe ".parse_answer_text" do
+    search = %({"type": "server_tool_use", "id": "srv_1", "name": "web_search", "input": {}})
+    result = %({"type": "web_search_tool_result", "tool_use_id": "srv_1", "content": []})
+
+    it "reads the last text block of a turn that ran server tools" do
+      reply = native_answer(%([{"type": "text", "text": "Searching."}, #{search}, #{result},
+        {"type": "text", "text": "{\\"version\\":\\"4.0\\"}"}]))
+
+      CrystalLLM::Protocols::Anthropic.parse_answer_text(reply).should eq(%({"version":"4.0"}))
+      reply.parsed.should eq(j(%({"version": "4.0"})))
+    end
+
+    it "reads a turn without server tools whole" do
+      reply = native_answer(%([{"type": "text", "text": "{\\"version\\":"}, {"type": "text", "text": "\\"4.0\\"}"}]))
+
+      CrystalLLM::Protocols::Anthropic.parse_answer_text(reply).should be_nil
+      reply.parsed.should eq(j(%({"version": "4.0"})))
+    end
+
+    it "has no answer for a turn whose server tools left no text" do
+      CrystalLLM::Protocols::Anthropic.parse_answer_text(native_answer("[#{search}, #{result}]")).should be_nil
+    end
+
+    it "leaves the content of another protocol alone" do
+      reply = AnthropicSpec.assistant("{}", raw_content: j(%([{"text": "{}"}])))
+
+      CrystalLLM::Protocols::Anthropic.parse_answer_text(reply).should be_nil
     end
   end
 
@@ -345,19 +437,29 @@ describe CrystalLLM::Protocols::Anthropic::Chat do
 
       protocol.canonical_beta_headers(headers).should eq({"X-Other" => "1", "anthropic-beta" => "a,b,c"})
       protocol.add_beta(headers, "c,d").should eq({"X-Other" => "1", "anthropic-beta" => "a,b,c,d"})
-      protocol.apply_mcp_beta(AnthropicSpec::Headers.new).should eq({"anthropic-beta" => "mcp-client-2025-11-20"})
+      protocol.apply_mcp_beta(AnthropicSpec::Headers.new).should eq({"anthropic-beta" => "mcp-client-2026-11-21"})
     end
 
     it "joins the betas of provider tools with the caller's" do
-      merged = protocol.tool_headers({"anthropic-beta" => "mcp-client-2025-11-20", "x-tool" => "1"},
+      merged = protocol.tool_headers({"anthropic-beta" => "mcp-client-2026-11-21", "x-tool" => "1"},
         {"Anthropic-Beta" => "mine", "x-tool" => "2"})
 
-      merged.should eq({"anthropic-beta" => "mcp-client-2025-11-20,mine", "x-tool" => "2"})
+      merged.should eq({"anthropic-beta" => "mcp-client-2026-11-21,mine", "x-tool" => "2"})
       protocol.tool_headers({"x-tool" => "1"}, {"x-mine" => "2"}).should eq({"x-tool" => "1", "x-mine" => "2"})
     end
   end
 
   describe "#render_message" do
+    it "leaves out blank text the model wrote beside a tool call or its reasoning" do
+      thinking = j(%({"type": "thinking", "thinking": "hm", "signature": "sig"}))
+      call = AnthropicSpec.tool_call("call_1", "weather")
+      with_call = AnthropicSpec.assistant("\n\n", tool_calls: {"call_1" => call})
+      with_reasoning = AnthropicSpec.assistant("\n", raw_reasoning: JSON::Any.new({"anthropic" => JSON::Any.new([thinking])}))
+
+      block_types(protocol.render_message(with_call)).should eq(%w[tool_use])
+      protocol.render_message(with_reasoning)["content"].as_a.should eq([thinking])
+    end
+
     it "formats attachments before tool calls" do
       message = AnthropicSpec.assistant("Read this before calling the tool",
         attachments: [AnthropicSpec.fixture("ruby.txt")],

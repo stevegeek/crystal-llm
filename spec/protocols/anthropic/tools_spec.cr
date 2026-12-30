@@ -1,5 +1,5 @@
 # ported from spec/ruby_llm/protocols/anthropic/tools_spec.rb and
-# tools_tool_search_spec.rb @ ruby_llm 2.2.3
+# tools_tool_search_spec.rb @ ruby_llm 2.3.0
 require "../anthropic_helper"
 
 private alias Tools = CrystalLLM::Protocols::Anthropic::Tools
@@ -11,6 +11,15 @@ private class WeatherLookupTool < CrystalLLM::Tool
 
   def execute(city : String)
     "weather in #{city}"
+  end
+end
+
+private class BareParameterTool < CrystalLLM::Tool
+  description "Weather"
+  parameter :city
+
+  def execute(city : String)
+    city
   end
 end
 
@@ -72,6 +81,23 @@ private def payload_tools(*tools : CrystalLLM::Tool) : Array(JSON::Any)
 end
 
 describe CrystalLLM::Protocols::Anthropic::Tools do
+  describe ".programmatic_tool_use?" do
+    code_caller = %({"type": "code_execution_20260120", "tool_id": "srvtoolu_abc123"})
+
+    it "is true for a tool call that code made" do
+      Tools.programmatic_tool_use?(j(%({"type": "tool_use", "caller": #{code_caller}}))).should be_true
+    end
+
+    it "is false for a tool call the model made" do
+      Tools.programmatic_tool_use?(j(%({"type": "tool_use", "caller": {"type": "direct"}}))).should be_false
+      Tools.programmatic_tool_use?(j(%({"type": "tool_use"}))).should be_false
+    end
+
+    it "is false for a block that is no tool call" do
+      Tools.programmatic_tool_use?(j(%({"type": "text", "caller": #{code_caller}}))).should be_false
+    end
+  end
+
   describe "#render_tool_call_with_thinking" do
     it "formats a message with content and tool call" do
       JSON::Any.new(protocol.render_tool_call_with_thinking(tool_call_message("Some content"))).should eq(
@@ -274,9 +300,34 @@ describe CrystalLLM::Protocols::Anthropic::Tools do
         j(%({"name": "weather", "description": "Weather", "input_schema": #{schema.to_json}})))
     end
 
-    it "declares a strict empty object schema for a tool without parameters" do
+    it "does not put strict inside the schema for declared parameters" do
+      definition = Tools.function_for(WeatherLookupTool.new)
+
+      definition["input_schema"].as_h.has_key?("strict").should be_false
+      definition.has_key?("strict").should be_false
+    end
+
+    it "builds a schema from declared parameters when the tool supplies no schema" do
+      Tools.function_for(BareParameterTool.new)["input_schema"].should eq(j(%({"type": "object",
+        "properties": {"city": {"type": "string"}}, "required": ["city"], "additionalProperties": false})))
+    end
+
+    it "preserves a strict parameter and an explicit top-level strict option" do
+      schema = j(%({"type": "object", "properties": {"strict": {"type": "boolean"}}, "additionalProperties": false,
+        "required": ["strict"], "strict": true})).as_h
+      tool = AnthropicSpec.tool("check", "Check", parameters_schema: schema,
+        provider_options: j(%({"strict": true})).as_h)
+
+      definition = Tools.function_for(tool)
+
+      definition["strict"].should eq(true)
+      definition["input_schema"].should eq(JSON::Any.new(schema.reject("strict")))
+      schema.has_key?("strict").should be_true
+    end
+
+    it "declares an empty object schema for a tool without parameters" do
       Tools.function_for(AnthropicSpec.tool("ping", "Ping"))["input_schema"].should eq(j(%({"type": "object",
-        "properties": {}, "required": [], "additionalProperties": false, "strict": true})))
+        "properties": {}, "required": [], "additionalProperties": false})))
     end
 
     it "omits defer_loading for a bare tool" do

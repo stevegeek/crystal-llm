@@ -10,22 +10,77 @@ module CrystalLLM
     module MimeType
       extend self
 
-      # Extensions marcel (ruby_llm's MIME detector) knows but Crystal's stdlib
-      # `MIME` database does not. Without this fallback a markdown attachment
-      # would not classify as text.
-      EXTENSION_FALLBACKS = {
-        "md" => "text/markdown",
+      # The types marcel (ruby_llm's MIME detector) gives text and source
+      # files. They come before the stdlib's `MIME`, which reads the host's
+      # database: that may know no type for one, or one that does not classify
+      # as text, and then the file tools would not read it.
+      SOURCE_EXTENSIONS = {
+        "adoc"       => "text/x-asciidoc",
+        "awk"        => "text/x-awk",
+        "bas"        => "text/x-basic",
+        "c"          => "text/x-c++src",
+        "cc"         => "text/x-c++src",
+        "cfg"        => "text/x-config",
+        "clj"        => "text/x-clojure",
+        "coffee"     => "text/x-coffeescript",
+        "conf"       => "text/x-config",
+        "cpp"        => "text/x-c++src",
+        "cs"         => "text/x-csharp",
+        "d"          => "text/x-d",
+        "diff"       => "text/x-diff",
+        "erl"        => "text/x-erlang",
+        "f90"        => "text/x-fortran",
+        "go"         => "text/x-go",
+        "groovy"     => "text/x-groovy",
+        "h"          => "text/x-c++hdr",
+        "haml"       => "text/x-haml",
+        "hpp"        => "text/x-c++hdr",
+        "hs"         => "text/x-haskell",
+        "ini"        => "text/x-ini",
+        "java"       => "text/x-java-source",
+        "jl"         => "text/x-common-lisp",
+        "less"       => "text/x-less",
+        "lisp"       => "text/x-common-lisp",
+        "log"        => "text/x-log",
+        "lua"        => "text/x-lua",
+        "markdown"   => "text/markdown",
+        "md"         => "text/markdown",
+        "ml"         => "text/x-ml",
+        "mli"        => "text/x-ocaml",
+        "pas"        => "text/x-pascal",
+        "patch"      => "text/x-diff",
+        "php"        => "text/x-php",
+        "pl"         => "text/x-perl",
+        "pm"         => "text/x-perl",
+        "properties" => "text/x-java-properties",
+        "py"         => "text/x-python",
+        "r"          => "text/x-rsrc",
+        "rb"         => "text/x-ruby",
+        "rst"        => "text/x-rst",
+        "sass"       => "text/x-sass",
+        "scala"      => "text/x-scala",
+        "scss"       => "text/x-scss",
+        "sed"        => "text/x-sed",
+        "sh"         => "application/x-sh",
+        "sql"        => "application/sql",
+        "tcl"        => "text/x-tcl",
+        "tsv"        => "text/tab-separated-values",
+        "v"          => "text/x-verilog",
+        "vb"         => "text/x-vbdotnet",
+        "vhdl"       => "text/x-vhdl",
+        "yaml"       => "text/x-yaml",
+        "yml"        => "text/x-yaml",
       }
 
       def for(bytes : Bytes? = nil, name : String? = nil, declared_type : String? = nil) : String
         if bytes && (sniffed = sniff(bytes))
           return sniffed
         end
+        if name && (known = SOURCE_EXTENSIONS[extension(name)]?)
+          return known
+        end
         if name && (from_name = ::MIME.from_filename?(name))
           return from_name
-        end
-        if name && (fallback = EXTENSION_FALLBACKS[extension(name)]?)
-          return fallback
         end
         declared_type || "application/octet-stream"
       end

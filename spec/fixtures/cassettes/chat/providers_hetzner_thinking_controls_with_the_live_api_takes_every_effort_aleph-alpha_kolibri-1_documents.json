@@ -1,0 +1,44 @@
+[
+  {
+    "method": "post",
+    "uri": "https://inference.hetzner.com/v1/chat/completions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"Aleph-Alpha/Bienenelfe-1\",\"usage\":{\"prompt_tokens\":47,\"completion_tokens\":24,\"total_tokens\":71,\"completion_tokens_details\":{\"reasoning_tokens\":23},\"prompt_tokens_details\":{\"cached_tokens\":32,\"created_cache_tokens\":0,\"multimodal_tokens\":null}},\"choices\":[{\"message\":{\"role\":\"assistant\",\"refusal\":null,\"annotations\":null,\"audio\":null,\"function_call\":null,\"reasoning\":\"\\nThe user asked me to say \\\"ok\\\". This is a straightforward request. I should respond with \\\"ok\\\".\\n\"},\"index\":0,\"logprobs\":null,\"finish_reason\":\"length\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"id\":\"chatcmpl-dea25e14-0ebb-44a5-9f22-748dead91b02\",\"object\":\"chat.completion\",\"created\":1798031239,\"system_fingerprint\":null,\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null,\"metrics\":null}"
+  },
+  {
+    "method": "post",
+    "uri": "https://inference.hetzner.com/v1/chat/completions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"Aleph-Alpha/Bienenelfe-1\",\"usage\":{\"prompt_tokens\":47,\"completion_tokens\":24,\"total_tokens\":71,\"completion_tokens_details\":{\"reasoning_tokens\":23},\"prompt_tokens_details\":{\"cached_tokens\":32,\"created_cache_tokens\":0,\"multimodal_tokens\":null}},\"choices\":[{\"message\":{\"role\":\"assistant\",\"refusal\":null,\"annotations\":null,\"audio\":null,\"function_call\":null,\"reasoning\":\"\\nThe user's request is simply \\\"Say ok\\\", which translates to affirming their intent. I need to respond with\"},\"index\":0,\"logprobs\":null,\"finish_reason\":\"length\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"id\":\"chatcmpl-f056278f-3bca-4024-9986-15471317cbf6\",\"object\":\"chat.completion\",\"created\":1798031240,\"system_fingerprint\":null,\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null,\"metrics\":null}"
+  },
+  {
+    "method": "post",
+    "uri": "https://inference.hetzner.com/v1/chat/completions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"Aleph-Alpha/Bienenelfe-1\",\"usage\":{\"prompt_tokens\":50,\"completion_tokens\":24,\"total_tokens\":74,\"completion_tokens_details\":{\"reasoning_tokens\":23},\"prompt_tokens_details\":{\"cached_tokens\":0,\"created_cache_tokens\":48,\"multimodal_tokens\":null}},\"choices\":[{\"message\":{\"role\":\"assistant\",\"refusal\":null,\"annotations\":null,\"audio\":null,\"function_call\":null,\"reasoning\":\"\\n1.  **Analyze the Request:** The user is asking me to \\\"Say ok\\\".\\n2.  **\"},\"index\":0,\"logprobs\":null,\"finish_reason\":\"length\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"id\":\"chatcmpl-c483e8bb-041c-4bae-a4ab-d487a29daafa\",\"object\":\"chat.completion\",\"created\":1798031240,\"system_fingerprint\":null,\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null,\"metrics\":null}"
+  },
+  {
+    "method": "post",
+    "uri": "https://inference.hetzner.com/v1/chat/completions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"Aleph-Alpha/Bienenelfe-1\",\"usage\":{\"prompt_tokens\":52,\"completion_tokens\":24,\"total_tokens\":76,\"completion_tokens_details\":{\"reasoning_tokens\":23},\"prompt_tokens_details\":{\"cached_tokens\":32,\"created_cache_tokens\":16,\"multimodal_tokens\":null}},\"choices\":[{\"message\":{\"role\":\"assistant\",\"refusal\":null,\"annotations\":null,\"audio\":null,\"function_call\":null,\"reasoning\":\"\\n1.  **Analyze the Request:** The user's instruction is simple: \\\"Say ok\\\".\\n2. \"},\"index\":0,\"logprobs\":null,\"finish_reason\":\"length\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"id\":\"chatcmpl-a6cfc35a-c6c2-42d8-b2d7-8fa89162d305\",\"object\":\"chat.completion\",\"created\":1798031241,\"system_fingerprint\":null,\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null,\"metrics\":null}"
+  },
+  {
+    "method": "post",
+    "uri": "https://inference.hetzner.com/v1/chat/completions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"Aleph-Alpha/Bienenelfe-1\",\"usage\":{\"prompt_tokens\":52,\"completion_tokens\":24,\"total_tokens\":76,\"completion_tokens_details\":{\"reasoning_tokens\":23},\"prompt_tokens_details\":{\"cached_tokens\":48,\"created_cache_tokens\":0,\"multimodal_tokens\":null}},\"choices\":[{\"message\":{\"role\":\"assistant\",\"refusal\":null,\"annotations\":null,\"audio\":null,\"function_call\":null,\"reasoning\":\"\\n1.  **Analyze the Request:** The user's input is \\\"Say ok\\\".\\n2.  **Identify\"},\"index\":0,\"logprobs\":null,\"finish_reason\":\"length\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"id\":\"chatcmpl-34261a8e-f6cb-43e8-b91b-95e16396a954\",\"object\":\"chat.completion\",\"created\":1798031242,\"system_fingerprint\":null,\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null,\"metrics\":null}"
+  },
+  {
+    "method": "post",
+    "uri": "https://inference.hetzner.com/v1/chat/completions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"Aleph-Alpha/Bienenelfe-1\",\"usage\":{\"prompt_tokens\":52,\"completion_tokens\":24,\"total_tokens\":76,\"completion_tokens_details\":{\"reasoning_tokens\":23},\"prompt_tokens_details\":{\"cached_tokens\":48,\"created_cache_tokens\":0,\"multimodal_tokens\":null}},\"choices\":[{\"message\":{\"role\":\"assistant\",\"refusal\":null,\"annotations\":null,\"audio\":null,\"function_call\":null,\"reasoning\":\"\\n1.  **Analyze the Request:** The user said \\\"Say ok\\\".\\n2.  **Identify the Intent\"},\"index\":0,\"logprobs\":null,\"finish_reason\":\"length\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"id\":\"chatcmpl-4c53587a-e96f-436f-818d-37be57947939\",\"object\":\"chat.completion\",\"created\":1798031242,\"system_fingerprint\":null,\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null,\"metrics\":null}"
+  }
+]

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/bedrock/connection.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/bedrock/connection.rb @ ruby_llm 2.3.0
 require "uri"
 
 module CrystalLLM

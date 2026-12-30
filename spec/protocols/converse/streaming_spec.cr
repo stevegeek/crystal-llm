@@ -1,9 +1,13 @@
 # ported from spec/ruby_llm/protocols/converse/streaming_spec.rb and
-# spec/ruby_llm/protocols/converse/chat_thinking_replay_spec.rb @ ruby_llm 2.2.3
+# spec/ruby_llm/protocols/converse/chat_thinking_replay_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm calls the private decoding helpers directly; here the frames go
 # through `stream_response` from a local server, built with the framing of
 # `BedrockSpec.frame`.
+#
+# Not ported: the examples of `json_error_body?`, ruby_llm's guess at what a
+# body holds on Faraday 1, which reports no status while it streams. The
+# status is always known here.
 require "../../spec_helper"
 require "../../support/bedrock_provider"
 
@@ -218,7 +222,8 @@ describe CrystalLLM::Protocols::Converse::Streaming do
     end
 
     it "decodes a frame split across reads" do
-      frame = BedrockSpec.event("contentBlockDelta", {contentBlockIndex: 0, delta: {text: "Hi"}})
+      frame = BedrockSpec.join(BedrockSpec.event("contentBlockDelta", {contentBlockIndex: 0, delta: {text: "Hi"}}),
+        BedrockSpec.event("messageStop", {stopReason: "end_turn"}))
       handler = ->(context : HTTP::Server::Context, _index : Int32) do
         context.response.content_type = "application/vnd.amazon.eventstream"
         context.response.write(frame[0, 7])
@@ -255,7 +260,8 @@ describe CrystalLLM::Protocols::Converse::Streaming do
       body = BedrockSpec.join(
         BedrockSpec.frame({":message-type" => "event"}, "not json"),
         BedrockSpec.frame({":message-type" => "event"},
-          {bytes: Base64.strict_encode({contentBlockIndex: 0, delta: {text: "inside"}}.to_json)}.to_json))
+          {bytes: Base64.strict_encode({contentBlockIndex: 0, delta: {text: "inside"}}.to_json)}.to_json),
+        BedrockSpec.event("messageStop", {stopReason: "end_turn"}))
       message, _chunks, _requests = stream(body)
 
       message.content.should eq("inside")
@@ -288,7 +294,8 @@ describe CrystalLLM::Protocols::Converse::Streaming do
     end
 
     it "retries a stream that delivered nothing, decoding the retry from a fresh decoder" do
-      frame = BedrockSpec.event("contentBlockDelta", {contentBlockIndex: 0, delta: {text: "Hi"}})
+      frame = BedrockSpec.join(BedrockSpec.event("contentBlockDelta", {contentBlockIndex: 0, delta: {text: "Hi"}}),
+        BedrockSpec.event("messageStop", {stopReason: "end_turn"}))
       handler = ->(context : HTTP::Server::Context, index : Int32) do
         if index == 1
           TransportSpec.json(context, 503, %({"message": "busy"}))
@@ -318,6 +325,50 @@ describe CrystalLLM::Protocols::Converse::Streaming do
         requests.size.should eq(1)
       end
     end
+  end
+
+  describe "a stream that closes early" do
+    text = BedrockSpec.event("contentBlockDelta", {contentBlockIndex: 0, delta: {text: "Hel"}})
+
+    it "raises when the stream closes before messageStop" do
+      expect_raises(CrystalLLM::ConnectionError, "Provider stream ended before completion") { stream(text) }
+    end
+
+    it "checks each stream on its own" do
+      whole = BedrockSpec.join(text, BedrockSpec.event("messageStop", {stopReason: "end_turn"}))
+      handler = ->(context : HTTP::Server::Context, index : Int32) do
+        context.response.content_type = "application/vnd.amazon.eventstream"
+        context.response.write(index == 1 ? whole : text)
+        nil
+      end
+      BedrockSpec.with_server(handler) do |base, _requests|
+        protocol = BedrockSpec.converse(BedrockSpec.model, BedrockSpec.provider(BedrockSpec.config(base, max_retries: 0)))
+        protocol.stream_response(h("{}")) { }.content.should eq("Hel")
+
+        expect_raises(CrystalLLM::ConnectionError, "Provider stream ended before completion") do
+          protocol.stream_response(h("{}")) { }
+        end
+      end
+    end
+
+    it "raises the empty stream error for a stream with no events" do
+      error = expect_raises(CrystalLLM::Error, "Provider returned no stream events") { stream(Bytes.empty) }
+
+      error.class.should eq(CrystalLLM::Error)
+    end
+  end
+
+  it "completes a server tool call with its streamed input when its block stops" do
+    message = accumulate(streaming, [
+      %({"contentBlockIndex": 0, "start": {"toolUse": {"name": "nova_code_interpreter", "toolUseId": "tooluse_1",
+        "type": "server_tool_use"}}}),
+      %({"contentBlockIndex": 0, "delta": {"toolUse": {"input": "{\\"snippet\\":"}}}),
+      %({"contentBlockIndex": 0, "delta": {"toolUse": {"input": "\\"1+1\\"}"}}}),
+      %({"contentBlockIndex": 0}),
+    ])
+
+    message.tool_calls.should be_empty
+    message.server_tool_calls.map(&.input).should eq([j(%({"snippet": "1+1"}))])
   end
 
   describe "thinking signatures on content block starts" do

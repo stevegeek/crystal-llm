@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/bedrock.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/bedrock.rb @ ruby_llm 2.3.0
 require "json"
 require "uri"
 require "./bedrock/auth"
@@ -235,6 +235,11 @@ module CrystalLLM
         code && code.matches?(Error::ERROR_CODE) ? code : super
       end
 
+      # :nodoc:
+      def error_class_for(status : Int32) : Transport::ErrorMiddleware::ErrorClass?
+        Transport::ErrorMiddleware::ErrorClass::Server if status == 424
+      end
+
       # bedrock-mantle nests code, message, and type under "error" rather
       # than answering with a bare string.
       #
@@ -274,7 +279,7 @@ module CrystalLLM
 
       # :nodoc:
       def self.model_required?(*, operation : String) : Bool
-        operation != "moderate"
+        operation != "moderate" && super
       end
 
       # :nodoc:
