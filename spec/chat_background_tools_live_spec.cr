@@ -47,7 +47,7 @@ describe CrystalLLM::Chat do
         chat.pending_tasks.map { |task| task.tool_call.try(&.name) }.should contain("run_tests")
 
         ChatBackgroundToolsLiveSpec.builds[12_i64] = "227 passed, 1 failed: test_login"
-        answer = chat.complete
+        answer = chat.complete.not_nil!
 
         answer.content.to_s.should contain("test_login")
         finished = chat.messages.select(&.tool_result?).find! { |message| message.content.to_s.includes?("227 passed") }
