@@ -41,6 +41,10 @@ module CrystalLLM
           SERVER_TOOL_ALIASES
         end
 
+        def server_compaction?(compaction : Payload) : Bool
+          false
+        end
+
         def supported_attachment?(attachment : Attachment) : Bool
           if attachment.provider_file? && attachment.video?
             source = attachment.source

@@ -112,6 +112,16 @@ module CrystalLLM
         true
       end
 
+      BACKGROUND_TOOL_PROVIDERS = %w[anthropic bedrock vertexai]
+
+      def background_tool_calls? : Bool
+        BACKGROUND_TOOL_PROVIDERS.includes?(@provider.slug)
+      end
+
+      def server_compaction?(compaction : Payload) : Bool
+        true
+      end
+
       def skipped_tool_call_error(tool_call : ToolCall) : String?
         tool_call.namespace.try { |namespace| Tools::CLIENT_TOOLSETS[namespace]? }
       end

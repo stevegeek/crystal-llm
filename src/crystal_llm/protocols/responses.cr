@@ -66,6 +66,12 @@ module CrystalLLM
         true
       end
 
+      # OpenAI writes the summary itself, so a chat with instructions or a
+      # model of its own for the summary is summarized on CrystalLLM's side.
+      def server_compaction?(compaction : Payload) : Bool
+        Chat::COMPACTION_PROVIDERS.includes?(@provider.slug) && (compaction.keys - ["at"]).empty?
+      end
+
       # :nodoc:
       def web_search_sources? : Bool
         false

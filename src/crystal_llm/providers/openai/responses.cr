@@ -16,6 +16,10 @@ module CrystalLLM
         def web_search_sources? : Bool
           true
         end
+
+        def background_tool_calls? : Bool
+          true
+        end
       end
     end
   end
