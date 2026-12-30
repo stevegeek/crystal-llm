@@ -25,7 +25,9 @@ module CrystalLLM
     # - A text message is a String and a binary message is `Bytes`.
     # - `http_proxy` is honoured, where ruby_llm raises ArgumentError for
     #   it: the connection goes through a CONNECT tunnel of an HTTP or HTTPS
-    #   proxy, or through a SOCKS5 proxy, as `Proxy` describes.
+    #   proxy, or through a SOCKS5 proxy, as `Proxy` describes. As in
+    #   ruby_llm, which opens its own socket, the proxy variables of the
+    #   environment do not apply.
     # - `MAX_FRAME_BYTES` bounds a whole message rather than a frame, and is
     #   checked once the message has arrived: `HTTP::WebSocket` has no limit
     #   of its own to set.

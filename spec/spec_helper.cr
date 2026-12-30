@@ -2,6 +2,12 @@
 # test can never silently hit a live provider API.
 ENV["CRYSTAL_LLM_BLOCK_EXTERNAL_NETWORK"] = "1"
 
+# The proxy variables of whoever runs the suite never apply; an example that
+# needs one sets it with `with_env`.
+ENV.keys.each do |name|
+  ENV.delete(name) if name.matches?(/\A(?:(?:cgi_)?https?|all|no)_proxy\z/i) || name == "REQUEST_METHOD"
+end
+
 require "spec"
 # Before the shard: see the file.
 require "./support/hash_subclass"
@@ -53,6 +59,18 @@ class CaptureInstrumenter < CrystalLLM::Instrumenter
     result = block.call(payload)
     @events << {name, payload}
     result
+  end
+end
+
+# Runs the block with *variables* set in the environment (nil unsets one),
+# restoring them after.
+def with_env(variables : Hash(String, _), &) : Nil
+  saved = variables.keys.to_h { |name| {name, ENV[name]?} }
+  variables.each { |name, value| ENV[name] = value }
+  begin
+    yield
+  ensure
+    saved.each { |name, value| ENV[name] = value }
   end
 end
 

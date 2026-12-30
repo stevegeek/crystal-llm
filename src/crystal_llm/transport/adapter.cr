@@ -7,6 +7,7 @@ require "http/client"
 require "openssl"
 require "socket"
 require "uri"
+require "./environment_proxy"
 
 module CrystalLLM
   module Transport
@@ -27,7 +28,9 @@ module CrystalLLM
     # nothing is pooled, so a connection is never shared between fibers.
     #
     # `http_proxy` may name an HTTP, HTTPS, SOCKS5, or SOCKS5h proxy; see
-    # `Proxy`. Any other scheme raises ArgumentError.
+    # `Proxy`. Any other scheme raises ArgumentError. Without one, each
+    # request takes the proxy the environment names for its URL, as with
+    # Faraday; see `EnvironmentProxy`.
     #
     # Divergence from Faraday: a streamed body arrives as `Bytes` in pieces
     # of at most `READ_SIZE`.
@@ -94,28 +97,36 @@ module CrystalLLM
 
       def call(env : Env) : Response
         Adapter.guard_external_network!(env.url)
-        @proxy.try(&.guard_external_network!)
         timeout = env.request.timeout || @options.timeout
         read_timeout = span(@options.read_timeout || timeout)
-        socket, tcp = open(env.url, span(@options.connect_timeout || timeout))
+        connect_timeout = span(@options.connect_timeout || timeout)
+        proxy = proxy_for(env.url, connect_timeout)
+        proxy.try(&.guard_external_network!)
+        socket, tcp = open(env.url, proxy, connect_timeout)
         begin
           env.request.on_open.try(&.call(socket))
           tcp.read_timeout = read_timeout
           tcp.write_timeout = span(timeout)
-          perform(env, socket)
+          perform(env, socket, proxy)
         ensure
           close(socket)
         end
         env.response
       end
 
-      private def perform(env : Env, socket : IO) : Nil
+      private def proxy_for(url : URI, timeout : Time::Span?) : Proxy?
+        @proxy || EnvironmentProxy.for(url, timeout: timeout)
+      end
+
+      private def perform(env : Env, socket : IO, proxy : Proxy?) : Nil
         url = env.url
         client = HTTP::Client.new(socket, url.hostname.to_s, url.port || default_port(url))
         headers = env.request_headers.dup
         headers["Host"] ||= host_header(url)
-        proxy_authorization.try { |value| headers["Proxy-Authorization"] = value } if proxied_plainly?(url)
-        request = HTTP::Request.new(env.method.upcase, resource(url), headers, wire_body(env.request_body))
+        proxied_plainly = !proxy.nil? && proxy.http? && url.scheme != "https"
+        proxy.try(&.authorization).try { |value| headers["Proxy-Authorization"] = value } if proxied_plainly
+        resource = proxied_plainly ? url.to_s : url.request_target
+        request = HTTP::Request.new(env.method.upcase, resource, headers, wire_body(env.request_body))
 
         # An error the block raises is kept and raised once `exec` returns:
         # `HTTP::Client` takes one for a dropped connection and sends a
@@ -165,7 +176,7 @@ module CrystalLLM
       end
 
       # Returns the socket to talk through and the TCP socket under it.
-      private def open(url : URI, timeout : Time::Span?) : {IO, TCPSocket}
+      private def open(url : URI, proxy : Proxy?, timeout : Time::Span?) : {IO, TCPSocket}
         host = url.hostname || raise ArgumentError.new("Request URL has no host: #{url}")
         tls = url.scheme == "https"
         port = url.port || default_port(url)
@@ -173,7 +184,7 @@ module CrystalLLM
         ssl = @options.ssl
         verify_hostname = ssl.nil? || ssl.verify_hostname?
 
-        if proxy = @proxy
+        if proxy
           # A plain request goes to an HTTP proxy by its full URL.
           io, tcp = proxy.open(host, port, tunnel: tls || proxy.socks?, timeout: timeout,
             verify_hostname: verify_hostname) { tls_context }
@@ -191,19 +202,6 @@ module CrystalLLM
         @context_lock.synchronize do
           @context ||= @options.ssl.try(&.to_context) || OpenSSL::SSL::Context::Client.new
         end
-      end
-
-      private def proxied_plainly?(url : URI) : Bool
-        proxy = @proxy
-        !proxy.nil? && proxy.http? && url.scheme != "https"
-      end
-
-      private def proxy_authorization : String?
-        @proxy.try(&.authorization)
-      end
-
-      private def resource(url : URI) : String
-        proxied_plainly?(url) ? url.to_s : url.request_target
       end
 
       private def host_header(url : URI) : String

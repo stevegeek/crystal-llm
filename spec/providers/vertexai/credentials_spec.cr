@@ -5,9 +5,10 @@
 # the examples that exchange an external account's token read it as
 # Application Default Credentials.
 #
-# Not ported: the examples about the Faraday default connection a token
-# request goes through (its timeout, its proxy, and the proxy of the
-# environment; here a token request goes through `Transport::Connection.basic`),
+# Not ported: the examples about the timeout of the Faraday default
+# connection a token request goes through and about a proxy turned off on it
+# (here a token request goes through `Transport::Connection.basic`, whose
+# proxy is `http_proxy` or the environment's; `no_proxy` turns that off),
 # about credentials that bring a connection of their own (googleauth's
 # external accounts; the ones here use the same connection as the rest),
 # and about a forked child (`Process.pid` cannot be stubbed;
@@ -32,17 +33,6 @@ end
 
 private def unused_handler : VertexSpec::Handler
   ->(context : HTTP::Server::Context, _request : TransportSpec::Request) { VertexSpec.reply(context, "{}", 404) }
-end
-
-# Runs the block with *variables* set in the environment, restoring them after.
-private def with_env(variables : Hash(String, String?), &) : Nil
-  saved = variables.keys.to_h { |name| {name, ENV[name]?} }
-  variables.each { |name, value| value ? (ENV[name] = value) : ENV.delete(name) }
-  begin
-    yield
-  ensure
-    saved.each { |name, value| value ? (ENV[name] = value) : ENV.delete(name) }
-  end
 end
 
 # A directory with *files* in it, removed after the block.
@@ -170,6 +160,46 @@ describe CrystalLLM::Providers::VertexAI::Credentials do
     ensure
       silent.close
       accepted.each(&.close)
+    end
+  end
+
+  describe "the proxy of a token request" do
+    # 0.0.0.0 is no loopback address, so the environment's proxy applies.
+    # Tokens are cached per key, so each example has its own.
+    destination = "http://0.0.0.0:9/token"
+    answer = ->(context : HTTP::Server::Context, _count : Int32) do
+      TransportSpec.json(context, 200, {access_token: "proxied-token", expires_in: 3600}.to_json)
+    end
+
+    it "is http_proxy when the configuration has one" do
+      TransportSpec.with_server(answer) do |proxy, requests|
+        CrystalLLM.config.http_proxy = proxy
+        with_env({"http_proxy" => "http://127.0.0.1:9"}) do
+          key = VertexSpec.service_account_key(destination, "configured-proxy@example.test")
+          authorization(key, token_timeout: 10.0).should eq("Bearer proxied-token")
+        end
+        requests.map(&.resource).should eq([destination])
+      end
+    end
+
+    it "comes from the environment when it does not" do
+      TransportSpec.with_server(answer) do |proxy, requests|
+        with_env({"http_proxy" => proxy}) do
+          key = VertexSpec.service_account_key(destination, "environment-proxy@example.test")
+          authorization(key, token_timeout: 10.0).should eq("Bearer proxied-token")
+        end
+        requests.map(&.resource).should eq([destination])
+      end
+    end
+
+    it "is none for a host of no_proxy" do
+      TransportSpec.with_server(answer) do |proxy, requests|
+        with_env({"http_proxy" => proxy, "no_proxy" => "0.0.0.0"}) do
+          key = VertexSpec.service_account_key(destination, "no-proxy@example.test")
+          expect_raises(GoogleAuth::AuthorizationError) { authorization(key, token_timeout: 10.0) }
+        end
+        requests.should be_empty
+      end
     end
   end
 

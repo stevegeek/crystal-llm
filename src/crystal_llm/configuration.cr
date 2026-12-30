@@ -262,6 +262,9 @@ module CrystalLLM
     option retry_max_interval : Int32 | Float64 = 30
 
     # Proxy URL for all requests, such as "http://proxy.example.com:8080".
+    # When nil, each request takes the proxy the `http_proxy`,
+    # `https_proxy`, and `no_proxy` environment variables name for it;
+    # WebSocket connections take none from the environment.
     option http_proxy : String? = nil
 
     # Headers sent with every request to a provider's endpoints, such as an AI

@@ -17,7 +17,9 @@ module CrystalLLM
       #   ruby_llm builds googleauth's. A token request goes through
       #   `Transport::Connection.basic` with the token timeout as its own
       #   timeout, where ruby_llm builds a Faraday connection like Faraday's
-      #   default one.
+      #   default one. The proxy is the global configuration's `http_proxy`,
+      #   where ruby_llm takes the default connection's, and otherwise the
+      #   environment's, in both.
       # - Every type of credentials is built by `GoogleAuth`, whose errors for
       #   incomplete JSON are ConfigurationErrors (googleauth:
       #   InitializationError).

@@ -460,6 +460,19 @@ describe CrystalLLM::Transport::WebsocketConnection do
     end
   end
 
+  it "connects directly whatever proxy the environment names, as ruby_llm does" do
+    with_server do |url, _seen|
+      proxies = %w[http_proxy https_proxy ws_proxy].to_h { |name| {name, "http://proxy.example.test:1"} }
+      with_env(proxies) do
+        url = url.sub("127.0.0.1", "0.0.0.0")
+        WebsocketConnection.open(url, headers: NO_HEADERS, config: CrystalLLM::Configuration.new) do |connection|
+          connection.send_text("hello")
+          connection.read.should eq("hello")
+        end
+      end
+    end
+  end
+
   it "rejects configured TLS options before opening a socket" do
     config = CrystalLLM::Configuration.new
     config.ssl = {ca_file: "/certs/internal-ca.pem"}

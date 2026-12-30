@@ -29,8 +29,9 @@ module CrystalLLM
       #   accounts, and external accounts that use AWS credentials or an
       #   executable) raise ConfigurationError.
       # - A token request goes through `Transport::Connection.basic` with
-      #   the global configuration's proxy and TLS settings, and is not
-      #   retried: a failure raises `AuthorizationError` at once.
+      #   the global configuration's proxy (or, without one, the
+      #   environment's) and TLS settings, and is not retried: a failure
+      #   raises `AuthorizationError` at once.
       #
       # :nodoc:
       module GoogleAuth
