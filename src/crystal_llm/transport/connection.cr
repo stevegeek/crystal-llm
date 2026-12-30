@@ -69,6 +69,11 @@ module CrystalLLM
       REDIRECTS      = [301, 302, 303, 307, 308]
       REDIRECT_LIMIT = 5
 
+      # What a URL may hold (RFC 3986). Ruby's URI refuses anything else, where
+      # Crystal's parses it as it comes.
+      URL_CHARACTERS = /\A[A-Za-z0-9\-._~:\/?#\[\]@!$&'()*+,;=%]*\z/
+      URL_HOST       = /\A(?:\[[^\[\]]+\]|[^\[\]]+)\z/
+
       # The counterpart of the Faraday connection: an API base and the
       # middleware stack built for one set of settings. Those that
       # `Connection.build` makes are shared by every request with the same
@@ -242,8 +247,11 @@ module CrystalLLM
 
       private def self.redirect_target(from : URI, location : String) : URI
         target = begin
-          from.resolve(location)
+          from.resolve(location) if location.ascii_only? && location.matches?(URL_CHARACTERS)
         rescue URI::Error
+          nil
+        end
+        unless target && target.host.try { |host| host.empty? || host.matches?(URL_HOST) } != false
           raise Error.new("Download from #{from.host} redirected to an invalid URL")
         end
         return target if target.scheme == "https" || (target.scheme == "http" && from.scheme == "http")

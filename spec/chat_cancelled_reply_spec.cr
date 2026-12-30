@@ -101,6 +101,21 @@ describe CrystalLLM::Chat do
     reply.finish_reason.should eq("cancelled")
   end
 
+  it "records one cancelled usage event when the chat is cancelled as its reply streams" do
+    ChatSpec.with_server(FakeLLM.chunks("Hel", "lo")) do |requests|
+      recorder = CaptureInstrumenter.new
+      CrystalLLM.config.instrumenter = recorder
+      chat = ChatSpec.chat
+
+      expect_raises(CrystalLLM::CancelledError) { chat.ask("Hi") { |_chunk| chat.cancel } }
+
+      usages = recorder.events.select(&.[0].==("usage.crystal_llm")).map(&.[1])
+      usages.map(&.["status"]).should eq(["cancelled"])
+      chat.usage_entries.map(&.status).should eq(["cancelled"])
+      requests.size.should eq(1)
+    end
+  end
+
   it "announces the partial reply to after_message" do
     chat = ChatCancelledReplySpec.chat(ChatCancelledReplySpec.stream_then_cancel(ChatCancelledReplySpec.chunk("Hello")))
     replies = [] of CrystalLLM::Message
