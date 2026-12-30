@@ -163,6 +163,13 @@ require "./crystal_llm/protocols/bedrock/guardrails"
 require "./crystal_llm/protocols/bedrock/rerank"
 require "./crystal_llm/protocols/bedrock/async_videos"
 require "./crystal_llm/providers/bedrock"
+require "./crystal_llm/protocols/acp"
+require "./crystal_llm/protocols/copilot"
+require "./crystal_llm/providers/antigravity"
+require "./crystal_llm/providers/chatgpt"
+require "./crystal_llm/providers/claude_code"
+require "./crystal_llm/providers/codex"
+require "./crystal_llm/providers/copilot"
 
 module CrystalLLM
   @@config : Configuration? = nil

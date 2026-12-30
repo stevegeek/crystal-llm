@@ -1,11 +1,25 @@
 # ported from lib/ruby_llm/provider/local_agent.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class Provider
+    # What `Protocols::ACP` asks of the provider it runs for: a LocalAgent,
+    # or Copilot with a local profile. ruby_llm duck-types it.
+    #
+    # :nodoc:
+    module ACPHost
+      # The command that starts the agent.
+      abstract def acp_command : Array(String)
+
+      # The home directory of the profile the agent runs in.
+      abstract def acp_home : String?
+    end
+
     # The agent is an executable with its own local login and model catalog.
     # A subclass declares its `<slug>_home` option on `Configuration`.
     #
     # :nodoc:
-    class LocalAgent < Provider
+    abstract class LocalAgent < Provider
+      include ACPHost
+
       # An agent has no HTTP endpoint.
       def api_base : String
         ""
