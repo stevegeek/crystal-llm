@@ -127,23 +127,18 @@ module ChatCodeExecutionFileStoreSpec
   end
 
   # Runs code that writes two files and is stopped by the tool timeout.
-  # Tool timeouts come with the rest of the 2.3.0 Chat.
   def self.run_slow_code(chat : CrystalLLM::Chat) : Nil
-    {% if CrystalLLM::Tool.class.has_method?(:timeout) %}
-      chat.with_code_execution(sandbox: FakeSandbox.new(handler: CodeExecutionSpec.handler do |run|
-        File.write(File.join(run.directory.not_nil!, "a.txt"), "x")
-        File.write(File.join(run.directory.not_nil!, "b.txt"), "x")
-        CrystalLLM::Support::Cancellation.pause(5.0)
-        FakeSandbox.result
-      end)).with_tool_options(timeout: 0.2)
-      call = CrystalLLM::ToolCall.new(id: "call_1", name: "run_code",
-        arguments: {"language" => JSON::Any.new("ruby"), "code" => JSON::Any.new("1")})
-      ChatSpec.script(CrystalLLM::Message.new(role: :assistant, content: "", tool_calls: [call]),
-        ChatSpec.answer("done"))
-      chat.ask("Run it")
-    {% else %}
-      pending!("with_tool_options takes no timeout: yet")
-    {% end %}
+    chat.with_code_execution(sandbox: FakeSandbox.new(handler: CodeExecutionSpec.handler do |run|
+      File.write(File.join(run.directory.not_nil!, "a.txt"), "x")
+      File.write(File.join(run.directory.not_nil!, "b.txt"), "x")
+      CrystalLLM::Support::Cancellation.pause(5.0)
+      FakeSandbox.result
+    end)).with_tool_options(timeout: 0.2)
+    call = CrystalLLM::ToolCall.new(id: "call_1", name: "run_code",
+      arguments: {"language" => JSON::Any.new("ruby"), "code" => JSON::Any.new("1")})
+    ChatSpec.script(CrystalLLM::Message.new(role: :assistant, content: "", tool_calls: [call]),
+      ChatSpec.answer("done"))
+    chat.ask("Run it")
   end
 end
 

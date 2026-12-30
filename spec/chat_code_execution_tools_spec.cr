@@ -76,9 +76,7 @@ module ChatCodeExecutionToolsSpec
       "deploy"
     end
 
-    {% if CrystalLLM::Tool.class.has_method?(:background) %}
-      background
-    {% end %}
+    background
     description "Deploys the app"
 
     def execute
@@ -121,18 +119,6 @@ module ChatCodeExecutionToolsSpec
 
   def self.types(payload : Hash(String, JSON::Any)) : Array(String)
     payload["tools"].as_a.compact_map(&.["type"]?).map(&.as_s)
-  end
-
-  def self.background! : Nil
-    {% unless CrystalLLM::Tool.class.has_method?(:background) && CrystalLLM::Chat.has_method?(:wait_tool) %}
-      pending!("chats cannot run tools in the background yet")
-    {% end %}
-  end
-
-  def self.batches! : Nil
-    {% unless CrystalLLM::Batch.class.has_method?(:reject_code_tools) %}
-      pending!("a batch does not check for code that calls tools yet")
-    {% end %}
   end
 
   # A chat whose last turn called get_inventory and has its result.
@@ -287,7 +273,6 @@ describe CrystalLLM::Chat do
   describe "with a background tool" do
     it "keeps the tool and its wait tool away from code" do
       CodeToolsSpec.needs!("openai")
-      S.background!
       chat = S.chat("openai").with_tools(S::GetInventory, S::Deploy)
 
       callers = S.openai_callers(chat.with_code_execution(tools: true, native: true))
@@ -296,7 +281,6 @@ describe CrystalLLM::Chat do
 
     it "lets code call the tool when named" do
       CodeToolsSpec.needs!("openai")
-      S.background!
       chat = S.chat("openai").with_tools(S::GetInventory, S::Deploy)
 
       callers = S.openai_callers(chat.with_code_execution(tools: {S::Deploy}, native: true))
@@ -323,7 +307,6 @@ describe CrystalLLM::Chat do
   end
 
   it "keeps chats whose code calls their tools out of a batch" do
-    S.batches!
     chat = S.chat("anthropic").with_tools(S::GetInventory)
       .with_code_execution(tools: true, native: true).ask_later("How many units of sku_123?")
 
@@ -352,7 +335,6 @@ describe CrystalLLM::Chat do
   }.each do |provider, raw_content|
     it "keeps a chat whose #{provider} program waits out of a batch, even without the option" do
       CodeToolsSpec.needs!(provider)
-      S.batches!
       chat = S.answered(provider, "toolu_1", raw_content)
 
       expect_raises(ArgumentError, /batch cannot/) { CrystalLLM::Batch.code_tools_spec_chats(chat) }

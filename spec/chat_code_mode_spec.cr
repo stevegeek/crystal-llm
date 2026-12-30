@@ -112,9 +112,7 @@ module ChatCodeModeSpec
   # A tool that is never stopped by its own timeout.
   class Stuck < Named
     named "stuck"
-    {% if CrystalLLM::Tool.class.has_method?(:timeout) %}
-      timeout false
-    {% end %}
+    timeout false
 
     def execute(given : String)
       CrystalLLM::Support::Cancellation.pause(30.0)
@@ -1026,20 +1024,15 @@ describe CrystalLLM::Chat do
       S.runs.should eq([%w[slow x]])
     end
 
-    # Tool timeouts come with the rest of the 2.3.0 Chat.
     it "stops its calls on fibers when run_code passes its time limit" do
       S.ruby!
-      {% if CrystalLLM::Tool.class.has_method?(:timeout) %}
-        setup = S::Setup.new
-        setup.chat.with_tool_options(concurrency: :fibers, timeout: 1.5)
-        started = Time.instant
-        setup.start("tools.stuck(given: 'x')", S::Stuck.new)
+      setup = S::Setup.new
+      setup.chat.with_tool_options(concurrency: :fibers, timeout: 1.5)
+      started = Time.instant
+      setup.start("tools.stuck(given: 'x')", S::Stuck.new)
 
-        setup.chat.messages.last.content.to_s.should contain("timeout and was stopped")
-        (Time.instant - started).should be < 20.seconds
-      {% else %}
-        pending!("with_tool_options takes no timeout: yet")
-      {% end %}
+      setup.chat.messages.last.content.to_s.should contain("timeout and was stopped")
+      (Time.instant - started).should be < 20.seconds
     end
 
     it "cancels the tasks it waited for" do

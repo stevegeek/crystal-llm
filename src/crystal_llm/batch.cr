@@ -263,7 +263,7 @@ module CrystalLLM
 
     private def self.code_tools?(chat : Chat) : Bool
       options = chat.code_execution.as?(CodeExecution::Options)
-      return false unless options.responds_to?(:native?) && options.responds_to?(:tools) && options.native?
+      return false unless options && options.native?
 
       tools = options.tools
       tools.is_a?(Array) ? !tools.empty? : tools == true
