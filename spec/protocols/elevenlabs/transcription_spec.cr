@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/elevenlabs/transcription_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/elevenlabs/transcription_spec.rb @ ruby_llm 2.3.0.
 
 require "../elevenlabs_helper"
 
@@ -40,6 +40,13 @@ describe CrystalLLM::Protocols::ElevenLabs::Transcription do
 
       payload["diarize"].should be_true
       payload["num_speakers"].should eq(2)
+    end
+
+    it "leaves the number of speakers open when no names are given" do
+      payload = render(model: "scribe_v2", language: nil, speaker_names: [] of String)
+
+      payload["diarize"].should be_true
+      payload.has_key?("num_speakers").should be_false
     end
 
     it "leaves diarization alone without speaker names" do

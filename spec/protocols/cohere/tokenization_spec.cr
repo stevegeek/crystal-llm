@@ -3,7 +3,7 @@
 require "../cohere_helper"
 
 # Cohere's plain-text tokenizer: lib/ruby_llm/protocols/cohere/tokenization.rb
-# @ ruby_llm 2.2.3, which has no spec file of its own upstream.
+# @ ruby_llm 2.3.0, which has no spec file of its own upstream.
 describe CrystalLLM::Protocols::Cohere::Tokenization do
   it "is served by the v1 API" do
     CohereSpec.protocol(nil).tokenization_url.should eq("v1/tokenize")

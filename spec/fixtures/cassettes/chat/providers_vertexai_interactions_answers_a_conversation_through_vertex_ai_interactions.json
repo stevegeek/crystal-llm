@@ -1,0 +1,23 @@
+[
+  {
+    "method": "post",
+    "uri": "https://oauth2.googleapis.com/token",
+    "status": 200,
+    "content_type": "application/json; charset=utf-8",
+    "body": "{\n  \"access_token\": \"<GOOGLE_ACCESS_TOKEN>\",\n  \"expires_in\": 3599,\n  \"scope\": \"https://www.googleapis.com/auth/sqlservice.login https://www.googleapis.com/auth/userinfo.email openid https://www.googleapis.com/auth/cloud-platform\",\n  \"token_type\": \"Bearer\",\n  \"id_token\": \"<GOOGLE_ID_TOKEN>\"\n}"
+  },
+  {
+    "method": "post",
+    "uri": "https://aiplatform.googleapis.com/v1beta1/projects/<GOOGLE_CLOUD_PROJECT>/locations/<GOOGLE_CLOUD_LOCATION>/interactions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"status\":\"completed\",\"usage\":{\"total_tokens\":71,\"total_input_tokens\":12,\"input_tokens_by_modality\":[{\"modality\":\"text\",\"tokens\":12}],\"total_output_tokens\":1,\"output_tokens_by_modality\":[{\"modality\":\"text\",\"tokens\":1}],\"total_tool_use_tokens\":0,\"total_thought_tokens\":58,\"initial_input_tokens\":12},\"created\":\"2026-12-23T13:23:57Z\",\"updated\":\"2026-12-23T13:23:57Z\",\"service_tier\":\"standard\",\"steps\":[{\"signature\":\"AY89a19PPKUXxE1nIUjkAtYstsdnFzOR6mWDfLnNEokY5ZfjSwvphImY3d+ta2wcAjc+I5iROHOCXzSebKzWg4W8nBXrRYz5Pn8810aQWhUp6LjWbrIL4S3l4mXGXO05rM4nXaedF8dgcuN54bQXzu3tiCwwe+j2ufVIwjR/kJkRzyugmc471fRX9NuQch9aeP1kuLd5OygqigOJRLMgo/BTy9FFN4PAHb105538yjD4lQ3wyfTYhAa36zQavrIiSsYoqhrYn6tV2cqw53FnYmNVGj6PzbScRXrAnodV96PTOW09LFIMvszYDxqRaRC6EJSFjNpu8v2XGqEwcf+EOGDrAp38vNT8mha+zGLSdUrSi+1SZlNRwBfhpckGSekqCOs+NILIJPdjKk52wopHGgBtjUEfzHXKhdo3N23kcghI0Rh1OOWajHjFO2miRKXhYCIn6/lTdG6xwqsSScSF3fUMZeHxF0xZYzyD3cnjkBnHt7WS5b2olg==\",\"type\":\"thought\"},{\"content\":[{\"text\":\"Paris\",\"type\":\"text\"}],\"type\":\"model_output\"}],\"object\":\"interaction\",\"model\":\"gemini-3.8-flash\"}"
+  },
+  {
+    "method": "post",
+    "uri": "https://aiplatform.googleapis.com/v1beta1/projects/<GOOGLE_CLOUD_PROJECT>/locations/<GOOGLE_CLOUD_LOCATION>/interactions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"status\":\"completed\",\"usage\":{\"total_tokens\":133,\"total_input_tokens\":80,\"input_tokens_by_modality\":[{\"modality\":\"text\",\"tokens\":80}],\"total_output_tokens\":1,\"output_tokens_by_modality\":[{\"modality\":\"text\",\"tokens\":1}],\"total_tool_use_tokens\":0,\"total_thought_tokens\":52,\"initial_input_tokens\":80},\"created\":\"2026-12-23T13:23:59Z\",\"updated\":\"2026-12-23T13:23:59Z\",\"service_tier\":\"standard\",\"steps\":[{\"signature\":\"AY89a1+iBo7uCmK7MvTnpzsgpAhnUD19rZYL8iY5iiG7qwEK8SaJayOW2oeCnbaQrf46/zWqQuNJLZDByXHeiDVibI8sRzsH6k6EtHhmByAd6qL6CgwXhFe4Y380zf6AMGNSO1El0Y3/vQ0FN29QZgFaAf/9vu8ZHDAfOe0tdhaWpBZrfBdffjpY/C/h2n1GPkq4cgDOvdWyZqiCxjoNYhLYMjzagPxDk4TnTV/hPchg59bu9LvtYt6i8gtkr7i3JHP0N5Up8XiAUbY2/vpKFeofme9I/IRNCLrK9KXLoM6URS8aQ9ITFJNJgEHJmfVKveLKwI1n0TuIZxFqXg3i5T4D6AuMWVWCFuG3vziQrOrg1WMk1GD3+CGA7wQM4YNR5ugLWAI5l6gH734R61Hc93Ye8MT9YQbe1pKHNHHzWuXTKBFuPqPswDdC2HKDowtFTgvDcQRiTAuh+A==\",\"type\":\"thought\"},{\"content\":[{\"text\":\"Rome\",\"type\":\"text\"}],\"type\":\"model_output\"}],\"object\":\"interaction\",\"model\":\"gemini-3.8-flash\"}"
+  }
+]

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/mistral/chat_completions.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/mistral/chat_completions.rb @ ruby_llm 2.3.0
 require "../../protocols/chat_completions"
 require "../../protocols/mistral/content"
 require "../../protocols/mistral/multi_completion"

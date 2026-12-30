@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/deepseek/responses_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/providers/deepseek/responses_spec.rb @ ruby_llm 2.3.0
 #
 # The two examples that need the DeepSeek API itself are covered by the
 # streaming and replay examples here.

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/vertexai/ranking_spec.rb @ ruby_llm 2.2.3. The
+# ported from spec/ruby_llm/protocols/vertexai/ranking_spec.rb @ ruby_llm 2.3.0. The
 # Discovery Engine is a local server. Not ported: the live example, and "rejects
 # documents its records cannot carry" (the documents are an Array(String)).
 

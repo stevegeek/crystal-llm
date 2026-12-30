@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/cohere/streaming_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/cohere/streaming_spec.rb @ ruby_llm 2.3.0.
 # Event fixtures are the SSE stream published at
 # https://docs.cohere.com/reference/chat-stream.
 

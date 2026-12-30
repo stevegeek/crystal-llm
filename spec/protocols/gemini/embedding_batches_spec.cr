@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/gemini/embedding_batches_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/gemini/embedding_batches_spec.rb @ ruby_llm 2.3.0.
 #
 # Where ruby_llm sends private messages to the protocol and stubs the
 # connection, the examples read the same values through `create_batch` and

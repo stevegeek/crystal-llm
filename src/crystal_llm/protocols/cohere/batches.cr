@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/cohere/batches.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/cohere/batches.rb @ ruby_llm 2.3.0
 require "json"
 require "./batch_requests"
 require "./datasets"

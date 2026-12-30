@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/cohere.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/cohere.rb @ ruby_llm 2.3.0
 require "../protocols/cohere"
 
 # The options `register` defines at runtime in ruby_llm.

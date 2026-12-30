@@ -1,0 +1,16 @@
+[
+  {
+    "method": "post",
+    "uri": "https://oauth2.googleapis.com/token",
+    "status": 200,
+    "content_type": "application/json; charset=utf-8",
+    "body": "{\n  \"access_token\": \"<GOOGLE_ACCESS_TOKEN>\",\n  \"expires_in\": 3599,\n  \"scope\": \"https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/sqlservice.login https://www.googleapis.com/auth/userinfo.email openid\",\n  \"token_type\": \"Bearer\",\n  \"id_token\": \"<GOOGLE_ID_TOKEN>\"\n}"
+  },
+  {
+    "method": "post",
+    "uri": "https://aiplatform.googleapis.com/v1beta1/projects/<GOOGLE_CLOUD_PROJECT>/locations/<GOOGLE_CLOUD_LOCATION>/publishers/meta/v1/responses",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"created_at\":1798032027,\"error\":null,\"id\":\"resp_32d24317c27103c3\",\"incomplete_details\":null,\"instructions\":null,\"model\":\"meta/muse-ember-1.1\",\"object\":\"response\",\"output\":[{\"content\":[],\"encrypted_content\":\"AAl7InYiOiIzIn0AjAokAGoEUL3QgC-BY8SwPd-cDjW4c0qrmYLksCOyT8HxJGI8UmUZEmQqYgoUCgw1KmIZ6v4OFo8YOGoQ5MrHmQkSMAooAXmlyJrnCDuCVOKRXGqkZ6pcPFds_y7YYwj0rDYLEcB9Zhx-fmiPUhDW9oHAChoYChCJWGGGLE-VKm-8nQy4mGf3ENbl0pUPNrRbIV0rJmgeaY66purVC069yrNiyD5Ss9B3Y4dPg4b8gJp0QGhevHv-F56yZsSm1gfa80sUV2GZ4MI2tq9_7VMJqiF8TSR9c_542T1oWA43BLGApR_oqCcq300Xdc0t-7SbHQuZVvfB427hts9XKceF-JRnBy7g7zZeJF4JZTPAlj0xDqQWx-H3MdXysa-pr8nnjMCBsohLkQmDW7YWehSzhW9JSYUVmY9f-KNZ3jRvjvuntaBRqNrx_V21zltuz30N9LTxO1jVbfvrlahIk51F5vV0WE6_WEW2kTN8HogU9hyVPD5-qj2DoKEBXd_9Yx5tR4Za6KAD6erbtgFnC0oAPhd88fZNNl1LLyHQwLl6n9d4mn61Fdv1qQK4R6FKO_CNYoFqQs11ZBgLlkeAHW4dMwQHRWBoARuKsWXKdGkpM8Kj2tpk6XuLDreukHI4B_ZA23E2C6sVewZKvXhV3rFI1HGr8dloTWPCg7HEBV2unffL1-g-tcR_3e9RZ6WPPcKu16DsObZM1LmCLdyxMGmqxq1MbjyF7R2U9L1HHLnGeTJLnqd5hC7GB0Y8_XPIqSlF8EGj4g6rlmxSMibKXJWp74-AEu83_7Hnwlqb2kF-NoxuzN70GU7nNdc2XebvgRTDC3fqiwlwb7XXT_VsNWYrSQU1nIdEeEOaToQnvyBHTQ9lN2iwg--b7vsdFtsGRJTdjQv7qBt4CbtXbUWu4HPTDeERm_UbeXzC22QBDbd-Oln1cJAtYWDvUok2k5VZ1dAari5Kl8HCLEU8cNYx1Mz-56DQvIDTbhvLDJSCHg8_0Zrq_6Z8tyNKzRvpkdndEJVfo4eHSb1Oi42-vK4b5ms09SUMGvijXHZ2jWqgoew2QkJC2wodLSEDgjilCLiHz8ut0kaMZ-E8vU_ZthmYwvzz9SzKGxoJ5VWYWYt-gLjDkQk_iAJ7Mk5K7bJyIyU0nG0iH-OV3y-E2yFXcVjsIxPNRCId2UdvGWer392EtdKDYY2GU4BAzyyADV7oIGBiUQMtCQOQJMFbOSIrVuLJM_kViP8maAjxuq31EacRer2UeR4qmumiV9U_D1JNeWmEKafKreq7jAv3qoSw9joGlnujwnQ6VLBKON-bzoIlKeAcnDfoSjQD8u9h0U1sPRQXW-wuZkdAL7qSwFVloEV_IXLW5fnf8v_MEMb3RqiQG4JiDNeLAOIQmehyWx2F7qKzvcZqEE8DnY4wyuCFC-Y85WO9gs-A2NSgpVFEboN7S4o8wMHP-c2AnlkJIh6kXtT1zRS1ZmBwARRrcrkKVh0sRYtx7fXSFW_jQm9AFWniZTqg5laJ-cbwMNcSWVGJhIRXzZJGPEM7OerHonEXpFROcgMKBdmH6Ei4brZuAj9uygFqBdsBozJJ4IApDOg\",\"id\":\"rs_32d24317c27103c3:rs_0\",\"status\":\"completed\",\"summary\":[],\"type\":\"reasoning\"},{\"content\":[{\"annotations\":[],\"logprobs\":[],\"text\":\"Paris\",\"type\":\"output_text\"}],\"id\":\"msg_32d24317c27103c3_1\",\"role\":\"assistant\",\"status\":\"completed\",\"type\":\"message\"}],\"parallel_tool_calls\":true,\"status\":\"completed\",\"store\":false,\"usage\":{\"extra_properties\":{\"google\":{\"traffic_type\":\"ON_DEMAND\"}},\"input_tokens\":20,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":175,\"output_tokens_details\":{\"reasoning_tokens\":165},\"total_tokens\":195}}"
+  }
+]

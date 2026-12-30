@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/deepgram/transcription_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/deepgram/transcription_spec.rb @ ruby_llm 2.3.0.
 
 require "../deepgram_helper"
 

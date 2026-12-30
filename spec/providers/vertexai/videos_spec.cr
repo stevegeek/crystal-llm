@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/vertexai/videos_spec.rb @ ruby_llm 2.2.3. The
+# ported from spec/ruby_llm/providers/vertexai/videos_spec.rb @ ruby_llm 2.3.0. The
 # requests go to a local server; the live examples are not ported.
 
 require "../../spec_helper"

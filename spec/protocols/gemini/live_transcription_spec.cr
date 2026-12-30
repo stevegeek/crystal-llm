@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/gemini/live_transcription_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/gemini/live_transcription_spec.rb @ ruby_llm 2.3.0.
 
 # ruby_llm stubs the WebSocket connection. Here a local WebSocket server
 # plays the Live API: it answers the setup message with the first scripted
@@ -127,6 +127,20 @@ private def with_wav(content : Bytes = speech, & : String -> T) : T forall T
   end
 end
 
+# Transcribes against a server whose first frame is *event*, and returns the
+# error raised.
+private def stream_error(event : String, *, redact : Bool = false) : CrystalLLM::Error
+  error = nil
+  with_live_server([event]) do |_server, api_base|
+    configure_live(api_base)
+    CrystalLLM.config.redact_error_messages = redact
+    error = expect_raises(CrystalLLM::Error) do
+      with_wav { |path| CrystalLLM.transcribe(path, model: MODEL, provider: :gemini) { |_chunk| } }
+    end
+  end
+  error.not_nil!
+end
+
 # Waits, for at most two seconds, until the block answers true.
 private def eventually(& : -> Bool) : Nil
   200.times do
@@ -165,7 +179,7 @@ describe CrystalLLM::Protocols::Gemini::LiveTranscription do
       configure_live(api_base)
       chunks = [] of CrystalLLM::TranscriptionChunk
 
-      expect_raises(CrystalLLM::Error, /before generation completed/) do
+      expect_raises(CrystalLLM::ConnectionError, /before generation completed/) do
         with_wav { |path| CrystalLLM.transcribe(path, model: MODEL, provider: :gemini) { |chunk| chunks << chunk } }
       end
       chunks.any?(&.done?).should be_false
@@ -226,12 +240,33 @@ describe CrystalLLM::Protocols::Gemini::LiveTranscription do
     end
   end
 
-  it "reports an error event that carries no message" do
-    with_live_server([%({"error":{"code":3}})]) do |_server, api_base|
-      configure_live(api_base)
+  describe "provider error events" do
+    it "redacts provider error text while keeping provider_message and provider" do
+      error = stream_error(%({"error":{"message":"Secret account or audio detail"}}), redact: true)
 
-      expect_raises(CrystalLLM::Error, "Google Live transcription failed") do
-        with_wav { |path| CrystalLLM.transcribe(path, model: MODEL, provider: :gemini) }
+      error.class.should eq(CrystalLLM::Error)
+      error.message.should eq("gemini returned an error")
+      error.provider.should eq("gemini")
+      error.provider_message.should eq("Secret account or audio detail")
+    end
+
+    it "surfaces provider error text and provider metadata when redaction is disabled" do
+      error = stream_error(%({"error":{"message":"Unsupported configuration"}}))
+
+      error.class.should eq(CrystalLLM::Error)
+      error.message.should eq("Unsupported configuration")
+      error.provider.should eq("gemini")
+      error.provider_message.should eq("Unsupported configuration")
+    end
+
+    it "uses the fallback message when the error event has no text" do
+      [%({"error":{}}), %({"error":{"code":3}})].each do |event|
+        error = stream_error(event, redact: true)
+
+        error.class.should eq(CrystalLLM::Error)
+        error.message.should eq("Google Live transcription failed")
+        error.provider.should eq("gemini")
+        error.provider_message.should be_nil
       end
     end
   end

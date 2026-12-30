@@ -1,0 +1,16 @@
+[
+  {
+    "method": "post",
+    "uri": "https://generativelanguage.googleapis.com/v1beta/interactions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"id\":\"v1_ChdZY3NyYTUyTkRlYUp4TjhQM0tTbzJBSRIXWWNzcmE1Mk5EZWFKeE44UDNLU28yQUk\",\"status\":\"in_progress\",\"created\":\"2026-12-23T13:23:46Z\",\"updated\":\"2026-12-23T13:23:46Z\",\"service_tier\":\"standard\",\"object\":\"interaction\",\"agent\":\"deep-research-preview-04-2026\"}"
+  },
+  {
+    "method": "post",
+    "uri": "https://generativelanguage.googleapis.com/v1beta/interactions/v1_ChdZY3NyYTUyTkRlYUp4TjhQM0tTbzJBSRIXWWNzcmE1Mk5EZWFKeE44UDNLU28yQUk/cancel",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"id\":\"v1_ChdZY3NyYTUyTkRlYUp4TjhQM0tTbzJBSRIXWWNzcmE1Mk5EZWFKeE44UDNLU28yQUk\",\"status\":\"cancelled\",\"created\":\"2026-12-23T13:23:46Z\",\"updated\":\"2026-12-23T13:23:46Z\",\"steps\":[{\"type\":\"user_input\",\"content\":[{\"text\":\"Find the official Ruby documentation homepage.\",\"type\":\"text\"}]}],\"object\":\"interaction\",\"agent\":\"deep-research-preview-04-2026\"}"
+  }
+]

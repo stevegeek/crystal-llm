@@ -1,4 +1,5 @@
-# ported from spec/ruby_llm/protocols/gemini/images_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/gemini/images_spec.rb and the Gemini failure examples of
+# image_spec.rb @ ruby_llm 2.3.0.
 
 require "../../spec_helper"
 require "../../support/gemini_provider"
@@ -8,6 +9,10 @@ require "../../../src/crystal_llm/providers/vertexai"
 private class ImagesSpecProtocol < CrystalLLM::Protocols::Gemini
   def validate_paint(*, with attachments : Array(CrystalLLM::Attachment)?, mask : CrystalLLM::Attachment?) : Nil
     validate_paint_inputs!(with: attachments, mask: mask)
+  end
+
+  def output_token_details(data : JSON::Any) : Hash(String, Int64)?
+    gemini_image_output_token_details(data)
   end
 
   def image_parts(data : JSON::Any) : Array(JSON::Any)
@@ -35,6 +40,11 @@ end
 
 private def json(text : String) : JSON::Any
   JSON.parse(text)
+end
+
+# The error raised for a Gemini image response of *body*.
+private def missing_image(body : String, protocol : ImagesSpecProtocol = protocol()) : CrystalLLM::Error
+  expect_raises(CrystalLLM::Error) { protocol.parse_image_response(response(body), model: FLASH) }
 end
 
 private def response(body : String) : CrystalLLM::Transport::Response
@@ -277,7 +287,8 @@ describe CrystalLLM::Protocols::Gemini::Images do
           }
         }],
         "usageMetadata": {
-          "promptTokenCount": 10, "cachedContentTokenCount": 3, "candidatesTokenCount": 7, "thoughtsTokenCount": 2
+          "promptTokenCount": 10, "cachedContentTokenCount": 3, "candidatesTokenCount": 7, "thoughtsTokenCount": 2,
+          "candidatesTokensDetails": [{"modality": "TEXT", "tokenCount": 2}, {"modality": "IMAGE", "tokenCount": 5}]
         }
       })
 
@@ -289,6 +300,11 @@ describe CrystalLLM::Protocols::Gemini::Images do
       image.tokens.input.should eq(7)
       image.tokens.output.should eq(9)
       image.tokens.cache_read.should eq(3)
+
+      image.model_info = model_from(%({"id": "gemini-2.5-flash-image", "name": "Nano Banana", "provider": "gemini",
+        "pricing": {"text_tokens": {"standard": {"output_per_million": 7.5}},
+                    "images": {"standard": {"output_per_million": 30.0}}}}))
+      image.cost.output.not_nil!.should be_close(0.00018, 1e-10)
     end
 
     it "returns every Imagen sample the request generated" do
@@ -300,11 +316,73 @@ describe CrystalLLM::Protocols::Gemini::Images do
     end
 
     it "raises when Gemini generateContent returns no image" do
-      body = %({"candidates": [{"content": {"parts": [{"text": "No image here."}]}}]})
+      answer = response(%({"candidates": [{"content": {"parts": [{"text": "No image here."}]}}]}))
 
-      expect_raises(CrystalLLM::Error, "Unexpected response format from Gemini image generation API") do
-        protocol.parse_image_response(response(body), model: FLASH)
+      error = expect_raises(CrystalLLM::Error) { protocol.parse_image_response(answer, model: FLASH) }
+      error.message.should eq("Gemini returned no image: No image here.")
+      error.response.should be(answer)
+      error.provider_message.should eq("No image here.")
+    end
+
+    it "treats blank text as a missing explanation" do
+      error = missing_image(%({"candidates": [{"content": {"parts": [{"text": ""}, {"text": " "}]}}]}))
+
+      error.message.to_s.should contain("Unexpected response format")
+      error.provider_message.should be_nil
+    end
+
+    it "keeps text and thoughts out of redacted exceptions" do
+      config = GeminiSpec.config
+      config.redact_error_messages = true
+      redacting = ImagesSpecProtocol.new(GeminiSpec.provider(config), GeminiSpec.model(FLASH))
+
+      error = missing_image(%({"candidates": [{"finishReason": "STOP",
+        "content": {"parts": [{"thought": true, "text": "internal"}, {"text": "private"}]}}]}), redacting)
+
+      error.message.should eq("Gemini returned no image (STOP)")
+      error.provider_message.should eq("private")
+      error.error_code.should eq("STOP")
+    end
+
+    it "reports a blocked prompt even without candidates" do
+      answer = response(%({"promptFeedback": {"blockReason": "SAFETY"}}))
+
+      error = expect_raises(CrystalLLM::ContentFilterError) { protocol.parse_image_response(answer, model: FLASH) }
+      error.response.should be(answer)
+      error.error_code.should eq("SAFETY")
+    end
+
+    it "reports a safety block on a later candidate" do
+      error = missing_image(%({"candidates": [{"finishReason": "STOP"}, {"finishReason": "SAFETY"}]}))
+
+      error.should be_a(CrystalLLM::ContentFilterError)
+      error.message.should eq("Gemini blocked image generation (SAFETY)")
+      error.error_code.should eq("SAFETY")
+    end
+
+    it "reports the finish reason when the model runs out of tokens" do
+      missing_image(%({"candidates": [{"finishReason": "MAX_TOKENS"}]}))
+        .message.should eq("Gemini returned no image (MAX_TOKENS)")
+    end
+
+    it "keeps the response when feedback or candidates have the wrong shape" do
+      [%({"promptFeedback": "bad"}), %({"candidates": [null]})].each do |body|
+        answer = response(body)
+
+        error = expect_raises(CrystalLLM::Error, /Unexpected response format/) do
+          protocol.parse_image_response(answer, model: FLASH)
+        end
+        error.response.should be(answer)
+        error.cause.should be_nil
       end
+    end
+
+    it "identifies a malformed response without treating it as a safety block" do
+      error = missing_image("{}")
+
+      error.class.should eq(CrystalLLM::Error)
+      error.message.should eq("Unexpected response format from Gemini image generation API")
+      error.response.should_not be_nil
     end
 
     # Carried over from the 1.16 specs: the Imagen defaults and failure.
@@ -404,6 +482,17 @@ describe CrystalLLM::Protocols::Gemini::Images do
   end
 
   # Additions: the operation through the provider and a local server.
+  describe "#gemini_image_output_token_details" do
+    it "counts response tokens without a text modality breakdown as text output" do
+      details = protocol.output_token_details(json(%({"usageMetadata": {
+        "candidatesTokenCount": 7, "thoughtsTokenCount": 2,
+        "candidatesTokensDetails": [{"modality": "IMAGE", "tokenCount": 5}]
+      }})))
+
+      details.should eq({"text_tokens" => 4, "image_tokens" => 5})
+    end
+  end
+
   describe "#paint" do
     it "generates Imagen samples through predict" do
       answer = FakeLLM.json(%({"predictions": [
@@ -460,19 +549,24 @@ describe CrystalLLM::Protocols::Gemini::Images do
 
     it "records the tokens a Gemini image model spent on an answer without an image" do
       answer = FakeLLM.json(%({
-        "candidates": [{"content": {"parts": [{"text": "I cannot draw that."}]}}],
-        "usageMetadata": {"promptTokenCount": 9, "candidatesTokenCount": 6}
+        "candidates": [{"finishReason": "IMAGE_SAFETY", "content": {"parts": [{"text": "I cannot draw that."}]}}],
+        "usageMetadata": {"promptTokenCount": 9, "candidatesTokenCount": 6,
+          "candidatesTokensDetails": [{"modality": "TEXT", "tokenCount": 6}]}
       }))
       ledger = Ledger.new
       CrystalLLM::Accounting::Usage.ledger = ledger
 
+      model = model_from(%({"id": "#{FLASH}", "name": "Nano Banana", "provider": "gemini",
+        "pricing": {"text_tokens": {"standard": {"input_per_million": 1.5, "output_per_million": 7.5}},
+                    "images": {"standard": {"output_per_million": 30.0}}}}))
       GeminiSpec.with_server(answer) do |provider, _requests|
-        expect_raises(CrystalLLM::Error, "Unexpected response format from Gemini image generation API") do
-          provider.paint("a cat", model: GeminiSpec.model(FLASH), size: nil)
-        end
+        error = expect_raises(CrystalLLM::ContentFilterError) { provider.paint("a cat", model: model, size: nil) }
+        error.error_code.should eq("IMAGE_SAFETY")
       end
 
       ledger.entries.size.should eq(1)
+      ledger.entries.first.status.should eq("failed")
+      ledger.entries.first.cost.not_nil!.output.not_nil!.should be_close(0.000045, 1e-12)
       ledger.entries.first.tokens.input.should eq(9)
       ledger.entries.first.tokens.output.should eq(6)
     end

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/vertexai/chat_completions/batches.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/vertexai/chat_completions/batches.rb @ ruby_llm 2.3.0
 require "json"
 require "../../../protocols/vertexai/batch_prediction"
 

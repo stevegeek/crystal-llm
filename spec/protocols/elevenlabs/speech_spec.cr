@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/elevenlabs/speech_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/elevenlabs/speech_spec.rb @ ruby_llm 2.3.0.
 
 require "../elevenlabs_helper"
 
@@ -89,6 +89,33 @@ describe CrystalLLM::Protocols::ElevenLabs::Speech do
   end
 
   describe "#speak" do
+    it "counts the characters it is billed by, streamed or not" do
+      AudioSpec.with_base(FakeLLM::Reply.new(body: "mp3", content_type: "audio/mpeg")) do |base, _requests|
+        ElevenLabsSpec.register(base)
+        model = "eleven_flash_v2_5"
+        price = CrystalLLM.models.find(model, provider: :elevenlabs).pricing.characters.input.not_nil!
+
+        speeches = [CrystalLLM.speak("Hello there", model: model, provider: :elevenlabs),
+                    CrystalLLM.speak("Hello there", model: model, provider: :elevenlabs) { |_chunk| }]
+
+        speeches.map(&.tokens.characters).should eq([11, 11])
+        speeches.each { |speech| speech.cost.total.not_nil!.should be_close(11 * price / 1_000_000.0, 1e-12) }
+      end
+    end
+
+    it "speaks in a Voice by its id" do
+      AudioSpec.with_base(FakeLLM::Reply.new(body: "audio", content_type: "audio/mpeg")) do |base, requests|
+        ElevenLabsSpec.register(base)
+        voice = CrystalLLM::Voice.new(id: "c38kUX8pkfYO2kHyqfFy", provider: "elevenlabs", name: "Narrator")
+
+        speech = CrystalLLM.speak("Hello", voice: voice, model: "eleven_multilingual_v2", provider: :elevenlabs,
+          assume_model_exists: true)
+
+        URI.parse(requests.first.resource).path.should eq("/v1/text-to-speech/c38kUX8pkfYO2kHyqfFy")
+        speech.voice.should eq("c38kUX8pkfYO2kHyqfFy")
+      end
+    end
+
     it "posts the text to the voice's endpoint and reads the audio" do
       reply = FakeLLM::Reply.new(body: "audio bytes", content_type: "audio/mpeg")
       AudioSpec.with_base(reply) do |base, requests|

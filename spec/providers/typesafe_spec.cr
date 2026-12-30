@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/typesafe_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/providers/typesafe_spec.rb @ ruby_llm 2.3.0
 #
 # The examples that need the TypeSafe API itself (the `:live` context) are
 # covered by the offline ones here and in spec/protocols/system_one_spec.cr.

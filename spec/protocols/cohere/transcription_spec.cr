@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/cohere/transcription_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/cohere/transcription_spec.rb @ ruby_llm 2.3.0.
 # Fixtures follow the multipart request and response published at
 # https://docs.cohere.com/reference/create-audio-transcription.
 

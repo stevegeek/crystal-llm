@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/cohere/embeddings_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/cohere/embeddings_spec.rb @ ruby_llm 2.3.0.
 # Fixtures follow the request and response examples published at
 # https://docs.cohere.com/reference/embed.
 

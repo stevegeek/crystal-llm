@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/mistral/speech_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/providers/mistral/speech_spec.rb @ ruby_llm 2.3.0.
 
 require "../../spec_helper"
 require "../../support/mistral_provider"
@@ -33,7 +33,7 @@ describe CrystalLLM::Providers::Mistral::Speech do
 
     it "rejects an audio stream that ends before completion" do
       MistralSpec.with_server(MistralSpec.events(DELTA, named: true)) do |provider, _|
-        expect_raises(CrystalLLM::Error, /before its completion event/) do
+        expect_raises(CrystalLLM::ConnectionError, /before its completion event/) do
           provider.speak("Hello", model: MODEL, voice: nil, format: nil) { |_chunk| }
         end
       end
@@ -93,6 +93,18 @@ describe CrystalLLM::Providers::Mistral::Speech do
   end
 
   describe "#speak" do
+    it "sends a voice sample as reference audio" do
+      sample = CrystalLLM::Attachment.new(IO::Memory.new("RIFF....WAVEfmt "), filename: "ruby.wav")
+      MistralSpec.with_server(FakeLLM.json({audio_data: Base64.strict_encode(AUDIO)})) do |provider, requests|
+        speech = provider.speak("Hello", model: MODEL, voice: nil, voice_sample: sample, format: nil)
+
+        body = JSON.parse(requests.first.body)
+        body["ref_audio"].should eq(sample.encoded)
+        body.as_h.has_key?("voice_id").should be_false
+        speech.data.should eq(AUDIO)
+      end
+    end
+
     it "reads the audio of a plain response" do
       MistralSpec.with_server(FakeLLM.json({audio_data: Base64.strict_encode(AUDIO)})) do |provider, requests|
         speech = provider.speak("Hello", model: MODEL, voice: "en_paul_neutral", format: nil)

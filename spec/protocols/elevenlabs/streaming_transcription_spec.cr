@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/elevenlabs/streaming_transcription_spec.rb @ ruby_llm 2.2.3,
+# ported from spec/ruby_llm/protocols/elevenlabs/streaming_transcription_spec.rb @ ruby_llm 2.3.0,
 # against a local WebSocket server.
 
 require "base64"
@@ -84,6 +84,7 @@ describe CrystalLLM::Protocols::ElevenLabs::StreamingTranscription do
       result.words.not_nil!.map(&.start).should eq([0.0, 20.0])
       result.language.should eq("en")
       result.duration.should eq(25.0)
+      result.tokens.audio_seconds.should eq(25.0)
       session.texts.count { |text| JSON.parse(text)["commit"] == true }.should eq(2)
     end
 
@@ -95,9 +96,22 @@ describe CrystalLLM::Protocols::ElevenLabs::StreamingTranscription do
     yielded.should be_false
   end
 
+  it "opens the socket with the request headers under the provider headers" do
+    AudioSpec.with_websocket(answering([committed("Hi.")])) do |base, session|
+      config = ElevenLabsSpec.config(base)
+      config.request_headers = {"X-Gateway-Key" => "gw-secret", "xi-api-key" => "gateway"}
+
+      ElevenLabsSpec.protocol(ElevenLabsSpec.provider(config))
+        .collect_transcription(base.sub("http", "ws"), mulaw(1.0), 1) { }
+
+      session.headers.first["X-Gateway-Key"].should eq("gw-secret")
+      session.headers.first["xi-api-key"].should eq("elevenlabs-key")
+    end
+  end
+
   it "does not turn a truncated set of committed groups into a successful result" do
     AudioSpec.with_websocket(answering([[committed("First sentence.").last]])) do |base, _session|
-      expect_raises(CrystalLLM::Error, /before its committed transcript/) do
+      expect_raises(CrystalLLM::ConnectionError, /before its committed transcript/) do
         protocol.collect_transcription(base.sub("http", "ws"), mulaw(20.0), 2) { }
       end
     end
@@ -160,7 +174,26 @@ describe CrystalLLM::Protocols::ElevenLabs::StreamingTranscription do
 
   it "reports provider errors before returning a transcript" do
     event = JSON.parse(%({"message_type": "quota_exceeded", "error": "Quota exceeded"}))
-    expect_raises(CrystalLLM::Error, "Quota exceeded") { protocol.process_transcription_event(event) { } }
+    error = expect_raises(CrystalLLM::Error) { protocol.process_transcription_event(event) { } }
+    error.message.should eq("Quota exceeded")
+    error.provider.should eq("elevenlabs")
+    error.provider_message.should eq("Quota exceeded")
+  end
+
+  it "redacts provider error text when redact_error_messages is enabled" do
+    config = ElevenLabsSpec.config
+    config.redact_error_messages = true
+    redacting = ElevenLabsSpec.protocol(ElevenLabsSpec.provider(config))
+    event = JSON.parse(%({"message_type": "quota_exceeded", "error": "Secret account or audio detail"}))
+
+    error = expect_raises(CrystalLLM::Error) { redacting.process_transcription_event(event) { } }
+    error.message.should eq("elevenlabs returned an error")
+    error.provider.should eq("elevenlabs")
+    error.provider_message.should eq("Secret account or audio detail")
+  end
+
+  it "ignores non-error control events" do
+    protocol.process_transcription_event(JSON.parse(%({"message_type": "session_started"}))) { }.should be_nil
   end
 
   it "leaves the PCM sample rate to ElevenLabs" do

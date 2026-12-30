@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/interactions/request_shapes_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/interactions/request_shapes_spec.rb @ ruby_llm 2.3.0.
 # The conversation ruby_llm sends through a Chat is rendered here by the
 # protocol, and refused by a local server.
 

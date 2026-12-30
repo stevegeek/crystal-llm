@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/vertexai/embedding_prediction_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/vertexai/embedding_prediction_spec.rb @ ruby_llm 2.3.0.
 # The jobs and the Cloud Storage objects are served by a local server. The
 # live examples (embedding_prediction_live_spec.rb) are not ported.
 

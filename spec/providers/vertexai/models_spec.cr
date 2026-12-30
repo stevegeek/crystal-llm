@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/vertexai/models_spec.rb @ ruby_llm 2.2.3. The
+# ported from spec/ruby_llm/providers/vertexai/models_spec.rb @ ruby_llm 2.3.0. The
 # catalogs are served by a local server.
 
 require "../../spec_helper"

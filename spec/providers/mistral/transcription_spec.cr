@@ -1,6 +1,6 @@
 # ported from spec/ruby_llm/providers/mistral/transcription_spec.rb and the Mistral
 # examples of protocol_render_transcription_options_spec.rb and
-# rejected_options_spec.rb @ ruby_llm 2.2.3.
+# rejected_options_spec.rb @ ruby_llm 2.3.0.
 
 require "../../spec_helper"
 require "../../support/mistral_provider"
@@ -22,7 +22,56 @@ private def transcribe_events(*events) : {CrystalLLM::Transcription, Array(Cryst
   {result.not_nil!, chunks, request.not_nil!}
 end
 
+private def transcription_with(usage) : CrystalLLM::Transcription
+  body = {model: MODEL.id, text: "Hello, Ruby.", language: "en", segments: [] of String, usage: usage}
+  MistralSpec.chat_completions.parse_transcription_response(MistralSpec.response(body), model: MODEL.id)
+end
+
 describe CrystalLLM::Providers::Mistral::Transcription do
+  it "counts the audio seconds Mistral bills and not the tokens it reports next to them" do
+    transcription = transcription_with({prompt_audio_seconds: 120, prompt_tokens: 3, completion_tokens: 13,
+                                        total_tokens: 3016})
+
+    transcription.duration.should eq(120)
+    transcription.tokens.input.should be_nil
+    transcription.tokens.output.should be_nil
+    transcription.tokens.audio_seconds.should eq(120)
+  end
+
+  it "prices a transcription with the price of a second of audio alone" do
+    CrystalLLM.config.price(MODEL.id, provider: :mistral,
+      audio_seconds: {standard: {input_per_million: 0.0035 / 60 * 1_000_000}})
+    tokens = transcription_with({prompt_audio_seconds: 120, prompt_tokens: 3, completion_tokens: 13}).tokens
+
+    CrystalLLM.models.find(MODEL.id, provider: :mistral).cost_for(tokens).total.not_nil!.should be_close(0.007, 1e-9)
+  end
+
+  it "keeps the token counts of a reply without billed audio seconds" do
+    tokens = transcription_with({prompt_tokens: 3, completion_tokens: 13}).tokens
+
+    tokens.input.should eq(3)
+    tokens.output.should eq(13)
+    tokens.audio_seconds.should be_nil
+  end
+
+  it "leaves audio seconds to the shared rule when Mistral reports none" do
+    response = MistralSpec.response({text: "Hello.", duration: 2.5})
+
+    MistralSpec.chat_completions.parse_transcription_response(response, model: MODEL.id)
+      .tokens.audio_seconds.should eq(2.5)
+  end
+
+  it "raises when the stream ends before transcription.done" do
+    MistralSpec.with_server(MistralSpec.events({type: "transcription.text.delta", text: "Hello"})) do |provider, _|
+      chunks = [] of CrystalLLM::TranscriptionChunk
+
+      expect_raises(CrystalLLM::ConnectionError, /ended before completion/) do
+        provider.transcribe(audio, model: MODEL, language: nil) { |chunk| chunks << chunk }
+      end
+      chunks.map(&.delta).should eq(["Hello"])
+    end
+  end
+
   it "streams Mistral text and preserves the final language, audio duration, and usage" do
     done = {type: "transcription.done", text: "Hello, Ruby.", language: "en",
             usage: {prompt_tokens: 8, completion_tokens: 4, prompt_audio_seconds: 3}}
@@ -41,8 +90,9 @@ describe CrystalLLM::Providers::Mistral::Transcription do
     result.text.should eq("Hello, Ruby.")
     result.language.should eq("en")
     result.duration.should eq(3)
-    result.tokens.input.should eq(8)
-    result.tokens.output.should eq(4)
+    result.tokens.input.should be_nil
+    result.tokens.output.should be_nil
+    result.tokens.audio_seconds.should eq(3)
     request.resource.should eq("/v1/audio/transcriptions")
     request.body.should contain(%(name="stream"))
     request.body.should contain(%(name="model"))

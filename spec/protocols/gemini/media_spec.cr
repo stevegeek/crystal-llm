@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/gemini/media_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/gemini/media_spec.rb @ ruby_llm 2.3.0.
 
 require "../../spec_helper"
 require "../../support/gemini_provider"
@@ -49,6 +49,15 @@ describe CrystalLLM::Protocols::Gemini::Media do
       expect_raises(CrystalLLM::UnsupportedAttachmentError,
         /Unsupported attachment type: application\/vnd.openxmlformats-officedocument.wordprocessingml.document/) do
         Media.render_content("Summarize this file", [attachment])
+      end
+    end
+
+    {"xls"  => "application/vnd.ms-excel",
+     "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}.each do |extension, mime_type|
+      it "sends .#{extension} workbooks as inline data" do
+        parts = Media.render_content("Compare sales", [bytes("xls bytes", "sales.#{extension}")])
+
+        wire(parts)[1].should eq(wire({inline_data: {mime_type: mime_type, data: Base64.strict_encode("xls bytes")}}))
       end
     end
 
@@ -285,6 +294,33 @@ describe CrystalLLM::Protocols::Gemini::Media do
         %([{"fileData": {"fileUri": "https://files.example/x", "filename": "report.pdf"}}]))
 
       attachments.first.filename.should eq("report.pdf")
+      attachments.first.mime_type.should eq("application/pdf")
+    end
+
+    # The proxy of the configuration shows that the download uses it.
+    it "preserves mimeType without downloading and forwards protocol config on fileData parts" do
+      proxied = [] of String
+      handler = ->(context : HTTP::Server::Context, _count : Int32) do
+        proxied << context.request.resource
+        context.response.print("png bytes")
+      end
+      TransportSpec.with_server(handler) do |base|
+        config = GeminiSpec.config
+        config.http_proxy = base
+        parts = json(%([{"fileData": {"fileUri": "http://127.0.0.1:9/files/123", "filename": "output",
+                                      "mimeType": "image/png"}}])).as_a
+
+        _text, attachments = MediaSpecProtocol.new(GeminiSpec.provider(config), GeminiSpec.model)
+          .response_content(parts)
+
+        attachment = attachments.first
+        attachment.filename.should eq("output")
+        attachment.mime_type.should eq("image/png")
+        attachment.config.should be(config)
+        proxied.should be_empty
+        attachment.content.should eq("png bytes")
+        proxied.should eq(["http://127.0.0.1:9/files/123"])
+      end
     end
 
     it "skips a fileData part with no URI" do

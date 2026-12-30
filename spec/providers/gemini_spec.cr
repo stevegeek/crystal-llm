@@ -1,6 +1,6 @@
 # ported from the Gemini examples of spec/ruby_llm/provider_spec.rb,
 # provider_api_base_spec.rb, provider_account_identity_spec.rb,
-# provider_capability_augmenters_spec.rb, and error_spec.rb @ ruby_llm 2.2.3
+# provider_capability_augmenters_spec.rb, and error_spec.rb @ ruby_llm 2.3.0
 require "../spec_helper"
 require "../support/gemini_provider"
 
@@ -37,12 +37,13 @@ end
 
 describe CrystalLLM::Providers::Gemini do
   describe "registration" do
-    it "registers generateContent with batches first, then Interactions, decisions, live transcription, and files" do
-      Gemini.protocols.keys.should eq(%w[gemini interactions decisions live_transcription files])
+    it "registers generateContent with batches first, then Interactions, decisions, live transcription, files, and research" do
+      Gemini.protocols.keys.should eq(%w[gemini interactions decisions live_transcription files research])
       Gemini.default_protocol.should eq("gemini")
       (Gemini.protocols["gemini"] < CrystalLLM::Protocols::Gemini).should be_true
       Gemini.protocols["gemini"].batches?.should be_true
       Gemini.protocols["interactions"].should eq(CrystalLLM::Protocols::Interactions)
+      Gemini.protocols["research"].should eq(CrystalLLM::Protocols::Interactions::Research)
       Gemini.protocols["decisions"].should eq(CrystalLLM::Protocols::Gemini::Decisions)
       Gemini.protocols["live_transcription"].should eq(CrystalLLM::Protocols::Gemini::LiveTranscription)
       Gemini.protocols["files"].should eq(CrystalLLM::Protocols::Gemini::Files)

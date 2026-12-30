@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/zai/files_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/zai/files_spec.rb @ ruby_llm 2.3.0
 #
 # The examples that need the Z.ai API itself (`:live`) are covered by the
 # upload and inline PDF examples here and in spec/providers/zai_spec.cr.

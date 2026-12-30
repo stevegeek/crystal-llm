@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/mistral/multi_completion_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/mistral/multi_completion_spec.rb @ ruby_llm 2.3.0.
 
 require "../../spec_helper"
 require "../../support/mistral_provider"
@@ -36,6 +36,53 @@ end
 
 private def parse(messages : Array(JSON::Any)) : CrystalLLM::Message
   protocol.parse_completion_body(body(messages), raw: nil).not_nil!
+end
+
+# Keeps every usage entry it is given.
+private class Ledger < CrystalLLM::Accounting::Usage::Ledger
+  getter entries = [] of CrystalLLM::Accounting::Usage::Entry
+
+  def record(entry : CrystalLLM::Accounting::Usage::Entry) : Nil
+    @entries << entry
+  end
+end
+
+private def usage(input : Int32, output : Int32, cached : Int32? = nil)
+  {usage: {prompt_tokens: input, completion_tokens: output, prompt_tokens_details: {cached_tokens: cached}}}
+end
+
+private def tool_call_event
+  call = CALL.as_h.merge({"index" => JSON::Any.new(0_i64)})
+  {id: "first", choices: [{delta: messages[0].as_h.merge({"tool_calls" => JSON::Any.new([JSON::Any.new(call)])}),
+                           finish_reason: "tool_calls"}]}
+end
+
+private def tool_result_event
+  {id: "first", choices: [{delta: messages[1]}]}
+end
+
+private def partial_answer
+  {id: "second", choices: [{delta: {index: 2, role: "assistant", content: "Your "}}]}
+end
+
+# Streams an image request through *provider*.
+private def draw(provider : CrystalLLM::Provider, &block : CrystalLLM::Chunk ->) : CrystalLLM::Message
+  provider.complete([MistralSpec.user("Draw a square")], tools: MistralSpec.tools, temperature: nil,
+    model: MistralSpec.model, provider_tools: CrystalLLM::Tools::ProviderTools.normalize([:image_generation]), &block)
+end
+
+private def draw(provider : CrystalLLM::Provider) : CrystalLLM::Message
+  draw(provider) { |_chunk| }
+end
+
+# Serves *events* as one stream, and yields the provider, the requests, and
+# the ledger that records its usage.
+private def drawing(*events, &) : Nil
+  ledger = Ledger.new
+  CrystalLLM::Accounting::Usage.ledger = ledger
+  MistralSpec.with_server(MistralSpec.events(*events)) do |provider, requests|
+    yield provider, requests, ledger
+  end
 end
 
 describe CrystalLLM::Protocols::Mistral::MultiCompletion do
@@ -177,13 +224,76 @@ describe CrystalLLM::Protocols::Mistral::MultiCompletion do
     end
   end
 
-  it "rejects a hosted tool stream that ends before completion" do
-    reply = MistralSpec.events({id: "first", choices: [{delta: {index: 0, role: "assistant", content: "Dra"}}]})
-    tools = CrystalLLM::Tools::ProviderTools.normalize([:image_generation])
+  it "raises ConnectionError for a tool stream that closes before its finish reason" do
+    reply = MistralSpec.events({id: "first", choices: [{delta: messages[2]}]})
     MistralSpec.with_server(reply) do |provider, _|
-      expect_raises(CrystalLLM::Error, /tool stream ended before completion/) do
-        provider.complete([MistralSpec.user("Draw")], tools: MistralSpec.tools, temperature: nil,
-          model: MistralSpec.model, provider_tools: tools) { |_chunk| }
+      expect_raises(CrystalLLM::ConnectionError, "Provider stream ended before completion") { draw(provider) }
+    end
+  end
+
+  it "raises the empty stream error for a tool stream with no events" do
+    MistralSpec.with_server(MistralSpec.events) do |provider, _|
+      error = expect_raises(CrystalLLM::Error) { draw(provider) }
+      error.class.should eq(CrystalLLM::Error)
+      error.message.should eq("Provider returned no stream events")
+    end
+  end
+
+  describe "usage reported before a hosted tool stream ends" do
+    it "keeps the usage of a stream that closes before its answer finishes" do
+      drawing(tool_call_event.merge(usage(10, 2)), tool_result_event, partial_answer) do |provider, requests, ledger|
+        expect_raises(CrystalLLM::ConnectionError, "Provider stream ended before completion") { draw(provider) }
+
+        requests.size.should eq(1)
+        ledger.entries.map(&.status).should eq(%w[failed])
+        ledger.entries.first.tokens.input.should eq(10)
+        ledger.entries.first.tokens.output.should eq(2)
+      end
+    end
+
+    it "counts the latest report of each completion once" do
+      drawing(tool_call_event.merge(usage(10, 2)), tool_result_event.merge(usage(12, 3)),
+        partial_answer.merge(usage(20, 4, 5))) do |provider, _requests, ledger|
+        expect_raises(CrystalLLM::ConnectionError) { draw(provider) }
+
+        tokens = ledger.entries.first.tokens
+        {tokens.input, tokens.output, tokens.cache_read}.should eq({27, 7, 5})
+      end
+    end
+
+    it "keeps the usage and the error when the caller stops the stream" do
+      drawing(tool_call_event.merge(usage(10, 2)), tool_result_event, partial_answer) do |provider, _requests, ledger|
+        error = Exception.new("stop")
+
+        raised = expect_raises(Exception, "stop") { draw(provider) { |chunk| raise error if chunk.content } }
+
+        raised.should be(error)
+        ledger.entries.first.status.should eq("failed")
+        ledger.entries.first.tokens.input.should eq(10)
+        ledger.entries.first.tokens.output.should eq(2)
+      end
+    end
+
+    it "leaves usage unknown until the provider reports it" do
+      drawing(tool_call_event, tool_result_event, partial_answer) do |provider, _requests, ledger|
+        expect_raises(CrystalLLM::ConnectionError) { draw(provider) }
+
+        ledger.entries.first.tokens.input.should be_nil
+        ledger.entries.first.tokens.output.should be_nil
+      end
+    end
+
+    it "records the summed usage once when the stream finishes" do
+      answer = {id: "second", choices: [{delta: messages[2], finish_reason: "stop"}]}
+      drawing(tool_call_event.merge(usage(10, 2)), tool_result_event,
+        answer.merge(usage(20, 3))) do |provider, _requests, ledger|
+        message = draw(provider)
+
+        message.tokens.input.should eq(30)
+        message.tokens.output.should eq(5)
+        ledger.entries.map(&.status).should eq(%w[succeeded])
+        ledger.entries.first.tokens.input.should eq(30)
+        ledger.entries.first.tokens.output.should eq(5)
       end
     end
   end

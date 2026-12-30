@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/vertexai_spec.rb @ ruby_llm 2.2.3. The
+# ported from spec/ruby_llm/providers/vertexai_spec.rb @ ruby_llm 2.3.0. The
 # requests go to a local server, which also answers the OAuth token exchange.
 
 require "../spec_helper"
@@ -86,6 +86,17 @@ end
 
 private def batch_request(model : String, payload = {messages: [] of String}) : CrystalLLM::Protocol::Payload
   CrystalLLM::Support::JSONValue.object(custom_id: "0", model: model, payload: payload)
+end
+
+# The Meta protocol with the private setting its example reads.
+private class MuseProtocol < VertexAI::Meta
+  def uploads_large_files? : Bool
+    auto_upload_large_files?
+  end
+end
+
+private def muse_protocol : MuseProtocol
+  MuseProtocol.new(bare_provider("global"), VertexSpec.model("muse-ember-1.1", max_output_tokens: 4096))
 end
 
 describe CrystalLLM::Providers::VertexAI do
@@ -190,6 +201,13 @@ describe CrystalLLM::Providers::VertexAI do
       end
     end
 
+    it "routes Muse models to the Meta Responses protocol" do
+      provider = bare_provider
+      %w[muse-ember-1.1 muse-spark-1.3].each do |id|
+        provider.protocol_for(VertexSpec.model(id), no_request).should eq(VertexAI::Meta)
+      end
+    end
+
     it "routes publisher-prefixed MaaS models to the Chat Completions protocol" do
       provider = bare_provider
       %w[meta/llama-3.3-70b-instruct-maas google/gemma-4-26b-a4b-it-maas].each do |id|
@@ -263,7 +281,7 @@ describe CrystalLLM::Providers::VertexAI do
       ids.should_not contain("codestral-2501-self-deploy")
     end
 
-    it "lists only the chat and embedding slice of Google's mixed catalog" do
+    it "lists only the chat, embedding, and music slice of Google's mixed catalog" do
       ids = listed_ids({
         "google" => [entry("google", "gemini-3.5-flash"), entry("google", "multimodalembedding"),
                      entry("google", "imagen-4.0-generate-001"), entry("google", "chirp-2"),
@@ -272,7 +290,26 @@ describe CrystalLLM::Providers::VertexAI do
 
       ids.should contain("gemini-3.5-flash")
       ids.should contain("multimodalembedding")
-      %w[imagen-4.0-generate-001 chirp-2 face-detector lyria-002].each { |id| ids.should_not contain(id) }
+      ids.should contain("lyria-002")
+      %w[imagen-4.0-generate-001 chirp-2 face-detector].each { |id| ids.should_not contain(id) }
+    end
+
+    it "lists Lyria as a music model" do
+      catalogs = {"google" => [entry("google", "lyria-3-clip-preview"), entry("google", "lyria-002")]}
+      VertexSpec.with_server(catalog_handler(catalogs)) do |provider, _|
+        models = provider.list_models
+
+        lyria = models.find! { |model| model.id == "lyria-3-clip-preview" }
+        lyria.family.should eq("lyria")
+        lyria.type.should eq("audio")
+        lyria.capabilities.should be_empty
+        lyria.modalities.input.should eq(%w[text image])
+        lyria.modalities.output.should eq(%w[text audio])
+
+        lyria2 = models.find! { |model| model.id == "lyria-002" }
+        lyria2.modalities.input.should eq(%w[text])
+        lyria2.modalities.output.should eq(%w[audio])
+      end
     end
 
     it "gives publisher models a family and chat capabilities" do
@@ -434,6 +471,46 @@ describe CrystalLLM::Providers::VertexAI do
     end
   end
 
+  describe "Meta Responses protocol dialect" do
+    it "reuses the Meta Responses dialect" do
+      (VertexAI::Meta < CrystalLLM::Providers::Meta::Responses).should be_true
+    end
+
+    it "speaks to the Responses API under the meta publisher" do
+      protocol = muse_protocol
+
+      protocol.completion_url.should eq("projects/test-project/locations/global/publishers/meta/v1/responses")
+      protocol.stream_url.should eq(protocol.completion_url)
+    end
+
+    it "sends the bare model name, since the publisher is in the path" do
+      model = VertexSpec.model("muse-ember-1.1", max_output_tokens: 4096)
+
+      payload = muse_protocol.render_payload([VertexSpec.user("hi")], tools: VertexSpec.tools, temperature: nil,
+        model: model)
+
+      payload["model"].should eq("muse-ember-1.1")
+      payload["input"][0]["role"].should eq("user")
+    end
+
+    it "leaves out the operations Vertex AI does not serve for Muse" do
+      protocol = muse_protocol
+
+      expect_raises(CrystalLLM::Error, /doesn't support token counting/) do
+        protocol.count_tokens([VertexSpec.user("hi")], tools: VertexSpec.tools)
+      end
+      expect_raises(NotImplementedError) { protocol.transcription_url }
+    end
+
+    it "sends large documents inline instead of uploading them to Cloud Storage" do
+      protocol = muse_protocol
+      protocol.config.auto_upload_large_files = true
+
+      bare_provider.files?.should be_true
+      protocol.uploads_large_files?.should be_false
+    end
+  end
+
   describe "#protocol_for across publishers" do
     it "routes publisher-prefixed MaaS ids through the OpenAI-compatible endpoint" do
       provider = bare_provider("global")
@@ -466,8 +543,10 @@ describe CrystalLLM::Providers::VertexAI do
     end
 
     it "refuses a model with no batch support" do
-      expect_raises(CrystalLLM::Error, /currently support Gemini, Anthropic, and MaaS chat models/) do
-        bare_provider("global").create_batch([batch_request("mistral-small-2503")])
+      %w[mistral-small-2503 muse-ember-1.1].each do |model|
+        expect_raises(CrystalLLM::Error, /currently support Gemini, Anthropic, and MaaS chat models/) do
+          bare_provider("global").create_batch([batch_request(model)])
+        end
       end
     end
 

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/gemini/speech_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/gemini/speech_spec.rb @ ruby_llm 2.3.0.
 
 require "../../spec_helper"
 require "../../support/gemini_provider"
@@ -133,6 +133,17 @@ describe CrystalLLM::Protocols::Gemini::Speech do
           provider.speak("Hello", model: GeminiSpec.model(MODEL), voice: nil, format: nil)
         end
       end
+    end
+
+    it "names a stored custom voice or a voice key directly" do
+      %w[voice_abc123 voicekey_abc123].each do |voice|
+        protocol.render_voice_config(voice).should eq({"voice" => JSON::Any.new(voice)})
+      end
+    end
+
+    it "keeps prebuilt voices in the prebuilt voice config" do
+      protocol.render_voice_config("Puck")
+        .should eq(JSON.parse(%({"prebuiltVoiceConfig": {"voiceName": "Puck"}})).as_h)
     end
 
     it "does not stream speech" do

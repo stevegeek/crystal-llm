@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/gemini/long_decode_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/gemini/long_decode_spec.rb @ ruby_llm 2.3.0.
 #
 # Upstream drives these through Chat. Here they go through the provider and
 # a local server: Chat's usage entries are what the usage recorder receives,

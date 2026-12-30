@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/deepgram/speech_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/deepgram/speech_spec.rb @ ruby_llm 2.3.0.
 
 require "../deepgram_helper"
 
@@ -104,6 +104,16 @@ describe CrystalLLM::Protocols::Deepgram::Speech do
   end
 
   describe "#speak" do
+    it "counts the characters it is billed by" do
+      AudioSpec.with_base(FakeLLM::Reply.new(body: "mp3", content_type: "audio/mpeg")) do |base, _requests|
+        DeepgramSpec.register(base)
+
+        speech = CrystalLLM.speak("Hello there", model: "aura-2-thalia-en", provider: :deepgram)
+
+        speech.tokens.characters.should eq(11)
+      end
+    end
+
     it "streams the audio from the same endpoint, as chunks in the requested container" do
       reply = FakeLLM::Reply.new(body: "audio bytes", content_type: "audio/wav")
       AudioSpec.with_base(reply) do |base, requests|

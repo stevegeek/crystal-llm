@@ -16,6 +16,7 @@
 # give WebMock.
 require "http/server"
 require "openssl_ext"
+require "./recorded_chat"
 require "./transport_helpers"
 require "../../src/crystal_llm/providers/vertexai"
 
@@ -159,6 +160,25 @@ module VertexSpec
         self.token_latency = nil
         CrystalLLM::Providers::VertexAI::Credentials.cache.clear
       end
+    end
+  end
+
+  # Points the global configuration at a server that answers with the
+  # responses recorded in *cassette* (see `RecordedChat`),
+  # token exchange included, and yields the requests received.
+  def self.with_recording(cassette : String, & : Array(TransportSpec::Request) ->) : Nil
+    RecordedChat.with_server(cassette) do |base, requests|
+      CrystalLLM::Provider.register :vertexai, CrystalLLM::Providers::VertexAI
+      CrystalLLM::Providers::VertexAI::Credentials.cache.clear
+      config = CrystalLLM.config
+      config.max_retries = 0
+      config.vertexai_project_id = "test-project"
+      config.vertexai_location = "global"
+      config.vertexai_api_base = "#{base}/v1beta1"
+      config.vertexai_credentials = service_account_key("#{base}/token")
+      yield requests
+    ensure
+      CrystalLLM::Providers::VertexAI::Credentials.cache.clear
     end
   end
 

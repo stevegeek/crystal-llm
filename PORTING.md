@@ -57,8 +57,10 @@ details.
   versions are 1.2 and 1.3 only; `log_regexp_timeout` is advisory. See
   [Transport](#transport).
 - **Google credentials in-tree.** Vertex AI reads service account keys, gcloud
-  user credentials, and the metadata server, in googleauth's order; workload
-  identity federation and impersonated credentials raise ConfigurationError. See
+  user credentials, workload identity federation configurations whose subject
+  token comes from a file or a URL, and the metadata server, in googleauth's
+  order. Federation from AWS credentials or an executable, and
+  `impersonated_service_account` files, raise ConfigurationError. See
   [Providers](#providers-and-protocols).
 - **Sandboxes are Linux only.** The mxc gem and MXC SDK are ported in-tree
   (`CrystalLLM::MXC`, Bubblewrap and Landlock). Seatbelt (macOS) and process
@@ -800,15 +802,20 @@ are its spec helpers. Vertex AI reuses these protocols:
   Protocols::Anthropic`, `VertexAI::Mistral` and `VertexAI::ChatCompletions <
   Protocols::ChatCompletions`, and the Google services under
   `Protocols::VertexAI` (batch prediction, embedding batches, Cloud Storage
-  files, Vertex AI Search ranking, Cloud Text-to-Speech, hosted research). A
+  files, Vertex AI Search ranking, Cloud Text-to-Speech, hosted research).
+  `VertexAI::Interactions < Protocols::Interactions` and `VertexAI::Meta <
+  Providers::Meta::Responses` (the Muse models) only swap URLs. A
   protocol reaches the provider's `model_path`, `location_path`, and
   connections through `@provider.as(Providers::VertexAI)`.
 - Google credentials: `providers/vertexai/google_auth.cr` (Crystal-only)
   supplies what the googleauth gem does: service account keys (a JWT signed
-  with the `jwt` shard), gcloud user credentials, and the metadata server, found
-  in googleauth's Application Default Credentials order. Other credential
-  kinds (workload identity federation, impersonation) raise
-  ConfigurationError. Every attempt is signed when it is sent
+  with the `jwt` shard), gcloud user credentials, workload identity federation
+  (`IdentityPoolCredentials`: a subject token from a file or a URL, traded at
+  the token endpoint and optionally for a service account's token), and the
+  metadata server, found in googleauth's Application Default Credentials
+  order. Other kinds raise ConfigurationError. `vertexai_credentials` is
+  stricter than a credentials file, as upstream: it takes only a file source
+  and `*.googleapis.com` URLs. Every attempt is signed when it is sent
   (`signed_connection`), so a retry carries a fresh token.
 - Cloud Storage is spoken through its JSON API (google-cloud-storage has no
   Crystal counterpart): an upload's `provider_options` are fields of the

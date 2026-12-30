@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/mistral/conversations_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/mistral/conversations_spec.rb @ ruby_llm 2.3.0.
 
 require "../../spec_helper"
 require "../../support/mistral_provider"
@@ -37,6 +37,22 @@ private def response_with(outputs) : JSON::Any
     "outputs" => MistralSpec.json(outputs),
     "usage" => MistralSpec.json({"prompt_tokens" => 20, "completion_tokens" => 5}),
   })
+end
+
+# Streams a conversation that fails with an error event of *fields*, and
+# returns the error raised.
+private def stream_error(fields, *, redact : Bool = false) : CrystalLLM::Error
+  error = nil
+  event = {type: "conversation.response.error"}.merge(fields)
+  MistralSpec.with_server(MistralSpec.events(event, named: true)) do |provider, _|
+    provider.config.max_retries = 0
+    provider.config.redact_error_messages = redact
+    error = expect_raises(CrystalLLM::Error) do
+      provider.complete([MistralSpec.user("Hi")], tools: MistralSpec.tools, temperature: nil,
+        model: MistralSpec.model, protocol: :conversations) { |_chunk| }
+    end
+  end
+  error.not_nil!
 end
 
 describe CrystalLLM::Protocols::Mistral::Conversations do
@@ -306,13 +322,26 @@ describe CrystalLLM::Protocols::Mistral::Conversations do
       .should eq([MistralSpec.json({type: "message.input", role: "assistant", content: "Your image."})])
   end
 
-  it "rejects truncated conversation streams and reports provider stream errors" do
-    truncated = MistralSpec.events({type: "message.output.delta", output_index: 0, content_index: 0, content: "Tw"})
-    MistralSpec.with_server(truncated) do |provider, _|
-      expect_raises(CrystalLLM::Error, /ended before completion/) do
-        provider.complete([MistralSpec.user("Hi")], tools: MistralSpec.tools, temperature: nil,
-          model: MistralSpec.model, protocol: :conversations) { |_chunk| }
+  it "raises ConnectionError for a conversation stream that closes before it is done, even after a whole one" do
+    started = {type: "conversation.response.started"}
+    done = {type: "conversation.response.done", usage: {prompt_tokens: 1, completion_tokens: 1}}
+    MistralSpec.with_server(MistralSpec.events(started, done), MistralSpec.events(started)) do |provider, _|
+      streaming = MistralSpec.conversations(provider: provider)
+      streaming.stream_response(MistralSpec::Payload.new) { |_chunk| }
+
+      expect_raises(CrystalLLM::ConnectionError, "Provider stream ended before completion") do
+        streaming.stream_response(MistralSpec::Payload.new) { |_chunk| }
       end
+    end
+  end
+
+  it "rejects empty conversation streams and reports provider stream errors" do
+    MistralSpec.with_server(MistralSpec.events) do |provider, _|
+      error = expect_raises(CrystalLLM::Error) do
+        MistralSpec.conversations(provider: provider).stream_response(MistralSpec::Payload.new) { |_chunk| }
+      end
+      error.class.should eq(CrystalLLM::Error)
+      error.message.should eq("Provider returned no stream events")
     end
 
     expect_raises(CrystalLLM::Error, "Tool failed") do
@@ -320,6 +349,77 @@ describe CrystalLLM::Protocols::Mistral::Conversations do
     end
     expect_raises(CrystalLLM::Error, "Mistral conversation failed") do
       protocol.build_chunk(MistralSpec.json({"type" => "conversation.response.error"}).as_h)
+    end
+  end
+
+  describe "an error event in a stream" do
+    {400 => CrystalLLM::BadRequestError, 401 => CrystalLLM::UnauthorizedError, 429 => CrystalLLM::RateLimitError,
+     500 => CrystalLLM::ServerError, 503 => CrystalLLM::ServiceUnavailableError, 529 => CrystalLLM::OverloadedError,
+     599 => CrystalLLM::Error}.each do |code, error_class|
+      it "raises #{error_class} for code #{code}" do
+        error = stream_error({code: code, message: "Internal detail"})
+
+        error.class.should eq(error_class)
+        error.message.should eq("Internal detail")
+        error.provider_message.should eq("Internal detail")
+        error.provider.should eq("mistral")
+        error.error_code.should be_nil
+        error.response.not_nil!.status.should eq(code)
+      end
+    end
+
+    [nil, 399, 600, 3505, "429"].each do |code|
+      it "raises a plain error for code #{code.inspect}, which names no HTTP failure" do
+        error = stream_error({code: code, message: "Internal detail"})
+
+        error.class.should eq(CrystalLLM::Error)
+        error.message.should eq("Internal detail")
+        error.provider_message.should eq("Internal detail")
+        error.provider.should eq("mistral")
+        error.response.should be_nil
+      end
+    end
+
+    it "says the conversation failed when the event has no message" do
+      error = stream_error({code: 429})
+
+      error.class.should eq(CrystalLLM::Error)
+      error.message.should eq("Mistral conversation failed")
+      error.provider_message.should be_nil
+      error.provider.should eq("mistral")
+    end
+
+    # The fallback is a second Mistral model, answered by the same server.
+    it "hands an overloaded model to the fallback, before and after some text" do
+      CrystalLLM::Provider.register(:mistral, CrystalLLM::Providers::Mistral)
+      started = {type: "conversation.response.started", conversation_id: "conv_test"}
+      text = {type: "message.output.delta", output_index: 0, id: "msg", content: "partial"}
+      failure = {type: "conversation.response.error", code: 503, message: "Internal detail"}
+      answer = MistralSpec.events(
+        {type: "message.output.delta", output_index: 0, content_index: 0, id: "msg", content: "Hello"},
+        {type: "conversation.response.done", usage: {prompt_tokens: 1, completion_tokens: 1}})
+      [MistralSpec.events(started, failure), MistralSpec.events(started, text, failure)].each do |failed|
+        MistralSpec.with_server(failed, answer) do |provider, requests|
+          config = provider.config
+          config.max_retries = 0
+          fallback = CrystalLLM.models.find("mistral-medium-latest", provider: :mistral)
+          chat = CrystalLLM::Context.new(config).chat(model: "mistral-small-latest", provider: :mistral,
+            protocol: :conversations)
+
+          chat.with_fallbacks(fallback).ask("Hi") { |_chunk| }.content.should eq("Hello")
+          requests.map { |request| JSON.parse(request.body)["model"] }
+            .should eq(%w[mistral-small-latest mistral-medium-latest])
+        end
+      end
+    end
+
+    it "keeps what Mistral wrote out of a redacted message" do
+      {429 => "mistral returned HTTP 429", 3505 => "mistral returned an error"}.each do |code, message|
+        error = stream_error({code: code, message: "Internal detail"}, redact: true)
+
+        error.message.should eq(message)
+        error.provider_message.should eq("Internal detail")
+      end
     end
   end
 

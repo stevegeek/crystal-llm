@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/gemini/transcription_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/gemini/transcription_spec.rb @ ruby_llm 2.3.0.
 #
 # The audio is held in memory rather than read from a fixture file.
 
@@ -102,6 +102,19 @@ describe CrystalLLM::Protocols::Gemini::Transcription do
 
         sent = JSON.parse(requests.first.body)
         sent["contents"][0]["parts"][1]["inline_data"]["data"].should eq(attachment.encoded)
+      end
+    end
+
+    it "counts cached input apart from the rest" do
+      body = %({"candidates": [{"content": {"parts": [{"text": "Ruby is fun"}]}}],
+        "usageMetadata": {"promptTokenCount": 1000, "cachedContentTokenCount": 900, "candidatesTokenCount": 4}})
+
+      GeminiSpec.with_server(FakeLLM.json(body)) do |provider, _requests|
+        tokens = provider.transcribe(audio, model: GeminiSpec.model(MODEL), language: nil).tokens
+
+        tokens.input.should eq(100)
+        tokens.cache_read.should eq(900)
+        tokens.output.should eq(4)
       end
     end
 

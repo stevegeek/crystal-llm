@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/vertexai/chat_completions/batches_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/providers/vertexai/chat_completions/batches_spec.rb @ ruby_llm 2.3.0.
 # The jobs and the Cloud Storage objects are served by a local server.
 
 require "../../../spec_helper"
@@ -64,6 +64,26 @@ describe CrystalLLM::Providers::VertexAI::ChatCompletions::Batches do
       message.content.should eq("Hello")
       message.model_id.should eq(MAAS)
     end
+
+    it "fails only a row whose tool call was cut short, with its billed usage" do
+      call = {id: "c", type: "function", function: {name: "f", arguments: %({"a": "trunc)}}
+      rows = [] of CrystalLLM::Batch::Result
+      capture_log do
+        rows = results(
+          {custom_id: "1", response: {choices: [{message: {role: "assistant", tool_calls: [call]},
+                                                 finish_reason: "length"}],
+                                      usage: {prompt_tokens: 3, completion_tokens: 2}, model: MAAS}},
+          {custom_id: "2", response: {choices: [{message: {role: "assistant", content: "Hello"}}], model: MAAS}})
+      end
+
+      cut, whole = rows
+      {cut.index, cut.result, cut.failure_status}.should eq({1, nil, "failed"})
+      billed = cut.billed.not_nil!
+      billed.tokens.input.should eq(3)
+      billed.tokens.output.should eq(2)
+      billed.model.should eq(MAAS)
+      whole.result.as(CrystalLLM::Message).content.should eq("Hello")
+    end
   end
 
   describe "#validate_batch_requests!" do
@@ -109,6 +129,16 @@ describe CrystalLLM::Providers::VertexAI::ChatCompletions::Batches do
       found.first.index.should eq(5)
       found.first.result.should be_nil
       log.should contain("Batch request 5 failed: quota exceeded")
+    end
+
+    it "reports the error of a failed row whose response is empty" do
+      found = [] of CrystalLLM::Batch::Result
+      log = capture_log do
+        found = results({custom_id: "1", status: "Bad Request", response: {} of String => String})
+      end
+
+      {found.first.index, found.first.result, found.first.failure_status}.should eq({1, nil, "failed"})
+      log.should contain("Batch request 1 failed: Bad Request")
     end
   end
 end

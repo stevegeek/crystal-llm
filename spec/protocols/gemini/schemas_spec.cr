@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/gemini/schemas_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/gemini/schemas_spec.rb @ ruby_llm 2.3.0.
 #
 # A schema always has String keys here, so the example about Symbol keys has
 # no counterpart. The examples marked as additions cover the branches the

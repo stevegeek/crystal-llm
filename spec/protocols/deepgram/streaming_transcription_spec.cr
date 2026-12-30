@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/deepgram/streaming_transcription_spec.rb @ ruby_llm 2.2.3,
+# ported from spec/ruby_llm/protocols/deepgram/streaming_transcription_spec.rb @ ruby_llm 2.3.0,
 # and the streaming example of
 # spec/ruby_llm/providers/deepgram_spec.rb against a local WebSocket server.
 
@@ -27,6 +27,21 @@ private def answering(*events : String) : Proc(HTTP::WebSocket, String, AudioSpe
     end
     nil
   end
+end
+
+# Streams a transcription the server answers with *events*, and returns the
+# error it raises.
+private def stream_error(*events : String, redact : Bool = false) : CrystalLLM::Error
+  error = nil
+  AudioSpec.with_websocket(answering(*events)) do |base, _session|
+    config = DeepgramSpec.config(base)
+    config.redact_error_messages = redact
+    error = expect_raises(CrystalLLM::Error) do
+      DeepgramSpec.provider(config).transcribe(AudioSpec.attachment, model: DeepgramSpec.model("nova-3-general"),
+        language: nil) { }
+    end
+  end
+  error.not_nil!
 end
 
 describe CrystalLLM::Protocols::Deepgram::StreamingTranscription do
@@ -63,6 +78,14 @@ describe CrystalLLM::Protocols::Deepgram::StreamingTranscription do
 
     chunks.map(&.delta).should eq(["Hi", " Hi"])
     segments.first.should eq(AudioSpec.options(%({"text": "Hi", "end": 0.0})))
+  end
+
+  it "counts the seconds it is billed by" do
+    result = protocol.build_live_transcription([AudioSpec.options(%({"text": "Hello."}))],
+      JSON.parse(%({"duration": 3.7})), model: "nova-3-general", language: nil)
+
+    result.duration.should eq(3.7)
+    result.tokens.audio_seconds.should eq(3.7)
   end
 
   it "builds the URL of the live endpoint from the API base" do
@@ -136,20 +159,40 @@ describe CrystalLLM::Protocols::Deepgram::StreamingTranscription do
     end
   end
 
-  it "raises the error Deepgram reports, and a stream that ends without its metadata" do
-    failed = answering(%({"type": "Error", "description": "Audio could not be decoded"}))
-    AudioSpec.with_websocket(failed) do |base, _session|
-      expect_raises(CrystalLLM::Error, "Audio could not be decoded") do
-        DeepgramSpec.provider(DeepgramSpec.config(base)).transcribe(AudioSpec.attachment,
-          model: DeepgramSpec.model("nova-3-general"), language: nil) { }
-      end
+  describe "provider error events" do
+    it "redacts provider error text while keeping provider_message and provider" do
+      error = stream_error(%({"type": "UtteranceEnd"}),
+        %({"type": "Error", "description": "Secret account or audio detail"}), redact: true)
+
+      error.class.should eq(CrystalLLM::Error)
+      error.message.should eq("deepgram returned an error")
+      error.provider.should eq("deepgram")
+      error.provider_message.should eq("Secret account or audio detail")
     end
 
-    AudioSpec.with_websocket(answering(final("Hello", 0.0))) do |base, _session|
-      expect_raises(CrystalLLM::Error, "Deepgram transcription ended before its completion metadata") do
-        DeepgramSpec.provider(DeepgramSpec.config(base)).transcribe(AudioSpec.attachment,
-          model: DeepgramSpec.model("nova-3-general"), language: nil) { }
-      end
+    it "surfaces provider error text when redaction is disabled" do
+      error = stream_error(%({"type": "Error", "message": "Invalid audio"}))
+
+      error.class.should eq(CrystalLLM::Error)
+      error.message.should eq("Invalid audio")
+      error.provider.should eq("deepgram")
+      error.provider_message.should eq("Invalid audio")
+    end
+
+    it "uses the fallback message when the error event has no text" do
+      error = stream_error(%({"type": "Error"}), redact: true)
+
+      error.class.should eq(CrystalLLM::Error)
+      error.message.should eq("Deepgram transcription failed")
+      error.provider.should eq("deepgram")
+      error.provider_message.should be_nil
+    end
+
+    it "raises ConnectionError when the socket closes before the completion metadata" do
+      error = stream_error(final("Hello", 0.0))
+
+      error.should be_a(CrystalLLM::ConnectionError)
+      error.message.should eq("Deepgram transcription ended before its completion metadata")
     end
   end
 end

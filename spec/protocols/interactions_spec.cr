@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/interactions_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/interactions_spec.rb @ ruby_llm 2.3.0.
 # What ruby_llm renders and replays through a Chat is rendered here by the
 # protocol from the messages a chat would hold, and what it stubs or records
 # is served by a local server.
@@ -162,6 +162,44 @@ end
 # The bodies of *requests*, beside the ones ruby_llm recorded as *names*.
 private def expect_recorded_requests(requests : Array(TransportSpec::Request), names : Array(String)) : Nil
   requests.map { |request| j(request.body) }.should eq(names.map { |name| j(cassette(name)) })
+end
+
+# The steps of a turn that thought and called multiply, signed as *name*.
+private def stale_turn(name : String) : Array(JSON::Any)
+  j(%([{"type": "thought", "signature": "#{name}-thought", "summary": [{"type": "text", "text": "#{name}"}]},
+       {"type": "function_call", "id": "#{name}1", "name": "multiply", "arguments": {},
+        "signature": "#{name}-call"}])).as_a
+end
+
+private def stale_conversation : Array(CrystalLLM::Message)
+  [user("First"), parse(body(stale_turn("earlier"), status: "requires_action")), tool_result("0", "earlier1"),
+   assistant("Done."), user("Second"), parse(body(stale_turn("current"), status: "requires_action")),
+   tool_result("0", "current1")]
+end
+
+private def refusal(message : String = "Invalid thought signature.") : {Int32, String}
+  {400, {error: {code: 400, message: message, status: "INVALID_ARGUMENT"}}.to_json}
+end
+
+# Returns the signed input steps of each request a server received.
+private alias SentSteps = Proc(Array(Array(JSON::Any)))
+
+# Answers the nth request with the nth of *replies*, and yields the base URL
+# and a Proc returning the signed input steps of each request received.
+private def answering_stale(replies : Array({Int32, String}),
+                            & : String, SentSteps ->) : Nil
+  handler = ->(context : HTTP::Server::Context, count : Int32) do
+    status, text = replies[{count, replies.size}.min - 1]
+    context.response.status_code = status
+    context.response.content_type = text.starts_with?("data:") ? "text/event-stream" : "application/json"
+    context.response.print(text)
+  end
+  TransportSpec.with_server(handler) do |base, requests|
+    sent = -> do
+      requests.map { |request| j(request.body)["input"].as_a.select(&.as_h.has_key?("signature")) }
+    end
+    yield "#{base}/v1beta", sent
+  end
 end
 
 private MCP_QUESTION = "Use the Microsoft Learn MCP search tool to find the Azure Functions overview. Reply briefly."
@@ -534,6 +572,28 @@ describe CrystalLLM::Protocols::Interactions do
     chunks.last.finish_reason.should eq("stop")
   end
 
+  it "accumulates streamed citations and keeps the step as a plain answer has it" do
+    annotations = j(%([
+      {"type": "url_citation", "url": "https://ruby-lang.org", "start_index": 0, "end_index": 4},
+      {"type": "url_citation", "url": "https://docs.ruby.dev", "start_index": 5, "end_index": 9}
+    ])).as_a
+    events = [{event_type: "step.start", index: 0, step: {type: "model_output"}}.to_json,
+              {event_type: "step.delta", index: 0, delta: {type: "text", text: "Ruby docs."}}.to_json]
+    annotations.each do |citation|
+      events << {event_type: "step.delta", index: 0,
+                 delta: {type: "text_annotation_delta", annotations: [citation]}}.to_json
+    end
+    events << {event_type: "interaction.completed", interaction: without(body, "steps")}.to_json
+
+    message, _chunks = InteractionsSpec.stream(events)
+
+    message.citations.map(&.url).should eq(%w[https://ruby-lang.org https://docs.ruby.dev])
+    message.citations.map(&.text).should eq(%w[Ruby docs])
+    message.raw_content.not_nil!["response"]["steps"].should eq(j([
+      {type: "model_output", content: [{type: "text", text: "Ruby docs.", annotations: annotations}]},
+    ].to_json))
+  end
+
   it "accumulates streamed text, annotations, thought summaries, signatures, and media" do
     events = [
       %({"event_type": "interaction.created", "interaction": {"id": "interaction1", "status": "in_progress"}}),
@@ -544,8 +604,8 @@ describe CrystalLLM::Protocols::Interactions do
       %({"event_type": "step.start", "index": 1, "step": {"type": "model_output"}}),
       %({"event_type": "step.delta", "index": 1, "delta": {"type": "text", "text": "Ruby "}}),
       %({"event_type": "step.delta", "index": 1, "delta": {"type": "text", "text": "rocks."}}),
-      %({"event_type": "step.delta", "index": 1, "delta": {"type": "text_annotation",
-         "annotation": {"type": "url_citation", "url": "https://www.ruby-lang.org", "start_index": 0, "end_index": 4}}}),
+      %({"event_type": "step.delta", "index": 1, "delta": {"type": "text_annotation_delta",
+         "annotations": [{"type": "url_citation", "url": "https://www.ruby-lang.org", "start_index": 0, "end_index": 4}]}}),
       %({"event_type": "step.delta", "index": 1,
          "delta": {"type": "image", "mime_type": "image/png", "data": "iVBORw0KGgo="}}),
       %({"event_type": "interaction.completed",
@@ -595,9 +655,24 @@ describe CrystalLLM::Protocols::Interactions do
     end
   end
 
-  it "rejects failed or truncated streams and unsupported required actions" do
-    created = %({"event_type": "interaction.created", "interaction": {"id": "interaction1"}})
-    expect_raises(CrystalLLM::Error, /ended before/) { InteractionsSpec.stream([created]) }
+  it "raises ConnectionError for a stream that closes before interaction.completed, even after a whole one" do
+    created = %({"event_type": "interaction.created", "interaction": {}})
+    completed = {event_type: "interaction.completed", interaction: body}.to_json
+    streams = [InteractionsSpec.sse([created, completed]), InteractionsSpec.sse([created])]
+    InteractionsSpec.with_server(streams, content_type: "text/event-stream") do |base, _requests|
+      protocol = InteractionsSpec.protocol(InteractionsSpec.provider(base))
+      protocol.stream_response(CrystalLLM::Protocol::Payload.new) { |_chunk| }
+
+      expect_raises(CrystalLLM::ConnectionError, "Provider stream ended before completion") do
+        protocol.stream_response(CrystalLLM::Protocol::Payload.new) { |_chunk| }
+      end
+    end
+  end
+
+  it "rejects empty or failed streams and unsupported required actions" do
+    error = expect_raises(CrystalLLM::Error) { InteractionsSpec.stream([] of String) }
+    error.class.should eq(CrystalLLM::Error)
+    error.message.should eq("Provider returned no stream events")
     expect_raises(CrystalLLM::Error, "Failed") do
       InteractionsSpec.protocol.build_chunk(j(%({"event_type": "error", "error": {"message": "Failed"}})).as_h)
     end
@@ -647,6 +722,78 @@ describe CrystalLLM::Protocols::Interactions do
        "signature": "skip_thought_signature_validator"},
       {"type": "function_result", "call_id": "call_1", "name": "multiply", "result": [{"type": "text", "text": "323"}]}
     ])).as_a)
+  end
+
+  it "leaves empty text out of replayed answers and drops an answer left with nothing" do
+    cited = %({"type": "text", "text": "", "annotations": [
+      {"type": "url_citation", "url": "https://ruby-lang.org", "start_index": 0, "end_index": 4}]})
+    text = %({"type": "text", "text": "Ruby docs."})
+    call = %({"type": "function_call", "id": "local1", "name": "multiply", "arguments": {"left": 13, "right": 7},
+              "signature": "call-signature"})
+    answer = parse(body(%([{"type": "model_output", "content": [#{cited}]}, #{call},
+                           {"type": "model_output", "content": [#{cited}, #{text}]}]), status: "requires_action"))
+
+    input([user("Multiply"), answer, tool_result("91", "local1")])[1, 2].should eq(
+      [j(call), j(%({"type": "model_output", "content": [#{text}]}))])
+  end
+
+  describe "stale thought signatures" do
+    it "replays every signature as stored in one request" do
+      answering_stale([{200, body.to_json}]) do |base, sent|
+        ask(base, stale_conversation, tools: multiply_tools)
+
+        sent.call.should eq([stale_turn("earlier") + stale_turn("current")])
+      end
+    end
+
+    it "retries a refusal once without the signatures of earlier thoughts" do
+      ledger = [] of CrystalLLM::Accounting::Usage::Entry
+      CrystalLLM::Accounting::Usage.ledger = InteractionsSpec::Ledger.new(ledger)
+      answering_stale([refusal, {200, body.to_json}]) do |base, sent|
+        message = ask(base, stale_conversation, tools: multiply_tools)
+
+        message.content.should eq("Ruby docs.")
+        sent.call.size.should eq(2)
+        sent.call.last.should eq([stale_turn("earlier").last] + stale_turn("current"))
+        ledger.map(&.status).should eq(%w[failed succeeded])
+      end
+    end
+
+    it "retries a refused stream before it yields anything" do
+      ledger = [] of CrystalLLM::Accounting::Usage::Entry
+      CrystalLLM::Accounting::Usage.ledger = InteractionsSpec::Ledger.new(ledger)
+      events = InteractionsSpec.sse([
+        %({"event_type": "step.start", "index": 0, "step": {"type": "model_output"}}),
+        %({"event_type": "step.delta", "index": 0, "delta": {"type": "text", "text": "Ruby docs."}}),
+        {event_type: "interaction.completed", interaction: without(body, "steps")}.to_json,
+      ])
+      answering_stale([refusal, {200, events}]) do |base, sent|
+        chunks = [] of CrystalLLM::Chunk
+
+        ask(base, stale_conversation, tools: multiply_tools,
+          on_chunk: ->(chunk : CrystalLLM::Chunk) { chunks << chunk; nil })
+
+        chunks.compact_map(&.content).join.should eq("Ruby docs.")
+        sent.call.last.should eq([stale_turn("earlier").last] + stale_turn("current"))
+        ledger.map(&.status).should eq(%w[failed succeeded])
+      end
+    end
+
+    it "raises when the retry is refused too, and leaves other refusals alone" do
+      answering_stale([refusal, refusal]) do |base, sent|
+        expect_raises(CrystalLLM::BadRequestError, /Invalid thought signature/) do
+          ask(base, stale_conversation, tools: multiply_tools)
+        end
+        sent.call.size.should eq(2)
+      end
+
+      answering_stale([refusal("Missing text.")]) do |base, sent|
+        expect_raises(CrystalLLM::BadRequestError, /Missing text/) do
+          ask(base, stale_conversation, tools: multiply_tools)
+        end
+        sent.call.size.should eq(1)
+      end
+    end
   end
 
   it "signs the first call of each step in the current turn only, keeping signatures Gemini made" do
@@ -765,6 +912,7 @@ describe CrystalLLM::Protocols::Interactions do
         chunks.flat_map(&.server_tool_calls).compact_map(&.search_suggestions).join.should contain("<style>")
         message.server_tool_calls.compact_map(&.search_suggestions).join.should contain("<style>")
         message.raw_content.to_json.should_not contain("search_suggestions")
+        message.citations.should_not be_empty
         message.tokens.server_tool_use.should eq({"web_search_requests" => 2})
         expect_recorded_requests(requests, %w[search_stream_0.request.json])
       end

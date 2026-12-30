@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/cohere/chat_spec.rb @ ruby_llm 2.2.3. Response
+# ported from spec/ruby_llm/protocols/cohere/chat_spec.rb @ ruby_llm 2.3.0. Response
 # fixtures are the examples published at https://docs.cohere.com/reference/chat.
 
 require "../cohere_helper"
@@ -282,7 +282,7 @@ describe CrystalLLM::Protocols::Cohere::Chat do
       it "has a cost, which is what Cohere bills for it" do
         message = parse { |body| body.as_h["usage"] = JSON.parse(usage) }
 
-        message.cost(model: CohereSpec.model).total.not_nil!.should be_close(0.0001, 0.0000001)
+        message.cost(model: CohereSpec.model("command-a-03-2025")).total.not_nil!.should be_close(0.0001, 0.0000001)
       end
     end
 

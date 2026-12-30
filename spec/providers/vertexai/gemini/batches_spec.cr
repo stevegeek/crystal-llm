@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/vertexai/gemini/batches_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/providers/vertexai/gemini/batches_spec.rb @ ruby_llm 2.3.0.
 # The jobs and the Cloud Storage objects are served by a local server, so the
 # private row helpers are read through the operations that use them.
 
@@ -140,6 +140,21 @@ describe CrystalLLM::Providers::VertexAI::Gemini::Batches do
         results[0].result.as(CrystalLLM::Message).content.should eq("Jupiter")
         results[1].result.should be_nil
         results[1].failure_status.should eq("failed")
+      end
+    end
+
+    it "reports the error of a failed row whose response is empty" do
+      router = VertexSpec::Router.new.json("GET", /batchPredictionJobs\/1\z/,
+        job(outputInfo: {gcsOutputDirectory: "gs://crystal-llm-batches/test/output"}))
+      with_batches(router) do |protocol, storage|
+        storage.objects["crystal-llm-batches/test/output/predictions.jsonl"] =
+          {request: {labels: {crystal_llm_batch_id: "1"}}, status: "Bad Request", response: {} of String => String}.to_json
+
+        results = [] of CrystalLLM::Batch::Result
+        log = capture_log { results = protocol.batch_results("1") }
+
+        {results.first.index, results.first.result, results.first.failure_status}.should eq({1, nil, "failed"})
+        log.should contain("Batch request 1 failed: Bad Request")
       end
     end
   end

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/deepgram_spec.rb @ ruby_llm 2.2.3. Requests
+# ported from spec/ruby_llm/providers/deepgram_spec.rb @ ruby_llm 2.3.0. Requests
 # go to a local server; the live examples are not ported.
 
 require "../protocols/deepgram_helper"

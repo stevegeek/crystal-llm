@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/gemini/chat.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/gemini/chat.rb @ ruby_llm 2.3.0
 require "json"
 require "./media"
 require "./schemas"

@@ -1,5 +1,5 @@
 # ported from spec/ruby_llm/providers/mistral/chat_spec.rb and the parsing examples
-# of mistral/reference_citations_spec.rb @ ruby_llm 2.2.3.
+# of mistral/reference_citations_spec.rb @ ruby_llm 2.3.0.
 
 require "../../spec_helper"
 require "../../support/mistral_provider"
@@ -84,7 +84,7 @@ describe CrystalLLM::Providers::Mistral::Chat do
     end
 
     it "sends reasoning_effort without checking the model id" do
-      payload = render_payload(model_id: "pixtral-12b", thinking: CrystalLLM::Thinking::Config.new(effort: :medium))
+      payload = render_payload(model_id: "ministral-8b-latest", thinking: CrystalLLM::Thinking::Config.new(effort: :medium))
 
       payload["reasoning_effort"].should eq("medium")
       payload.has_key?("prompt_mode").should be_false
