@@ -207,7 +207,7 @@ module CrystalLLM
     # :nodoc:
     def initialize(@key : String, @params : Hash(String, JSON::Any), *, id : String = Random::Secure.hex(8),
                    @response : Hash(String, JSON::Any)? = nil, @tool_call : ToolCall? = nil,
-                   @chat : Conversation? = nil, @approval : Bool = false)
+                   @chat : Conversation? = nil, @approval : Bool = false, @asked_by : ToolCall? = nil)
       @nonce = id
       @message = @params["message"]?.try(&.as_s?)
       # A url that is not a String is still a page to visit, as in ruby_llm,
@@ -220,10 +220,35 @@ module CrystalLLM
     # `Chat#answer` and the other methods that take a question take its id
     # too, so a form can send it. An approval has its tool call's id.
     def id : String
-      tool_call = @tool_call
-      return @nonce if tool_call.nil? || approval?
+      call = recorded_call
+      return @nonce if call.nil? || (approval? && !nested?)
 
-      "#{tool_call.id}/#{@nonce}"
+      "#{call.id}/#{@nonce}"
+    end
+
+    # Returns the call of the chat whose record keeps the answer:
+    # `tool_call`, or the `run_code` call whose program made it.
+    #
+    # :nodoc:
+    def recorded_call : ToolCall?
+      @asked_by || @tool_call
+    end
+
+    # Returns whether a program made `tool_call`, so no message holds it.
+    #
+    # :nodoc:
+    def nested? : Bool
+      !@asked_by.nil?
+    end
+
+    # :nodoc:
+    def nested_approval? : Bool
+      nested? && approval?
+    end
+
+    # :nodoc:
+    def tool_call_approval? : Bool
+      approval? && !nested?
     end
 
     # Returns whether the question asks whether its call may run: the

@@ -147,6 +147,26 @@ module CrystalLLM
         copy.unsupported_attachment.concat(unsupported_attachment)
         copy
       end
+
+      # Adds the `after_message` and `before_fallback` blocks of *scope*, the
+      # kinds `Chat#scoped_callbacks` takes.
+      def add(scope : Callbacks) : Nil
+        after_message.concat(scope.after_message)
+        before_fallback.concat(scope.before_fallback)
+      end
+
+      # Takes the blocks of *scope* out again.
+      def remove(scope : Callbacks) : Nil
+        after_message.reject! { |block| scope.after_message.includes?(block) }
+        before_fallback.reject! { |block| scope.before_fallback.includes?(block) }
+      end
+
+      # A copy without the blocks of *scopes*.
+      def without(scopes : Array(Callbacks)) : Callbacks
+        copy = dup
+        scopes.each { |scope| copy.remove(scope) }
+        copy
+      end
     end
 
     # The Model the chat sends requests to.
@@ -256,6 +276,7 @@ module CrystalLLM
     @cancelled = false
     @stand_ins : Array(Fallback)?
     @callbacks : Callbacks
+    @scoped_callbacks = [] of Callbacks
     @attachment_replacements : Hash(Attachment, Attachment?)
     @run : Run
     @tool_call_state : ToolCallState
@@ -365,7 +386,8 @@ module CrystalLLM
       @provider_tools = @provider_tools.map { |entry| Support::Utils.deep_dup(entry) }
       @provider_options = Support::Utils.deep_dup(@provider_options)
       @fallbacks = @fallbacks.dup
-      @callbacks = @callbacks.dup
+      @callbacks = @callbacks.without(@scoped_callbacks)
+      @scoped_callbacks = [] of Callbacks
       @skills = @skills.dup
       @skill_loader = build_skill_loader
       @tool_search_tool = nil
@@ -837,6 +859,17 @@ module CrystalLLM
 
       question.respond(response) if question.is_a?(Question)
       self
+    end
+
+    # Returns the ids among *tool_call_ids* of the calls a person declined.
+    #
+    # :nodoc:
+    def denied_tool_call_ids(tool_call_ids : Enumerable(String)) : Array(String)
+      wanted = tool_call_ids.to_set
+      messages.flat_map(&.tool_calls.to_a).compact_map do |call|
+        id = call.id
+        id if id && wanted.includes?(id) && @tool_call_state.denied?(call)
+      end
     end
 
     # Returns whether *tool_call* requires approval and has no recorded
@@ -1820,6 +1853,25 @@ module CrystalLLM
     def convert_unsupported_attachments(&block : Attachment -> Attachment?) : self
       @callbacks.unsupported_attachment << block
       self
+    end
+
+    # Runs the block with *after_message* and *before_fallback* registered,
+    # and takes them out again when the block ends. A copy of the chat made
+    # meanwhile starts without them. ruby_llm takes a Hash of any callbacks.
+    #
+    # :nodoc:
+    def scoped_callbacks(*, after_message : Proc(Message, Nil), before_fallback : Proc(Fallback, Nil), & : -> T) : T forall T
+      scope = Callbacks.new
+      scope.after_message << after_message
+      scope.before_fallback << before_fallback
+      @scoped_callbacks << scope
+      @callbacks.add(scope)
+      begin
+        yield
+      ensure
+        @callbacks.remove(scope)
+        @scoped_callbacks.delete(scope)
+      end
     end
 
     # Deprecated: iterate `messages` instead. Yields each Message in the
