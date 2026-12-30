@@ -1,4 +1,6 @@
-# ported from spec/ruby_llm/image_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/image_spec.rb @ ruby_llm 2.3.0. The
+# examples of what Gemini reports and bills without an image are in
+# spec/protocols/gemini/images_spec.cr.
 
 require "./spec_helper"
 require "./support/fake_operations"
@@ -20,9 +22,9 @@ end
 describe CrystalLLM::Image do
   describe "#cost" do
     it "returns a Cost with the same shape as chat and message costs" do
-      image = CrystalLLM::Image.new(model: "gpt-image-1", usage: json_hash(%({"input_tokens": 350,
+      image = CrystalLLM::Image.new(model: "gpt-image-1.5", usage: json_hash(%({"input_tokens": 350,
         "input_tokens_details": {"text_tokens": 100, "image_tokens": 250}, "output_tokens": 50})))
-      image.model_info = model_from(%({"id": "gpt-image-1", "name": "GPT Image 1", "provider": "openai",
+      image.model_info = model_from(%({"id": "gpt-image-1.5", "name": "GPT Image 1", "provider": "openai",
         "pricing": {"text_tokens": {"standard": {"input_per_million": 5.0}},
                     "images": {"standard": {"input_per_million": 10.0, "output_per_million": 40.0}}}}))
 
@@ -53,7 +55,7 @@ describe CrystalLLM::Image do
   # Addition: an Image built without a request looks its model up.
   describe "#model_info" do
     it "finds the model in the registry, and is nil for an unknown one" do
-      CrystalLLM::Image.new(model: "gpt-image-1").model_info.try(&.id).should eq("gpt-image-1")
+      CrystalLLM::Image.new(model: "gpt-image-1.5").model_info.try(&.id).should eq("gpt-image-1.5")
       CrystalLLM::Image.new(model: "no-such-image-model").model_info.should be_nil
     end
   end

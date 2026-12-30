@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/stored_file.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/stored_file.rb @ ruby_llm 2.3.0
 module CrystalLLM
   # A file in a FileStore: its path, size, content type, and a digest of its
   # content. `FileStore#list` and `FileStore#find` return them, and

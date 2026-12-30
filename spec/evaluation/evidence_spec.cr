@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/evaluation/evidence_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/evaluation/evidence_spec.rb @ ruby_llm 2.3.0
 #
 # Not ported:
 # - "lists every question the chat waits on, not only approvals": it stubs
@@ -23,6 +23,42 @@ private def refund_chat(call : CrystalLLM::ToolCall = refund_call) : CrystalLLM:
   chat.add_message(role: :tool, content: "Order verified", tool_call_id: call.id)
   chat.add_message(role: :assistant, content: "Your refund is approved.", finish_reason: "stop")
   chat
+end
+
+private def halted_chat : CrystalLLM::Chat
+  chat = refund_chat
+  chat.messages.pop(2)
+  chat.add_message(role: :tool, content: "Refund queued", tool_call_id: "call-1", finish_reason: "halted")
+  chat
+end
+
+private def outputs(value) : Array(String?)
+  result = evidence(value)
+  [result.output.value(String?), result.data["output"].as_s?]
+end
+
+private def compaction(content : String, marker, extra = {} of String => String) : CrystalLLM::Message
+  raw = JSON.parse(extra.to_json).as_h
+  raw[CrystalLLM::Message::COMPACTION] = JSON.parse(marker.to_json)
+  CrystalLLM::Message.new(role: :assistant, content: content, raw_content: JSON::Any.new(raw))
+end
+
+private def summary : CrystalLLM::Message
+  compaction("The summary.", {kept: 1, left_out: 0})
+end
+
+private def with_summarized_chat(& : CrystalLLM::Chat ->) : Nil
+  replies = [FakeLLM.message("Answer 6", input: 1_200, output: 5),
+             FakeLLM.stream([{delta: {content: "The summary."}}, {finish_reason: "stop", usage: {input: 300, output: 40}}])]
+  ChatSpec.with_server(replies) do
+    chat = ChatSpec.chat.with_compaction(at: 1_000)
+    6.times do |turn|
+      chat.add_message(role: :user, content: "Question #{turn}")
+      chat.add_message(role: :assistant, content: "Answer #{turn} #{"detail " * 20}", input_tokens: 100)
+    end
+    chat.ask("Question 6")
+    yield chat
+  end
 end
 
 private def evidence(value, **options)
@@ -153,6 +189,76 @@ describe CrystalLLM::Evaluation::Evidence do
 
     result.data["complete"].should eq(false)
     result.data["messages"].as_a.last["role"].should eq("tool")
+  end
+
+  it "takes the result a tool halted the last turn with as the output" do
+    chat = halted_chat
+    outputs(chat).should eq(["Refund queued", "Refund queued"])
+    chat.add_message(role: :user, content: "Is it done?")
+    chat.add_message(role: :assistant, content: "It is.")
+
+    outputs(chat).should eq(["It is.", "It is."])
+  end
+
+  it "waits for every result of a round before taking a halted one as the output" do
+    round = %w[call-2 call-3].map do |id|
+      CrystalLLM::ToolCall.new(id: id, name: "issue_refund", arguments: {} of String => JSON::Any)
+    end
+    chat = refund_chat
+    chat.messages.pop(2)
+    chat.add_message(role: :assistant, content: "Working on it", tool_calls: round)
+    chat.add_message(role: :tool, content: "Refund queued", tool_call_id: "call-2", finish_reason: "halted")
+    outputs(chat).should eq(["Working on it", "Working on it"])
+    chat.add_message(role: :tool, content: "Refunded", tool_call_id: "call-3")
+
+    outputs(chat).should eq(["Refund queued", "Refund queued"])
+  end
+
+  describe "after compaction" do
+    it "takes the answer instead of the summary written after it" do
+      with_summarized_chat do |chat|
+        result = evidence(chat)
+
+        chat.messages.last.content.should eq("The summary.")
+        chat.messages.last.role.should eq("assistant")
+        outputs(chat).should eq(["Answer 6", "Answer 6"])
+        evidence(CrystalLLM::Agent.new(chat: chat)).output.should eq("Answer 6")
+        result.messages.last.content.should eq("The summary.")
+      end
+    end
+
+    it "takes a halted result before a summary as the output" do
+      chat = halted_chat
+      chat.add_message(summary)
+
+      outputs(chat).should eq(["Refund queued", "Refund queued"])
+    end
+
+    it "takes an answer given after the summary" do
+      chat = refund_chat
+      chat.add_message(summary)
+      chat.add_message(role: :user, content: "And now?")
+      chat.add_message(role: :assistant, content: "Still approved.")
+
+      evidence(chat).output.should eq("Still approved.")
+    end
+
+    it "takes the answer instead of the provider's compacted context or a summary that never arrived" do
+      empty = {} of String => String
+      chat = refund_chat
+      chat.add_message(compaction("", empty, {object: "response.compaction", output: [] of String}))
+      chat.add_message(compaction("", empty))
+
+      outputs(chat).should eq(["Your refund is approved.", "Your refund is approved."])
+    end
+
+    it "keeps a summary evaluated on its own as the output" do
+      evidence(summary).output.should eq("The summary.")
+    end
+  end
+
+  it "has no output for a chat without an assistant message" do
+    outputs(ChatSpec.chat).should eq([nil, nil])
   end
 
   it "distinguishes a change waiting for approval from an executed tool" do

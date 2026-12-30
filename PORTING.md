@@ -593,8 +593,14 @@ Nil`) and give argument text as `arguments: "<text>"`, which
 **Errors.** `Provider#parse_error` reads the usual error bodies; override it
 (or `Protocol#parse_error`, which stream errors go through) for another shape,
 `parse_error_code` for the code, and `error_status` for a failure reported in a
-2xx body. `parse_unsupported_parameter(response) : String?` turns a 400 into
-`UnsupportedParameterError`. A failed request's error carries
+2xx body; `error_class_for(status)` names a `Transport::ErrorMiddleware::ErrorClass`
+for a status a provider uses in its own way.
+`parse_unsupported_parameter(response) : String | Symbol | Nil` turns a 400
+into `UnsupportedParameterError`: a String is the request field (also
+`request_field`, mapped through `wire_parameters`), a Symbol names the setting
+directly and leaves `request_field` nil. A completion body that is not a Hash,
+or that `parse_completion_body` cannot read (`KeyError`, `TypeCastError`, the
+bare `Exception` of `JSON::Any#[]`), is an `Error` with the response. A failed request's error carries
 `request_protocol`, `request_payload`, and `request_shape`; implement
 `parse_request_shape(payload) : RequestShape?` with the `shape_*` helpers of
 `Protocol::RequestShapes` (kinds, speakers, and rules are Strings).
@@ -921,6 +927,10 @@ forward to the class-level ones (`Embedding.embed`, ...).
   ... }` or `Batch::Result.new(index:, failure_status: batch_failure(...))`.
   `Configuration#batch_store` is a `Batch::Store`; a persistence record that
   stands for a chat includes `Batch::ChatRecord`.
+- A callback that polls or collects its own batch while an answer is handed
+  over delivers nothing. When a callback raises, only its own slot is given
+  back, for the next poll to deliver; an answer the chat already holds is not
+  given back unless a store's delivery rolled it back.
 - `Batch#chats` is an `Array(Chat?)?`, as in ruby_llm: a store's `fetch`
   passes nil for a chat that no longer exists (`Batch.new` takes an
   `Array(Chat)` or an `Array(Chat?)`), and that slot's answer, or its billed
@@ -1259,6 +1269,9 @@ attachments a provider refuses, `forget` on `with_context`), and
   POSIX only. A failure ruby_llm rescues as `SystemCallError` is an
   `IO::Error` (`File::Error` included); the file tools answer with its
   `os_error` message, which names no host path.
+- **Native editors** reach the file tools through arguments the model never
+  sees: `insert_line`, `whole_lines`, and `end_of_file` of `Tools::Edit`, and
+  `Tools::Read#folder?`.
 - **Converters** are `FileStore::Converters::Base` objects (`call(attachment)
   : String?`, `local? : Bool`), Procs taking an Attachment (their value
   counts when it is a String), or `Converters::Text` / `Converters::Office`
@@ -2105,18 +2118,23 @@ CrystalLLM::OpenTelemetry.enable(content: false)
 ### Test helper
 
 `src/crystal_llm/test_helper.cr` is ruby_llm's "Tests Without a Provider": an
-application requires it from its spec helper, after "spec", and scripts what
-every chat replies.
+application requires it from its spec helper, after "spec", scripts what every
+operation returns, and asserts what was requested.
 
 ```crystal
 require "spec"
 require "crystal_llm/test_helper"
-include CrystalLLM::TestHelper # registers a Spec.after_each that clears the script
+include CrystalLLM::TestHelper # registers Spec.before_each and after_each hooks
 
 stub_replies "Hello there", cost: 0.01
 stub_replies tool_call(:weather, city: "Berlin"), "It is sunny."
 stub_replies CrystalLLM::ServerError.new("down")
 stub_replies "A long reply", interval: 0.1 # seconds, or a Time::Span
+stub_embed [0.1, 0.2]                      # one stub per operation
+stub_judge urgent: 0.9, department: :billing
+prevent_stray_requests                     # StrayRequestError for what nothing stubs
+assert_llm_requested :embed, input: /Crystal/, dimensions: 512
+llm_requests.last.options["schema"]
 ```
 
 - It is not required by `crystal_llm.cr` (ruby_llm's loader ignores it too):
@@ -2124,23 +2142,32 @@ stub_replies "A long reply", interval: 0.1 # seconds, or a Time::Span
   `provider.cr` has a seam, `Provider.interceptor` (a
   `Provider::Interceptor`, nil by default), and the file installs
   `TestHelper::StubbedProvider` there. While a script is active,
-  `Provider#initialize` skips `ensure_configured!` and the keyword
-  `Provider#complete` returns the stub's reply before resolving a protocol.
-  Redefining the two methods with `previous_def` fails to compile for
+  `Provider#initialize` skips `ensure_configured!`, and each operation
+  returns what the interceptor's method of its name returns before
+  resolving a protocol (nil asks the provider). A new option of a stubbed
+  operation is added to its interceptor call too, or `llm_requests` lacks it.
+  Redefining the methods with `previous_def` fails to compile for
   subclasses with defaulted instance variables (Bedrock) or outside
   `CrystalLLM` (spec providers), hence the seam. As with ruby_llm's
-  prepended module, a subclass's own `initialize` or `complete` runs first
+  prepended module, a subclass's own `initialize` or operation runs first
   and reaches the stub through `super`; one that never calls `super` is not
   stubbed. Read and write the hook as `Provider.interceptor`: each subclass
-  has its own copy of a class variable.
-- `include` runs a `macro included` hook that registers the
-  `Spec.after_each` (ruby_llm's `included` RSpec `after`); the methods can
-  also be called on the module (`CrystalLLM::TestHelper.stub_replies`).
-  There is no Minitest `after_teardown`.
-- The script is shared across fibers and threads (a Mutex), replies come in
+  has its own copy of a class variable. `Transport::Connection` has no such
+  subclasses, so the stray-request guards do use `previous_def`.
+- `include` runs a `macro included` hook that registers the hooks (ruby_llm's
+  `included` RSpec ones); the methods can also be called on the module
+  (`CrystalLLM::TestHelper.stub_replies`). There is no Minitest.
+- The script is shared across fibers and threads (a Mutex), results come in
   order and the last repeats, a String streams word by word to `on_chunk`,
   and each reply reports one input and one output token and `cost:`.
-- `stub_replies` takes at least one reply (a typed splat).
+- `TestHelper::Recorded` (Crystal-only) holds a request's input and options
+  with their types; it compares as the value it holds. Matchers go through
+  `===`, but a Proc or a Range only sees a value of the type it takes. Keep
+  each matcher's own type on the way there: `NamedTuple#each` gives all of
+  them their union, which does not compile against every value.
+- `StrayRequestError` is an Exception that is no `CrystalLLM::Error`. Unlike
+  ruby_llm's, a bare `rescue` catches it.
+- The stubs take at least one result (typed splats).
 
 ## History
 

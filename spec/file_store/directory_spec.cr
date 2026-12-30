@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/file_store/directory_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/file_store/directory_spec.rb @ ruby_llm 2.3.0
 # Each example gets a temporary folder, removed afterwards. Not ported,
 # because each stubs a method of Ruby's File, Find, or SecureRandom to change
 # the folder at an exact moment, which Crystal cannot do:
@@ -9,7 +9,9 @@
 # - "uses the file name without opening files whose type is known";
 # - "sniffs unknown types without reading the whole file into a string";
 # - "does not sniff a file replaced by a symbolic link before opening it";
-# - "does not wait on a file replaced by a named pipe before opening it".
+# - "does not wait on a file replaced by a named pipe before opening it";
+# - the three examples of File::NONBLOCK and File::NOFOLLOW as Windows has
+#   them (the store always opens with O_NOFOLLOW and O_NONBLOCK).
 # "keeps listing other files when an unknown file cannot be opened" makes
 # the file unreadable with chmod where ruby_llm stubs File.open.
 # "writes binary content whatever the default encoding" has no counterpart:
@@ -272,14 +274,20 @@ describe CrystalLLM::FileStore::Directory do
     end
   end
 
-  it "numbers an attachment named like a folder instead of writing over it" do
+  it "shortens an attachment name too long for the file system, keeping its extension and number" do
     with_store do |store, _root|
-      store.write("reports/q3.pdf", "x")
+      files = %w[one two].map { |content| store.store_attachment(FileStoreSpec.attachment(content, "#{"日" * 90}.txt")) }
 
-      file = store.store_attachment(CrystalLLM::Attachment.new(IO::Memory.new("new"), filename: "reports"))
+      files.map(&.path).should eq(["#{"日" * 83}.txt", "#{"日" * 83}-2.txt"])
+      files.map { |file| store.read(file.path) }.should eq(%w[one two])
+    end
+  end
 
-      file.path.should eq("reports-2")
-      store.read("reports/q3.pdf").should eq("x")
+  it "shortens an attachment name that is one long extension" do
+    with_store do |store, _root|
+      file = store.store_attachment(FileStoreSpec.attachment("x", "a.#{"b" * 300}"))
+
+      file.path.should eq("a.#{"b" * 253}")
     end
   end
 end

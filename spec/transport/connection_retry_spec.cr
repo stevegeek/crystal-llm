@@ -1,5 +1,9 @@
-# ported from spec/ruby_llm/transport/connection_retry_spec.rb @ ruby_llm 2.2.3,
+# ported from spec/ruby_llm/transport/connection_retry_spec.rb @ ruby_llm 2.3.0,
 # against a server on 127.0.0.1 where the Ruby specs stub requests.
+#
+# Not ported: "keeps no credentials on the failure a cancelled ... stopped at":
+# Crystal sets no `cause` on its own, so a CancelledError does not hold the
+# failed response.
 
 require "../spec_helper"
 require "../support/transport_helpers"
@@ -289,6 +293,22 @@ describe CrystalLLM::Transport::Connection do
       TransportSpec.with_server(failing_once(500)) do |base, requests|
         connection_to(base).delete("files/f").status.should eq(200)
         requests.map(&.method).should eq(%w[DELETE DELETE])
+      end
+    end
+
+    %w[get delete].each do |verb|
+      it "stops retrying a #{verb.upcase} once its chat is cancelled" do
+        TransportSpec.with_server(always(500)) do |base, requests|
+          connection = connection_to(base)
+          cancelled = -> { raise CrystalLLM::CancelledError.new; nil }
+
+          expect_raises(CrystalLLM::CancelledError) do
+            CrystalLLM::Support::Cancellation.watch(cancelled) do
+              verb == "get" ? connection.get("files/f") : connection.delete("files/f")
+            end
+          end
+          requests.size.should eq(1)
+        end
       end
     end
 

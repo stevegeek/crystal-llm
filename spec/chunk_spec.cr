@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chunk_spec.rb @ ruby_llm 2.2.3. The example that numbers the chunks
+# ported from spec/ruby_llm/chunk_spec.rb @ ruby_llm 2.3.0. The example that numbers the chunks
 # of a chat's responses returns with Chat.
 
 require "./spec_helper"
@@ -35,6 +35,38 @@ describe CrystalLLM::Chunk do
     chunk.tool_calls.keys.should eq([0_i64])
     chunk.tool_calls["call_1"].should be(fragment)
     chunk.content.should eq("")
+  end
+
+  describe "#parsed" do
+    it "parses its own content outside a stream" do
+      CrystalLLM::Chunk.new(role: :assistant, content: %({"name": "Al)).parsed.should eq(JSON.parse(%({"name": "Al"})))
+    end
+
+    it "reads new content given to a copy" do
+      stream = IO::Memory.new
+      stream << %({"name": "Alice"})
+      streamed = CrystalLLM::Chunk.new(role: :assistant, content: stream.to_s)
+      streamed.answer_so_far(stream)
+
+      copy = streamed.with_content(%({"name": "Bob"})).as(CrystalLLM::Chunk)
+      copy.parsed.should eq(JSON.parse(%({"name": "Bob"})))
+      streamed.parsed.should eq(JSON.parse(%({"name": "Alice"})))
+    end
+
+    it "shows only the answer up to the chunk when inspected in full" do
+      stream = IO::Memory.new
+      stream << %({"name": "Al)
+      early = CrystalLLM::Chunk.new(role: :assistant, content: %({"name": "Al))
+      early.answer_so_far(stream)
+      stream << %(ice", "secret": "later"})
+
+      early.full_inspect.should_not contain("later")
+      early.parsed.should eq(JSON.parse(%({"name": "Al"})))
+    end
+
+    it "returns nil without text" do
+      CrystalLLM::Chunk.new(role: :assistant, content: nil).parsed.should be_nil
+    end
   end
 
   it "rebuilds from a Hash with its index" do

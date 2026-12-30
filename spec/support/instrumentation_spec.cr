@@ -1,4 +1,4 @@
-# ported from the parts of spec/ruby_llm/support/instrumentation_spec.rb @ ruby_llm 2.2.3
+# ported from the parts of spec/ruby_llm/support/instrumentation_spec.rb @ ruby_llm 2.3.0
 # that do not need Chat, providers, or the operations.
 
 require "../spec_helper"

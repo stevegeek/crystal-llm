@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/attachment_spec.rb @ ruby_llm 2.2.3. Downloads run against a
+# ported from spec/ruby_llm/attachment_spec.rb @ ruby_llm 2.3.0. Downloads run against a
 # server on 127.0.0.1 where the Ruby specs stub requests; the redirect rules are
 # specified with Transport::Connection.
 
@@ -176,6 +176,32 @@ describe CrystalLLM::Attachment do
     CrystalLLM::Attachment.new(IO::Memory.new("x"), filename: "a.wav").mime_type.should eq("audio/wav")
   end
 
+  it "normalizes audio/x-wav to audio/wav for explicit and provider file MIME types" do
+    explicit = CrystalLLM::Attachment.new(IO::Memory.new("RIFF"), filename: "clip.bin",
+      mime_type: "AUDIO/X-WAV; rate=16000")
+    uploaded = CrystalLLM::UploadedFile.new(id: "file_wav", provider: "openai", filename: "clip.wav",
+      mime_type: "audio/x-wav")
+
+    explicit.mime_type.should eq("audio/wav")
+    CrystalLLM::Attachment.new(uploaded).mime_type.should eq("audio/wav")
+  end
+
+  it "detects a provider file with empty MIME metadata from its filename alone" do
+    file = CrystalLLM::UploadedFile.new(id: "file_blank", provider: "openai", filename: "opaque.bin", mime_type: "")
+
+    CrystalLLM::Attachment.new(file).mime_type.should eq("application/octet-stream")
+  end
+
+  it "normalizes a provider file MIME type before classifying it" do
+    file = CrystalLLM::UploadedFile.new(id: "file_json", provider: "openai", filename: "export.bin",
+      mime_type: "Application/JSON; charset=utf-8")
+
+    attachment = CrystalLLM::Attachment.new(file)
+
+    attachment.mime_type.should eq("application/json")
+    attachment.text?.should be_true
+  end
+
   describe "#for_llm" do
     it "wraps a plain text file unchanged" do
       attachment = CrystalLLM::Attachment.new(IO::Memory.new("hello"), filename: "note.txt")
@@ -271,6 +297,34 @@ describe CrystalLLM::Attachment do
         CrystalLLM::Attachment.new("#{base}/download").mime_type.should eq("image/png")
         CrystalLLM::Attachment.new(URI.parse("#{base}/download")).mime_type.should eq("image/png")
       end
+    end
+
+    it "raises a CrystalLLM error for a failed status" do
+      handler = ->(context : HTTP::Server::Context, _count : Int32) do
+        if context.request.path == "/a.png"
+          context.response.status_code = 302
+          context.response.headers["Location"] = "/moved/a.png"
+        else
+          context.response.status_code = 403
+          context.response.print("Expired")
+        end
+      end
+      TransportSpec.with_server(handler) do |base, _requests|
+        error = expect_raises(CrystalLLM::Error) { CrystalLLM::Attachment.new("#{base}/a.png").content }
+
+        error.message.should eq("Download from 127.0.0.1 failed with status 403")
+        error.response.not_nil!.status.should eq(403)
+        error.response.not_nil!.body.as_s.should eq("Expired")
+      end
+    end
+
+    it "raises a connection error when the host never answers" do
+      url = "http://127.0.0.1:#{TransportSpec.closed_port}/a.png"
+
+      error = expect_raises(CrystalLLM::ConnectionError, /127.0.0.1 failed/) do
+        CrystalLLM::Attachment.new(url).content
+      end
+      error.cause.should_not be_nil
     end
 
     it "does not treat a URL as an IO or a path" do
@@ -404,6 +458,10 @@ describe CrystalLLM::Attachment do
 
     it "falls back to a generic name for an anonymous IO" do
       CrystalLLM::Attachment.new(IO::Memory.new("x")).filename.should eq("attachment")
+    end
+
+    it "takes no name from a root URL" do
+      with_file_server("<html>") { |base| CrystalLLM::Attachment.new("#{base}/").filename.should eq("") }
     end
 
     it "takes the basename of a URL path" do

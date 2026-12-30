@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocol/native_content.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocol/native_content.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class Protocol
     # Decides which provider-native parts of an assistant message, such as

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/message_spec.rb @ ruby_llm 2.2.3. The examples that parse a
+# ported from spec/ruby_llm/message_spec.rb @ ruby_llm 2.3.0. The examples that parse a
 # provider's response return with the protocols; a spec provider stands in.
 
 require "./spec_helper"
@@ -168,8 +168,7 @@ describe CrystalLLM::Message do
       end
     end
 
-    it "requires a role and content" do
-      expect_raises(KeyError) { CrystalLLM::Message.new(json_hash(%({"role": "assistant"}))) }
+    it "requires a role" do
       expect_raises(KeyError) { CrystalLLM::Message.new(json_hash(%({"content": "Hi"}))) }
     end
   end
@@ -211,6 +210,13 @@ describe CrystalLLM::Message do
       message.parsed.should eq(JSON.parse(%({"total": 12.1})))
     end
 
+    it "parses only the final answer of a message rebuilt from to_h" do
+      message = CrystalLLM::Message.new(role: :assistant, phase: "final_answer", provider: "spec_answer",
+        content: "We read the total from the invoice.\n\n{\"total\":12.1}")
+
+      round_trip(message).parsed.should eq(JSON.parse(%({"total": 12.1})))
+    end
+
     it "parses the whole content when the provider marked nothing" do
       model = model_from(%({"id": "answering", "provider": "spec_answer"}))
       message = CrystalLLM::Message.new(role: :assistant, content: "[1]\n\n[2]", usage_entries: [succeeded_entry(model)])
@@ -223,6 +229,17 @@ describe CrystalLLM::Message do
         raw_content: JSON.parse("[]"))
 
       message.parsed.should eq(JSON.parse(%({"total": 12.1})))
+    end
+  end
+
+  describe "#background?" do
+    it "is true for the first result of a background tool call only" do
+      first = CrystalLLM::Message.new(role: :tool, content: "Started.", tool_call_id: "call_1",
+        finish_reason: :background)
+      final = CrystalLLM::Message.new(role: :tool, content: "Done.", tool_call_id: "call_1")
+
+      first.background?.should be_true
+      final.background?.should be_false
     end
   end
 
@@ -811,6 +828,20 @@ describe CrystalLLM::Message do
       message.model_info.not_nil!.id.should eq("priced-model")
     end
 
+    it "finds the model of the provider a rebuilt message names" do
+      message = CrystalLLM::Message.new(role: :assistant, content: "ok", model: "mistral-medium-3", provider: "vertexai")
+
+      found = round_trip(message).model_info.not_nil!
+      found.should eq(CrystalLLM.models.find("mistral-medium-3", provider: :vertexai))
+      found.provider.should eq("vertexai")
+    end
+
+    it "is nil when the provider a message names is not registered" do
+      message = CrystalLLM::Message.new(role: :assistant, content: "ok", model: "claude-haiku-4-5", provider: "custom")
+
+      message.model_info.should be_nil
+    end
+
     it "keeps a model it is assigned" do
       model = priced_model
       message = CrystalLLM::Message.new(role: :assistant, content: "ok", model: "missing-model")
@@ -833,6 +864,19 @@ describe CrystalLLM::Message do
       message = CrystalLLM::Message.new(role: :user, content: "Hello").cache_until_here
 
       message.to_h["cache_until_here"].should eq(JSON::Any.new(true))
+    end
+
+    it "rebuilds a message without content" do
+      asked = CrystalLLM::Message.new(role: :user, content: nil, attachments: [IMAGE_PATH])
+      thought = CrystalLLM::Message.new(role: :assistant, content: nil, thinking: "Considering",
+        finish_reason: :max_tokens)
+
+      asked, thought = {CrystalLLM::Message.new(asked.to_h), CrystalLLM::Message.new(thought.to_h)}
+
+      {asked.content, thought.content}.should eq({nil, nil})
+      asked.attachments.size.should eq(1)
+      thought.finish_reason.should eq("max_tokens")
+      thought.thinking.not_nil!.text.should eq("Considering")
     end
 
     it "holds only what the message has" do

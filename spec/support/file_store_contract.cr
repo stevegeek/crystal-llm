@@ -1,9 +1,11 @@
-# ported from spec/support/file_store_contract.rb @ ruby_llm 2.2.3
+# ported from spec/support/file_store_contract.rb @ ruby_llm 2.3.0
 #
 # What every FileStore does, run against each store in the box: expand
 # `it_behaves_like_a_file_store { build }` inside a `describe`, where the
 # block builds a fresh store. ruby_llm's "binary encoding" check has no
-# counterpart: a Crystal String holds the bytes as they are.
+# counterpart: a Crystal String holds the bytes as they are. "keeps the
+# conversion when a caller changes the text it was given" is not ported: a
+# String cannot be changed.
 require "file_utils"
 
 module FileStoreSpec
@@ -26,6 +28,42 @@ module FileStoreSpec
     ensure
       FileUtils.rm_rf(root)
     end
+  end
+
+  # Runs the block in *count* fibers that start while the store's lock is
+  # held, and returns what they return, in order.
+  def self.contend_for_lock(store : CrystalLLM::FileStore, count : Int32,
+                            &block : Int32 -> CrystalLLM::StoredFile) : Array(CrystalLLM::StoredFile)
+    results = Channel({Int32, CrystalLLM::StoredFile | Exception}).new(count)
+    started = 0
+    store.with_lock do
+      count.times do |index|
+        spawn do
+          started += 1
+          results.send({index, block.call(index)})
+        rescue error
+          results.send({index, error})
+        end
+      end
+      sleep 50.milliseconds
+      started.should eq(count)
+    end
+    Array.new(count) { FileStoreSpec.receive(results) }.sort_by!(&.[0]).map do |(_, result)|
+      result.is_a?(Exception) ? raise(result) : result
+    end
+  end
+
+  def self.receive(channel : Channel(T)) : T forall T
+    select
+    when value = channel.receive
+      value
+    when timeout(10.seconds)
+      raise "The store lock was never released"
+    end
+  end
+
+  def self.attachment(content : String, filename : String) : CrystalLLM::Attachment
+    CrystalLLM::Attachment.new(IO::Memory.new(content), filename: filename)
   end
 
   # An IO that only reads, as ruby_llm's object with nothing but `read`.
@@ -106,6 +144,15 @@ macro it_behaves_like_a_file_store(&build)
     store.delete_folder("reports").map(&.path).should eq(%w[reports/2026/q4.md reports/q3.md])
     store.list.map(&.path).should eq(%w[reportsy.md])
     store.delete_folder("reports").should eq([] of CrystalLLM::StoredFile)
+  end
+
+  it "refuses to write a file over a folder" do
+    store = ({{ build.body }})
+    store.write("reports/q3.md", "Q3")
+
+    expect_raises(ArgumentError, "reports is a folder, not a file") { store.write("reports", "oops") }
+    store.list.map(&.path).should eq(%w[reports/q3.md])
+    store.read("reports/q3.md").should eq("Q3")
   end
 
   it "refuses to delete a file with delete_folder" do
@@ -249,6 +296,16 @@ macro it_behaves_like_a_file_store(&build)
     store.read("report-2.txt").should eq("two")
   end
 
+  it "numbers an attachment named like a folder instead of writing over it" do
+    store = ({{ build.body }})
+    store.write("reports/q3.pdf", "x")
+
+    file = store.store_attachment(FileStoreSpec.attachment("new", "reports"))
+
+    file.path.should eq("reports-2")
+    store.read("reports/q3.pdf").should eq("x")
+  end
+
   it "yields only the attachments it writes" do
     store = ({{ build.body }})
     written = [] of String
@@ -264,6 +321,49 @@ end
 # for every write and delete, so a direct write never lands between a
 # tool's check and its write. Fibers stand in for ruby_llm's threads.
 macro it_behaves_like_a_file_store_that_writes_under_its_lock(&build)
+  it "keeps both contents when same-name attachments contend for the lock" do
+    store = ({{ build.body }})
+    contents = %w[first second]
+    files = FileStoreSpec.contend_for_lock(store, 2) do |index|
+      store.store_attachment(FileStoreSpec.attachment(contents[index], "report.txt"))
+    end
+
+    files.map(&.path).sort!.should eq(%w[report-2.txt report.txt])
+    files.map { |file| store.read(file.path) }.should eq(contents)
+  end
+
+  it "writes an identical attachment once when two callers contend for the lock" do
+    store = ({{ build.body }})
+    writes = [] of String
+    files = FileStoreSpec.contend_for_lock(store, 2) do
+      store.store_attachment(FileStoreSpec.attachment("same", "report.txt")) { |file| writes << file.path }
+    end
+
+    files.map(&.path).should eq(%w[report.txt report.txt])
+    writes.size.should eq(1)
+  end
+
+  it "reuses a stored attachment without taking the lock" do
+    store = ({{ build.body }})
+    file = store.store_attachment(FileStoreSpec.attachment("same", "report.txt"))
+    reused = Channel(String).new(1)
+
+    store.with_lock do
+      spawn { reused.send(store.store_attachment(FileStoreSpec.attachment("same", "report.txt")).path) }
+      FileStoreSpec.receive(reused).should eq(file.path)
+    end
+  end
+
+  it "releases the store lock before notifying the attachment writer" do
+    store = ({{ build.body }})
+    contents = Channel(String).new(1)
+
+    store.store_attachment(FileStoreSpec.attachment("example", "report.txt")) do |file|
+      spawn { contents.send(store.with_lock { store.read(file.path) }) }
+      FileStoreSpec.receive(contents).should eq("example")
+    end
+  end
+
   it "waits for its lock to write or delete" do
     store = ({{ build.body }})
     store.write("notes.md", "one")

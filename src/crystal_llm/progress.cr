@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/progress.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/progress.rb @ ruby_llm 2.3.0
 module CrystalLLM
   # Progress a tool or an MCP server reports while it works. A Tool reports
   # it with `Tool#progress`; `Chat#after_tool_progress` and

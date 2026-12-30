@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/downloaded_file.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/downloaded_file.rb @ ruby_llm 2.3.0
 module CrystalLLM
   # A DownloadedFile contains a provider file's bytes. Save it with `#save`
   # or read the bytes with `#to_blob`.

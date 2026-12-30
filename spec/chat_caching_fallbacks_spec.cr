@@ -1,7 +1,6 @@
-# ported from spec/ruby_llm/chat_caching_fallbacks_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_caching_fallbacks_spec.rb @ ruby_llm 2.3.0
 # One local server plays both OpenAI and Anthropic, telling them apart by
-# path. "includes meta" looks up muse-spark-1.2-contributor, as the registry
-# has no muse-spark-1.3-contributor.
+# path.
 
 require "./spec_helper"
 require "./support/chat_helpers"
@@ -161,7 +160,7 @@ describe CrystalLLM::Chat do
     {
       openai:     {"gpt-5.6-luna", true},
       mistral:    {"mistral-small-latest", true},
-      meta:       {"muse-spark-1.2-contributor", true},
+      meta:       {"muse-spark-1.3", true},
       anthropic:  {"claude-haiku-4-5", false},
       cohere:     {"command-a-03-2025", false},
       gemini:     {"gemini-2.5-flash", false},

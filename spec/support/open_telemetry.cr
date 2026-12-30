@@ -1,4 +1,4 @@
-# ported from spec/support/open_telemetry.rb @ ruby_llm 2.2.3
+# ported from spec/support/open_telemetry.rb @ ruby_llm 2.3.0
 #
 # ruby_llm's specs trace into the OpenTelemetry SDK's in-memory exporter.
 # `OTelSpec::Provider` plays that part here: the public

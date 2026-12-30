@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/transcription_timestamps_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/transcription_timestamps_spec.rb @ ruby_llm 2.3.0
 #
 # Replays the upstream cassettes (openai whisper-1, elevenlabs scribe_v2)
 # from spec/fixtures/cassettes/chat. Not ported: the real audio fixture

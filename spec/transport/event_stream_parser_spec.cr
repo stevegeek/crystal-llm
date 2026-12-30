@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/transport/event_stream_parser_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/transport/event_stream_parser_spec.rb @ ruby_llm 2.3.0.
 # The comparison with the event_stream_parser gem over recorded streams is
 # not ported: there is no such reference parser in Crystal.
 #

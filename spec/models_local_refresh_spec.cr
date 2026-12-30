@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/models_local_refresh_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/models_local_refresh_spec.rb @ ruby_llm 2.3.0
 #
 # Not ported:
 # - ".refresh with remote_only: true excludes local providers": covered by

@@ -1,4 +1,4 @@
-# ported from the `#request_shape` examples of spec/ruby_llm/error_spec.rb @ ruby_llm 2.2.3,
+# ported from the `#request_shape` examples of spec/ruby_llm/error_spec.rb @ ruby_llm 2.3.0,
 # through a request the fake provider refuses.
 
 require "./spec_helper"

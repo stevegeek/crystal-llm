@@ -2097,10 +2097,16 @@ module CrystalLLM
 
     # Receives a completion produced out-of-band (e.g. by a batch), running
     # the same callbacks as a synchronous completion so persistence works
-    # unchanged.
+    # unchanged. The block runs once the response is in the chat, before the
+    # `after_message` callbacks.
     #
     # :nodoc:
     def add_completion(response : Message, *, record_usage : Bool = false) : Message
+      add_completion(response, record_usage: record_usage) { }
+    end
+
+    # :ditto:
+    def add_completion(response : Message, *, record_usage : Bool = false, & : ->) : Message
       owned do
         if response.crystal_llm_usage_entries.empty?
           record_out_of_band_usage(response)
@@ -2109,9 +2115,15 @@ module CrystalLLM
         end
         run_before_message
         added = add_message(response)
+        yield
         run_after_message(added)
         added
       end
+    end
+
+    # :nodoc:
+    def program_waiting? : Bool
+      @provider.program_waiting?(messages, model: @model, protocol: @protocol)
     end
 
     # :nodoc:

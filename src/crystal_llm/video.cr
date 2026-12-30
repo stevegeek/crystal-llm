@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/video.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/video.rb @ ruby_llm 2.3.0
 module CrystalLLM
   # A Video is a generated clip. Save it with `#save` or read the raw bytes
   # with `#to_blob`. Both handle hosted URLs and inline data.

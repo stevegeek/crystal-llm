@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/file_store/converters/office/prose.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/file_store/converters/office/prose.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class FileStore
     module Converters
@@ -10,7 +10,7 @@ module CrystalLLM
         # :nodoc:
         class Prose
           private SKIPPED             = %w[tabs tabLst pPrChange rPr tblPr tcPr trPr sectPr Fallback]
-          private BREAKS              = {"tab" => "\t", "br" => "\n", "cr" => "\n"}
+          private BREAKS              = {"tab" => "\t", "br" => "\n", "cr" => "\n", "noBreakHyphen" => "-"}
           private UNREAD_PLACEHOLDERS = %w[sldNum hdr ftr dt sldImg]
 
           # A paragraph being read: its text so far, its own properties, and
@@ -82,11 +82,11 @@ module CrystalLLM
             return unless paragraph
 
             case name
-            when "tab", "br", "cr" then paragraph.text += BREAKS[name]
-            when "pStyle"          then paragraph.style = Markup.prefixed(tag, "val")
-            when "numId"           then paragraph.list = number(tag)
-            when "ilvl"            then paragraph.level = number(tag)
-            when "outlineLvl"      then paragraph.outline = number(tag)
+            when "pStyle"     then paragraph.style = Markup.prefixed(tag, "val")
+            when "numId"      then paragraph.list = number(tag)
+            when "ilvl"       then paragraph.level = number(tag)
+            when "outlineLvl" then paragraph.outline = number(tag)
+            else                   BREAKS[name]?.try { |text| paragraph.text += text }
             end
           end
 

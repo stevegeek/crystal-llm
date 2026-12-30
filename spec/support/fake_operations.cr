@@ -400,7 +400,7 @@ module FakeOps
         if batch_response_succeeded?(response)
           body = response.not_nil!["body"]
           if body["vectors"]?
-            parsed_batch_result(index, custom_id) { FakeOps.embedding(body, model: nil, single: true) }
+            parsed_batch_result(index, custom_id) { FakeOps.embedding(body, model: nil, single: !body["array"]?) }
           else
             parsed_batch_result(index, custom_id, body) do
               parse_completion_body(body, raw: body.as_h) || raise CrystalLLM::Error.new("Empty batch answer")
@@ -592,6 +592,8 @@ module FakeOps
     when "choice"
       CrystalLLM::Choice.new(choice: data["choice"].as_s,
         probabilities: data["probabilities"].as_h.transform_values(&.as_f), confidence: data["confidence"].as_f)
+    when "refusal"
+      CrystalLLM::Refusal.new
     else
       probabilities = data["probabilities"].as_h.to_h { |index, value| {index.to_i, value.as_f} }
       CrystalLLM::Score.new(score: data["score"].as_f, levels: data["levels"].as_a, probabilities: probabilities,

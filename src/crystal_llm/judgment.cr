@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/judgment.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/judgment.rb @ ruby_llm 2.3.0
 module CrystalLLM
   # The typed answers to a set of questions, with model identity and
   # accounting. Obtain one through `CrystalLLM.judge` or `Judge.judge`.

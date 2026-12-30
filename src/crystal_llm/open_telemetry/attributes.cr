@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/open_telemetry/attributes.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/open_telemetry/attributes.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class OpenTelemetry < Instrumenter
     # The span names, kinds, and attributes of the OpenTelemetry GenAI
@@ -87,6 +87,9 @@ module CrystalLLM
         attributes = code_execution(payload)
         string(payload, "response_model").try { |model| attributes["gen_ai.response.model"] = model }
         attributes["gen_ai.response.finish_reasons"] = [finish_reason] if finish_reason
+        if seconds = payload["time_to_first_chunk"]?.as?(Float64)
+          attributes["gen_ai.response.time_to_first_chunk"] = seconds
+        end
         if payload["tokens"]?
           tokens = payload["response_tokens"]?.as?(Tokens) || payload["tokens"]?.as?(Tokens)
           attributes.merge!(tokens(tokens)) if tokens

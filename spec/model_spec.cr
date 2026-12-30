@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/model_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/model_spec.rb @ ruby_llm 2.3.0.
 
 require "./spec_helper"
 
@@ -139,6 +139,32 @@ describe CrystalLLM::Model do
     end
   end
 
+  describe "#deprecated?" do
+    it "returns false without a shutdown date or a deprecated status" do
+      build.deprecated?.should be_false
+      build.shutdown_date.should be_nil
+    end
+
+    it "returns true with the shutdown date the provider announced" do
+      retiring = build(%({"metadata": {"shutdown_date": "2026-12-11"}}))
+
+      retiring.deprecated?.should be_true
+      retiring.shutdown_date.should eq(Time.utc(2026, 12, 11))
+    end
+
+    it "reads a shutdown date that is not a date as none" do
+      odd = build(%({"metadata": {"shutdown_date": "unknown"}}))
+
+      odd.shutdown_date.should be_nil
+      odd.deprecated?.should be_false
+    end
+
+    it "returns true when models.dev marks the model deprecated" do
+      build(%({"metadata": {"status": "deprecated"}})).deprecated?.should be_true
+      build(%({"metadata": {"status": "beta"}})).deprecated?.should be_false
+    end
+  end
+
   describe "#unlisted?" do
     it "returns false for a model the provider still lists" do
       model = build
@@ -243,7 +269,7 @@ describe CrystalLLM::Model do
   describe "configured prices" do
     it "replace the registry's prices, for the provider they were set on" do
       model = build
-      CrystalLLM.config.price "gpt-5", provider: :openai, input: 1, output: 4
+      CrystalLLM.config.price "gpt-5", provider: :openai, text_tokens: {standard: {input_per_million: 1, output_per_million: 4}}
 
       model.price(:input).should eq(1.0)
       model.price(:output).should eq(4.0)
@@ -259,23 +285,23 @@ describe CrystalLLM::Model do
 
     it "follow later changes to the configuration" do
       model = build
-      CrystalLLM.config.price "gpt-5", provider: :openai, input: 1
+      CrystalLLM.config.price "gpt-5", provider: :openai, text_tokens: {standard: {input_per_million: 1}}
       model.price(:input).should eq(1.0)
-      CrystalLLM.config.price "gpt-5", provider: :openai, input: 0.5
+      CrystalLLM.config.price "gpt-5", provider: :openai, text_tokens: {standard: {input_per_million: 0.5}}
       model.price(:input).should eq(0.5)
       model.price(:output).should eq(10.0)
     end
 
     it "move a reasoning price that follows the output price" do
       model = build(%({"pricing": {"text_tokens": {"standard": {"output_per_million": 10.0, "reasoning_output_per_million": 10.0}}}}))
-      CrystalLLM.config.price "gpt-5", provider: :openai, output: 4
+      CrystalLLM.config.price "gpt-5", provider: :openai, text_tokens: {standard: {output_per_million: 4}}
 
       model.pricing.text_tokens.reasoning_output.should eq(4.0)
     end
 
     it "price a unit the registry has no price for" do
       model = build
-      CrystalLLM.config.price "gpt-5", provider: :openai, characters: 30
+      CrystalLLM.config.price "gpt-5", provider: :openai, characters: {standard: {input_per_million: 30}}
 
       model.cost_for(CrystalLLM::Tokens.new(characters: 1_000)).characters.not_nil!.should be_close(0.03, 1e-12)
     end
@@ -285,7 +311,7 @@ describe CrystalLLM::Model do
       alias_name, providers = resolved
       provider, id = providers.first
       model = model_from(%({"id": #{id.to_json}, "name": "Aliased", "provider": #{provider.to_json}}))
-      CrystalLLM.config.price alias_name, provider: provider, input: 7
+      CrystalLLM.config.price alias_name, provider: provider, text_tokens: {standard: {input_per_million: 7}}
 
       model.price(:input).should eq(7.0)
     end
@@ -293,8 +319,8 @@ describe CrystalLLM::Model do
     it "reach a deployment under the name it is called by and the model it runs" do
       CrystalLLM::Provider.register(:azure, SpecAzure)
       deployment = build(%({"id": "prod", "provider": "azure"}))
-      CrystalLLM.config.price "gpt-5", provider: :azure, input: 3, output: 9
-      CrystalLLM.config.price "prod", provider: :azure, input: 2
+      CrystalLLM.config.price "gpt-5", provider: :azure, text_tokens: {standard: {input_per_million: 3, output_per_million: 9}}
+      CrystalLLM.config.price "prod", provider: :azure, text_tokens: {standard: {input_per_million: 2}}
 
       deployment.price(:input).should eq(2.0)
       deployment.price(:output).should eq(9.0)
@@ -331,6 +357,29 @@ describe CrystalLLM::Model do
       end
 
       model.cost_for(result).total.not_nil!.should be_close(0.0012, 1e-12)
+    end
+
+    it "leaves the total unknown without tokens" do
+      build.cost_for(nil).total.should be_nil
+    end
+
+    it "prices the tokens with its own rates when a provider reported what it charged" do
+      model = build(%({"pricing": {"text_tokens": {"standard": {"input_per_million": 1.0, "output_per_million": 2.0}}}}))
+      tokens = CrystalLLM::Tokens.new(input: 1_000_000, reported_cost: 9.99)
+      message = CrystalLLM::Message.new(role: :assistant, content: "Hi",
+        usage_entries: [entry(status: :succeeded, tokens: tokens)])
+
+      model.cost_for(tokens).total.should eq(1.0)
+      model.cost_for(message).total.should eq(1.0)
+    end
+
+    it "keeps the total unknown when a request has no tokens to price" do
+      message = CrystalLLM::Message.new(role: :assistant, content: "Hi", usage_entries: [
+        entry(status: :succeeded, tokens: CrystalLLM::Tokens.new(input: 10)),
+        entry(status: :succeeded, tokens: CrystalLLM::Tokens.new(reported_cost: 1.0)),
+      ])
+
+      build.cost_for(message).total.should be_nil
     end
 
     it "keeps a total unknown when one request has unknown usage" do

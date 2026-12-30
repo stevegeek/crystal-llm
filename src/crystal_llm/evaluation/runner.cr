@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/evaluation/runner.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/evaluation/runner.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -101,7 +101,11 @@ module CrystalLLM
       private def teardown : Nil
         @instance.teardown
       rescue error
-        @error ||= error
+        if Assertions.failure?(error)
+          @assertion_failure ||= error
+        else
+          @error ||= error
+        end
       end
 
       private def with_usage(phase : String, &)

@@ -1,6 +1,13 @@
-# ported from spec/ruby_llm/transport/websocket_connection_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/transport/websocket_connection_spec.rb @ ruby_llm 2.3.0.
 # The cases that stub Ruby's Socket.tcp to observe its timeouts are covered
 # here by servers that do not answer.
+#
+# Not ported: "keeps waiting for a frame when a socket wait returns early
+# without one" (Crystal's sockets wait inside their reads), and the failures
+# made by stubbing the driver or `write` ("raises ConnectionError when a read
+# fails with IOError", "... when a send fails with IOError", "... when a write
+# fails", "ends a read quietly when it fails after the connection closed"),
+# which a peer that drops the connection stands for.
 
 require "../spec_helper"
 require "../support/transport_helpers"
@@ -183,7 +190,7 @@ describe CrystalLLM::Transport::WebsocketConnection do
     spawn { server.listen }
     Fiber.yield
     begin
-      expect_raises(OpenSSL::SSL::Error, /certificate verify failed/) do
+      expect_raises(CrystalLLM::ConnectionError, /certificate verify failed/) do
         WebsocketConnection.open("wss://127.0.0.1:#{address.port}", headers: NO_HEADERS,
           config: CrystalLLM::Configuration.new) { nil }
       end
@@ -266,7 +273,7 @@ describe CrystalLLM::Transport::WebsocketConnection do
       nil
     end
     with_tcp_server(serve) do |port|
-      expect_raises(CrystalLLM::Error, "Error during WebSocket handshake: Unexpected response code: 401") do
+      expect_raises(CrystalLLM::UnauthorizedError) do
         WebsocketConnection.open("ws://127.0.0.1:#{port}", headers: NO_HEADERS,
           config: CrystalLLM::Configuration.new) { nil }
       end
@@ -327,6 +334,106 @@ describe CrystalLLM::Transport::WebsocketConnection do
         when timeout(1.second)
           fail "the read did not end"
         end
+      end
+    end
+  end
+
+  describe "failures an HTTP request reports as CrystalLLM errors" do
+    {
+      400 => CrystalLLM::BadRequestError, 401 => CrystalLLM::UnauthorizedError,
+      429 => CrystalLLM::RateLimitError, 503 => CrystalLLM::ServiceUnavailableError,
+    }.each do |status, error_class|
+      it "raises #{error_class} when the handshake answers #{status}" do
+        serve = ->(socket : TCPSocket) do
+          HTTP::Request.from_io(socket)
+          socket << "HTTP/1.1 #{status} Refused\r\nRetry-After: 7\r\nContent-Length: 0\r\n\r\n"
+          socket.flush
+          nil
+        end
+        with_tcp_server(serve) do |port|
+          error = expect_raises(CrystalLLM::Error) do
+            WebsocketConnection.open("ws://127.0.0.1:#{port}", headers: NO_HEADERS,
+              config: CrystalLLM::Configuration.new) { nil }
+          end
+
+          error.class.should eq(error_class)
+          error.response.not_nil!.status.should eq(status)
+          error.response.not_nil!.headers["Retry-After"].should eq("7")
+        end
+      end
+    end
+
+    it "raises ConnectionError when the connection is refused" do
+      error = expect_raises(CrystalLLM::ConnectionError) do
+        WebsocketConnection.open("ws://127.0.0.1:#{TransportSpec.closed_port}", headers: NO_HEADERS,
+          config: CrystalLLM::Configuration.new) { nil }
+      end
+
+      error.cause.should be_a(Socket::ConnectError)
+      error.timeout?.should be_false
+    end
+
+    it "tells a timeout apart" do
+      config = CrystalLLM::Configuration.new
+      config.request_timeout = 1
+      with_server(echo: false) do |url, _seen|
+        WebsocketConnection.open(url, headers: NO_HEADERS, config: config) do |connection|
+          expect_raises(CrystalLLM::ConnectionError) { connection.read }.timeout?.should be_true
+        end
+      end
+    end
+
+    it "tells a connect timeout apart" do
+      config = CrystalLLM::Configuration.new
+      config.connect_timeout = 0.2
+      with_tcp_server(->(_socket : TCPSocket) { nil }) do |port|
+        error = expect_raises(CrystalLLM::ConnectionError) do
+          WebsocketConnection.open("wss://127.0.0.1:#{port}", headers: NO_HEADERS, config: config) { nil }
+        end
+        error.timeout?.should be_true
+      end
+    end
+
+    it "times out a read whose deadline has already passed" do
+      with_server(echo: false) do |url, _seen|
+        WebsocketConnection.open(url, headers: NO_HEADERS, config: CrystalLLM::Configuration.new) do |connection|
+          expect_raises(CrystalLLM::ConnectionError) { connection.read(timeout: 0) }.timeout?.should be_true
+        end
+      end
+    end
+
+    it "raises ConnectionError when a send finds the connection dropped" do
+      serve = ->(socket : TCPSocket) do
+        accept_handshake(socket)
+        socket.linger = 0
+        socket.close
+        nil
+      end
+      with_tcp_server(serve) do |port|
+        WebsocketConnection.open("ws://127.0.0.1:#{port}", headers: NO_HEADERS,
+          config: CrystalLLM::Configuration.new) do |connection|
+          sleep 50.milliseconds
+
+          expect_raises(CrystalLLM::ConnectionError) { 5.times { connection.send_text("hello") } }
+          expect_raises(CrystalLLM::ConnectionError) { 5.times { connection.send_binary("hello") } }
+        end
+      end
+    end
+
+    it "keeps the handshake error when it fails with a successful status" do
+      serve = ->(socket : TCPSocket) do
+        HTTP::Request.from_io(socket)
+        socket << "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+        socket << "Sec-WebSocket-Accept: wrong\r\n\r\n"
+        socket.flush
+        nil
+      end
+      with_tcp_server(serve) do |port|
+        error = expect_raises(CrystalLLM::Error, /Sec-WebSocket-Accept/) do
+          WebsocketConnection.open("ws://127.0.0.1:#{port}", headers: NO_HEADERS,
+            config: CrystalLLM::Configuration.new) { nil }
+        end
+        error.response.should be_nil
       end
     end
   end

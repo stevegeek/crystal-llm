@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/support/deprecated_enumerable.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/support/deprecated_enumerable.rb @ ruby_llm 2.3.0
 module CrystalLLM
   module Support
     # Keeps chats and agents Enumerable over their messages through CrystalLLM

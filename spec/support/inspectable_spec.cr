@@ -1,4 +1,4 @@
-# ported from the Message-free part of spec/ruby_llm/support/inspectable_spec.rb @ ruby_llm 2.2.3.
+# ported from the Message-free part of spec/ruby_llm/support/inspectable_spec.rb @ ruby_llm 2.3.0.
 
 require "../spec_helper"
 

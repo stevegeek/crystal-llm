@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/files/mime_type.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/files/mime_type.rb @ ruby_llm 2.3.0
 require "mime"
 
 module CrystalLLM
@@ -174,7 +174,6 @@ module CrystalLLM
 
       DOCUMENT_MIME_TYPES = [
         "application/msword",
-        "application/rtf",
         "application/vnd.apple.keynote",
         "application/vnd.apple.numbers",
         "application/vnd.apple.pages",

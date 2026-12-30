@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/models/lookup_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/models/lookup_spec.rb @ ruby_llm 2.3.0.
 
 require "../spec_helper"
 require "../support/fake_providers"
@@ -42,6 +42,12 @@ describe CrystalLLM::Models::Lookup do
         registry_model("shared", "openrouter"),
       ])
       models.find("shared").provider.should eq("openrouter")
+    end
+
+    it "finds a bare alias when the registry contains only its later provider target" do
+      target = registry_model("anthropic/claude-haiku-4.5", "openrouter")
+
+      CrystalLLM::Models.new([target]).find("claude-haiku-4-5").should be(target)
     end
 
     it "preserves catalog order for duplicate ids from the same provider" do

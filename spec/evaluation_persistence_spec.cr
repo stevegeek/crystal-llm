@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/evaluation_persistence_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/evaluation_persistence_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm's examples use its Rails models. Here an application record is
 # any object with `to_llm`, and the usage rows are what a

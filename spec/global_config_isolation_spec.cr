@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/global_config_isolation_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/global_config_isolation_spec.rb @ ruby_llm 2.3.0
 #
 # Many examples set CrystalLLM.config directly. A value left behind reaches
 # every later example in the same process, so each example starts on the

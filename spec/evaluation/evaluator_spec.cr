@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/evaluation/evaluator_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/evaluation/evaluator_spec.rb @ ruby_llm 2.3.0
 #
 # The chat evaluator talks to the FakeLLM server ("fake-1", priced) where
 # ruby_llm stubs OpenAI's chat completions, and decision models to FakeOps'

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/downloaded_file_spec.rb @ ruby_llm 2.2.3. The examples that download
+# ported from spec/ruby_llm/downloaded_file_spec.rb @ ruby_llm 2.3.0. The examples that download
 # through a provider return with the providers.
 
 require "./spec_helper"

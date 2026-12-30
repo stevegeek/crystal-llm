@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/prompt_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/prompt_spec.rb @ ruby_llm 2.3.0.
 #
 # ruby_llm writes each example's templates to a temporary directory; prompts
 # are compiled in here, so the templates live in spec/fixtures/prompts: `app`

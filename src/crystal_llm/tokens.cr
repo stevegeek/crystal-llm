@@ -248,9 +248,9 @@ module CrystalLLM
 
       used = {} of String => Count
       counts.each do |key, count|
-        value = to_count(count)
-        used[key.to_s] = value if value > 0
+        used[key.to_s] = to_count(count)
       end
+      used.select! { |_, count| count > 0 }
       used.empty? ? nil : used
     end
 

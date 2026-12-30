@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/chat_model_aliases_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_model_aliases_spec.rb @ ruby_llm 2.3.0
 # The lookups run against the bundled models.json and aliases.json, with
 # stand-ins registered under the slugs of the providers the models belong
 # to, and the Bedrock provider: only Bedrock changes how ids resolve (its
@@ -71,14 +71,14 @@ describe CrystalLLM::Chat do
   end
 
   it "finds MaaS models on vertexai by their publisher-prefixed name" do
-    chat = CrystalLLM.chat(model: "meta/llama-3.3-70b-instruct-maas", provider: :vertexai)
-    chat.model.id.should eq("meta/llama-3.3-70b-instruct-maas")
+    chat = CrystalLLM.chat(model: "meta/llama-4-scout-17b-16e-instruct-maas", provider: :vertexai)
+    chat.model.id.should eq("meta/llama-4-scout-17b-16e-instruct-maas")
     chat.model.provider.should eq("vertexai")
   end
 
   it "finds MaaS models on vertexai by a clean alias" do
-    chat = CrystalLLM.chat(model: "llama-3.3-70b-instruct", provider: :vertexai)
-    chat.model.id.should eq("meta/llama-3.3-70b-instruct-maas")
+    chat = CrystalLLM.chat(model: "llama-4-scout-17b-16e-instruct", provider: :vertexai)
+    chat.model.id.should eq("meta/llama-4-scout-17b-16e-instruct-maas")
     chat.model.provider.should eq("vertexai")
   end
 

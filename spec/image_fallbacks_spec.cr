@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/image_fallbacks_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/image_fallbacks_spec.rb @ ruby_llm 2.3.0
 #
 # Not ported here, already covered by spec/image_spec.cr ("fallbacks", against
 # the FakeOps provider): "takes a Model and a provider, as Chat#with_fallbacks
@@ -14,6 +14,9 @@
 # its block returns, so it sees one image event; FakeOps::Recorder records the
 # failed attempt too, which is ruby_llm's documented "each attempt has its own
 # image event".
+#
+# "reports a deprecated fallback given as a Model" raises before Gemini is
+# reached, so its server records no request.
 require "./spec_helper"
 require "./support/fake_operations"
 
@@ -62,6 +65,34 @@ describe CrystalLLM::Image do
         recorder.named("image.crystal_llm").map(&.payload["model"]).should eq([OPENAI_IMAGE, GEMINI_IMAGE])
         openai_requests.map(&.resource).should eq(["/v1/images/generations"])
         gemini_requests.map(&.resource).should eq(["/v1beta/models/#{GEMINI_IMAGE}:generateContent"])
+      end
+    end
+  end
+
+  it "reports a deprecated fallback given as a Model" do
+    openai = ->(context : HTTP::Server::Context, _count : Int32) { reply(context, FakeLLM.error(429, "Slow down")) }
+    gemini = ->(context : HTTP::Server::Context, _count : Int32) { reply(context, FakeLLM.json({candidates: [] of String})) }
+
+    TransportSpec.with_server(openai) do |openai_base, _requests|
+      TransportSpec.with_server(gemini) do |gemini_base, gemini_requests|
+        CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
+        CrystalLLM::Provider.register(:gemini, CrystalLLM::Providers::Gemini)
+        context = CrystalLLM.context do |config|
+          config.openai_api_key = "test"
+          config.openai_api_base = "#{openai_base}/v1"
+          config.gemini_api_key = "test"
+          config.gemini_api_base = "#{gemini_base}/v1beta"
+          config.max_retries = 0
+          config.model_deprecation_behavior = "raise"
+        end
+        retiring = CrystalLLM::Model.build(id: GEMINI_IMAGE, name: GEMINI_IMAGE, provider: "gemini",
+          metadata: json_hash(%({"shutdown_date": "2999-01-01"})))
+
+        expect_raises(CrystalLLM::DeprecationError, /#{GEMINI_IMAGE} is deprecated/) do
+          CrystalLLM.paint("A paper boat", model: OPENAI_IMAGE, provider: :openai, context: context,
+            assume_model_exists: true, fallbacks: [retiring])
+        end
+        gemini_requests.should be_empty
       end
     end
   end

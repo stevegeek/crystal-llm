@@ -1,5 +1,9 @@
-# ported from the transport-free parts of spec/ruby_llm/models/registry_spec.rb @ ruby_llm 2.2.3.
+# ported from the transport-free parts of spec/ruby_llm/models/registry_spec.rb @ ruby_llm 2.3.0.
 
+#
+# Not ported: "closes the temporary file before renaming it over the registry,
+# which Windows requires": it watches Tempfile and File.rename. FileStore
+# writes the file in a `File.open` block, which closes it first.
 require "../spec_helper"
 require "../support/fake_providers"
 

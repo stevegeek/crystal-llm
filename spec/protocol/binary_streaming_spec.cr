@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocol/binary_streaming_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocol/binary_streaming_spec.rb @ ruby_llm 2.3.0.
 
 require "../spec_helper"
 require "../support/fake_provider"
@@ -97,6 +97,53 @@ describe CrystalLLM::Protocol::BinaryStreaming do
 
       attempts.call.should eq(1)
       received.to_slice.should eq(AUDIO[0, 40])
+    end
+  end
+
+  [
+    IO::TimeoutError.new("consumer failed"), Socket::ConnectError.new("consumer failed"),
+    OpenSSL::Error.new("consumer failed"), Exception.new("consumer failed"),
+  ].each do |original|
+    it "reraises the same #{original.class} from the consumer without retrying" do
+      StreamingSpec.with_scripted_server([audio]) do |provider, attempts|
+        chunks = 0
+
+        error = expect_raises(Exception, "consumer failed") do
+          speak(provider) do |_chunk|
+            chunks += 1
+            raise original
+          end
+        end
+
+        error.should be(original)
+        chunks.should eq(1)
+        attempts.call.should eq(1)
+      end
+    end
+  end
+
+  {"before" => {0, 2}, "after" => {1, 1}}.each do |timing, (pieces, expected_attempts)|
+    it "translates a provider timeout #{timing} delivering audio, and only retries before delivery" do
+      handler = ->(context : HTTP::Server::Context, _count : Int32) do
+        context.response.content_type = "audio/mpeg"
+        pieces.times { context.response.write(AUDIO); context.response.flush }
+        sleep 2.seconds
+      end
+      TransportSpec.with_server(handler) do |base, requests|
+        config = FakeLLM.config("#{base}/v1")
+        config.max_retries = 1
+        config.request_timeout = 1
+        delivered = IO::Memory.new
+
+        error = expect_raises(CrystalLLM::ConnectionError) do
+          speak(FakeLLM::Provider.new(config)) { |chunk| delivered.write(chunk.data) }
+        end
+
+        error.cause.should be_a(IO::TimeoutError)
+        error.timeout?.should be_true
+        delivered.to_slice.should eq(pieces == 0 ? Bytes.empty : AUDIO)
+        requests.size.should eq(expected_attempts)
+      end
     end
   end
 

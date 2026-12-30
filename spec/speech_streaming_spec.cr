@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/speech_streaming_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/speech_streaming_spec.rb @ ruby_llm 2.3.0
 #
 # Not ported:
 # - "buffers adapters without response metadata until the audio response is

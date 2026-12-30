@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocol/cache_lifetime.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocol/cache_lifetime.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class Protocol
     # Prompt cache APIs spell lifetimes as short strings such as "5m" and

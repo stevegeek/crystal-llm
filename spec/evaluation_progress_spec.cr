@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/evaluation_progress_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/evaluation_progress_spec.rb @ ruby_llm 2.3.0
 #
 # "reports an interrupted run without reclassifying the completed trial as
 # an error" is ported without the `exception` entry ActiveSupport adds to a

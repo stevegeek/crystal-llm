@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/cached_content.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/cached_content.rb @ ruby_llm 2.3.0
 module CrystalLLM
   # A CachedContent is a provider-side prompt cache resource. Create one
   # with `.create` from a long, stable prompt prefix, then attach it to a

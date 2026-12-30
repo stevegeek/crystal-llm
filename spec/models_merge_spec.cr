@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/models_merge_spec.rb @ ruby_llm 2.2.3 with spec providers
+# ported from spec/ruby_llm/models_merge_spec.rb @ ruby_llm 2.3.0 with spec providers
 # in place of the real ones.
 
 require "./spec_helper"
@@ -85,6 +85,24 @@ describe CrystalLLM::Models do
       result.empty.map(&.slug).should eq(["alpha"])
       result.empty.map(&.name).should eq(["Alpha"])
     end
+
+    # Their catalogs belong to the signed-in account.
+    {% if CrystalLLM::Providers.has_constant?("Copilot") && CrystalLLM::Providers.has_constant?("Codex") %}
+      it "counts providers with an account-specific catalog as empty, not failed" do
+        CrystalLLM::Provider.register(:antigravity, CrystalLLM::Providers::Antigravity)
+        CrystalLLM::Provider.register(:claude_code, CrystalLLM::Providers::ClaudeCode)
+        CrystalLLM::Provider.register(:codex, CrystalLLM::Providers::Codex)
+        CrystalLLM::Provider.register(:copilot, CrystalLLM::Providers::Copilot)
+        CrystalLLM.config.antigravity_home = CrystalLLM.config.claude_code_home = Path.home.to_s
+        CrystalLLM.config.codex_home = Path.home.to_s
+        CrystalLLM.config.copilot_token = "plan-token"
+
+        result = CrystalLLM::Models.fetch_provider_models(remote_only: false)
+
+        result.failed.should be_empty
+        result.empty.map(&.slug).should eq(%w[antigravity claude_code codex copilot])
+      end
+    {% end %}
 
     it "records a provider that fails instead of aborting the refresh" do
       CrystalLLM::Provider.register(:alpha, SpecAlphaProvider)
@@ -383,7 +401,7 @@ describe CrystalLLM::Models do
     it "merges the registry price of a provider entry the configuration prices" do
       provider_model = model_from(%({"id": "m", "provider": "alpha", "name": "M",
         "pricing": {"text_tokens": {"standard": {"input_per_million": 9}}}}))
-      CrystalLLM.config.price "m", provider: "alpha", input: 1
+      CrystalLLM.config.price "m", provider: "alpha", text_tokens: {standard: {input_per_million: 1}}
       merged = CrystalLLM::Models.add_provider_metadata(registry_model("m", "alpha"), provider_model)
 
       merged.registry_pricing.text_tokens.input.should eq(9.0)

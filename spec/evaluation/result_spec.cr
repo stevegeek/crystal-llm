@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/evaluation/result_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/evaluation/result_spec.rb @ ruby_llm 2.3.0
 require "../spec_helper"
 
 describe CrystalLLM::Evaluation::Result do
@@ -26,6 +26,14 @@ describe CrystalLLM::Evaluation::Result do
     result.passed?.should be_true
     result.to_h["value"]["probabilities"].should eq(JSON.parse(%({"0": 0.1, "1": 0.6, "2": 0.3})))
     result.to_h["value"]["score"].should eq(1.2)
+  end
+
+  it "treats a refusal as unanswered without applying its minimum" do
+    result = CrystalLLM::Evaluation::Result.new(name: :correct, value: CrystalLLM::Refusal.new, minimum: 0.8)
+
+    result.value.should be_a(CrystalLLM::Refusal)
+    result.status.should eq("unassessed")
+    result.passed?.should be_false
   end
 
   it "does not reinterpret a choice confidence as quality" do

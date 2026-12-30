@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm_spec.rb @ ruby_llm 2.2.3, with the module-level
+# ported from spec/ruby_llm_spec.rb @ ruby_llm 2.3.0, with the module-level
 # entry points of lib/ruby_llm.rb that the Chat stage enables (`chat`,
 # `context`, `count_tokens`, `providers`); `render_prompt` and `workflow`
 # are in spec/prompt_spec.cr and spec/workflow_spec.cr.

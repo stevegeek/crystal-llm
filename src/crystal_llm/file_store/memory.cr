@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/file_store/memory.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/file_store/memory.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class FileStore
     # Keeps files in memory, for as long as the chat lives. It is the store
@@ -42,7 +42,13 @@ module CrystalLLM
         file = StoredFile.new(path: path, byte_size: content.bytesize,
           content_type: content_type || FileStore.content_type_for(path, content),
           digest: FileStore.digest(content), updated_at: Time.utc)
-        with_lock { @lock.synchronize { @files[path] = {file, content} } }
+        with_lock do
+          @lock.synchronize do
+            refuse_write_over_folder(path) if holds_folder?(path)
+
+            @files[path] = {file, content}
+          end
+        end
         file
       end
 
@@ -71,6 +77,14 @@ module CrystalLLM
             paths.compact_map { |key| @files.delete(key).try(&.[0]) }.sort_by!(&.path)
           end
         end
+      end
+
+      private def folder?(path : String) : Bool
+        @lock.synchronize { holds_folder?(path) }
+      end
+
+      private def holds_folder?(path : String) : Bool
+        @files.each_key.any? { |key| key != path && FileStore.inside?(key, path) }
       end
     end
   end

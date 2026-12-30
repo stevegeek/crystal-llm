@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/ocr.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/ocr.rb @ ruby_llm 2.3.0
 module CrystalLLM
   # An OCR is the text a document AI model extracted from a file.
   # `CrystalLLM.ocr` returns one. Each page carries the extracted markdown

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/transport/usage_middleware.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/transport/usage_middleware.rb @ ruby_llm 2.3.0
 module CrystalLLM
   module Transport
     # Sits inside the retry middleware so every transport attempt produces

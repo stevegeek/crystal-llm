@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/evaluation/rspec.rb and lib/ruby_llm/evaluation/minitest.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/evaluation/rspec.rb and lib/ruby_llm/evaluation/minitest.rb @ ruby_llm 2.3.0
 #
 # Adds evaluations to a Crystal spec suite. Not required by
 # `crystal_llm.cr`; require it from a spec file or the spec helper, after

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/transport/connection_reuse_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/transport/connection_reuse_spec.rb @ ruby_llm 2.3.0.
 # What ruby_llm shares is the Faraday connection; here it is the
 # `Connection::Client`. The cases about Faraday adapters and frozen Faraday
 # objects have no counterpart.
@@ -27,6 +27,17 @@ describe CrystalLLM::Transport::Connection do
       tenant_b.spec_transport_api_key = "tenant-b"
 
       client_for(tenant_b).should be(client_for(tenant_a))
+    end
+
+    it "shares it between configurations that only differ in settings a request reads" do
+      shared = client_for(TransportSpec.config)
+      gateway = TransportSpec.config
+      gateway.request_headers = {"X-Gateway-Key" => "changed"}
+      budgeted = TransportSpec.config
+      budgeted.context_budget = {per_request: 0.5}
+
+      client_for(gateway).should be(shared)
+      client_for(budgeted).should be(shared)
     end
 
     it "builds a separate client for each setting the connection depends on" do

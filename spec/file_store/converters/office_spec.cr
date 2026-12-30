@@ -1,9 +1,11 @@
-# ported from spec/ruby_llm/file_store/converters/office_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/file_store/converters/office_spec.rb @ ruby_llm 2.3.0
 # Where ruby_llm stubs MAX_SIZE, the spec lowers `Office.max_size`.
 # Not ported: "never raises out of FileStore#text, whatever goes wrong
 # inside it", which stubs `Zip.new` to raise. "reads unclosed tags in linear
 # time" runs without Ruby's `Regexp.timeout`, which has no counterpart: the
-# scanner uses no regular expression across tags.
+# scanner uses no regular expression across tags. ruby_llm stubs an inflater
+# that never reports the end of its stream; the spec writes a stream that has
+# none (`flushed: true`).
 
 require "../../spec_helper"
 require "compress/deflate"
@@ -18,11 +20,11 @@ module OfficeSpec
   # are in a Zip64 extra field, the way streaming zip writers do; *declared*
   # overrides the uncompressed size that field gives.
   def zip_of(parts : Hash(String, String), zip64 : Bool = false, zip64_directory : Bool = false,
-             declared : Int64? = nil) : Bytes
+             declared : Int64? = nil, flushed : Bool = false) : Bytes
     body = IO::Memory.new
     central = IO::Memory.new
     parts.each do |name, xml|
-      data = deflate(xml.to_slice)
+      data = flushed ? flush_only(xml.to_slice) : deflate(xml.to_slice)
       crc = Digest::CRC32.checksum(xml.to_slice)
       central_entry(central, name, xml.to_slice, data, body.size.to_i64, crc, zip64 ? (declared || xml.bytesize.to_i64) : nil)
       body << "PK\x03\x04"
@@ -41,6 +43,15 @@ module OfficeSpec
   def deflate(bytes : Bytes) : Bytes
     io = IO::Memory.new
     Compress::Deflate::Writer.open(io) { |writer| writer.write(bytes) }
+    io.to_slice
+  end
+
+  # Deflates *bytes* without the block that ends the stream.
+  private def flush_only(bytes : Bytes) : Bytes
+    io = IO::Memory.new
+    writer = Compress::Deflate::Writer.new(io)
+    writer.write(bytes)
+    writer.flush
     io.to_slice
   end
 
@@ -121,9 +132,10 @@ module OfficeSpec
       CrystalLLM::Attachment.new(IO::Memory.new(bytes), filename: filename), config: CrystalLLM::Configuration.new)
   end
 
-  def docx(body : String, zip64 : Bool = false, zip64_directory : Bool = false, declared : Int64? = nil) : String?
+  def docx(body : String, zip64 : Bool = false, zip64_directory : Bool = false, declared : Int64? = nil,
+           flushed : Bool = false) : String?
     parts = {"word/document.xml" => "<w:document><w:body>#{body}</w:body></w:document>"}
-    text_of(zip_of(parts, zip64: zip64, zip64_directory: zip64_directory, declared: declared), "a.docx")
+    text_of(zip_of(parts, zip64: zip64, zip64_directory: zip64_directory, declared: declared, flushed: flushed), "a.docx")
   end
 
   def with_max_size(size : Int32, &)
@@ -141,15 +153,34 @@ module OfficeSpec
 
   STYLES = <<-XML
     <styleSheet>
-      <numFmts count="3">
+      <numFmts count="18">
         <numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd"/>
         <numFmt numFmtId="165" formatCode="0.00&quot; days&quot;"/>
         <numFmt numFmtId="166" formatCode="[h]:mm:ss"/>
+        <numFmt numFmtId="167" formatCode="yyyy-mm-dd hh:mm:ss"/>
+        <numFmt numFmtId="168" formatCode="hh&quot; yyyy &quot;mm AM/PM"/>
+        <numFmt numFmtId="169" formatCode="mm:ss"/>
+        <numFmt numFmtId="170" formatCode="hh mmm"/>
+        <numFmt numFmtId="171" formatCode="m hh:mm"/>
+        <numFmt numFmtId="172" formatCode="dd hh:mm"/>
+        <numFmt numFmtId="173" formatCode="hh:mm;dd"/>
+        <numFmt numFmtId="174" formatCode="[=0]&quot;&quot;;yyyy"/>
+        <numFmt numFmtId="175" formatCode="[>=1]yyyy-mm-dd;hh:mm"/>
+        <numFmt numFmtId="176" formatCode="0;dd"/>
+        <numFmt numFmtId="177" formatCode="[=1]yyyy-mm-dd;hh:mm"/>
+        <numFmt numFmtId="178" formatCode="[&lt;0.25]yyyy-mm-dd;hh:mm"/>
+        <numFmt numFmtId="179" formatCode="yyyy hh:mm"/>
+        <numFmt numFmtId="180" formatCode="yyyy-mm-dd &quot;[&gt;=1]&quot; hh:mm"/>
+        <numFmt numFmtId="181" formatCode="yyyy-mm-dd \\[=1] hh:mm"/>
       </numFmts>
       <cellStyleXfs count="1"><xf numFmtId="14"/></cellStyleXfs>
-      <cellXfs count="7">
+      <cellXfs count="24">
         <xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="165"/>
-        <xf numFmtId="166"/><xf numFmtId="22"/><xf numFmtId="18"/>
+        <xf numFmtId="166"/><xf numFmtId="22"/><xf numFmtId="18"/><xf numFmtId="46"/>
+        <xf numFmtId="167"/><xf numFmtId="168"/><xf numFmtId="169"/><xf numFmtId="170"/><xf numFmtId="32"/>
+        <xf numFmtId="171"/><xf numFmtId="172"/><xf numFmtId="173"/>
+        <xf numFmtId="174"/><xf numFmtId="175"/><xf numFmtId="176"/><xf numFmtId="177"/><xf numFmtId="178"/>
+        <xf numFmtId="179"/><xf numFmtId="180"/><xf numFmtId="181"/>
       </cellXfs>
     </styleSheet>
     XML
@@ -160,8 +191,23 @@ module OfficeSpec
     text_of(zip_of(files.merge(parts)), "a.xlsx").not_nil!
   end
 
-  def value(serial, style) : String
-    xlsx(%(<c r="A1" s="#{style}"><v>#{serial}</v></c>)).lines.last
+  def value(serial, style, workbook : String = "<workbook/>") : String
+    xlsx(%(<c r="A1" s="#{style}"><v>#{serial}</v></c>), workbook: workbook).lines.last
+  end
+
+  # Cells of the given type and value elements, with two shared strings.
+  def typed(*cells : {String, String}) : String
+    xlsx(cells.map { |(type, value)| %(<c t="#{type}">#{value}</c>) }.join,
+      parts: {"xl/sharedStrings.xml" => "<sst><si><t>Alpha</t></si><si><t>Beta</t></si></sst>"})
+  end
+
+  def text_paragraph(text : String) : String
+    "<w:p><w:r><w:t>#{text}</w:t></w:r></w:p>"
+  end
+
+  # The text of *markup* between two paragraphs.
+  def between(markup : String) : String?
+    docx("#{text_paragraph("first")}#{markup}#{text_paragraph("last")}")
   end
 
   def shape(text : String, placeholder : String? = nil) : String
@@ -286,13 +332,18 @@ describe CrystalLLM::FileStore::Converters::Office do
       OfficeSpec.text_of(bytes, "a.docx").should be_nil
     end
 
+    it "reads a part whose inflater never reports the end of its stream" do
+      OfficeSpec.docx(paragraph, flushed: true).should eq("x")
+      OfficeSpec.docx(paragraph, zip64: true, declared: 10_i64**15, flushed: true).should be_nil
+    end
+
     it "refuses a part that inflates past the size it declares" do
       OfficeSpec.docx(paragraph, zip64: true, declared: 5_i64).should be_nil
     end
   end
 
   it "finds parts through a relationship id under any prefix, in either quote" do
-    sheets = %(<sheet name="B" ns1:id='rId2'/><sheet name="A" ns1:id="rId1"/>)
+    sheets = %(<sheet name\t= "B > C" ns1:id = 'rId2'/><sheet name='A > D' ns1:id="rId1"/>)
     files = {"xl/workbook.xml"            => "<workbook><sheets>#{sheets}</sheets></workbook>",
              "xl/_rels/workbook.xml.rels" => "<Relationships>" \
                                              "<Relationship Id=\"rId1\" Target=\"worksheets/sheet1.xml\"/>" \
@@ -301,7 +352,63 @@ describe CrystalLLM::FileStore::Converters::Office do
              "xl/worksheets/sheet1.xml" => "<worksheet><sheetData/></worksheet>",
              "xl/worksheets/sheet2.xml" => "<worksheet><sheetData/></worksheet>"}
 
-    OfficeSpec.text_of(OfficeSpec.zip_of(files), "a.xlsx").should eq("## B\n\n## A")
+    OfficeSpec.text_of(OfficeSpec.zip_of(files), "a.xlsx").should eq("## B > C\n\n## A > D")
+  end
+
+  it "keeps every sheet when only some names hold a greater-than sign" do
+    sheets = %(<sheet name="Plain" r:id="rId1"/><sheet name="B > C" r:id="rId2"/>) +
+             %(<sheet name='5" > 4"' r:id="rId3"/>)
+    ids = (1..3).map { |id| %(<Relationship Id="rId#{id}" Target="worksheets/sheet#{id}.xml"/>) }.join
+    files = {"xl/workbook.xml"            => "<workbook><sheets>#{sheets}</sheets></workbook>",
+             "xl/_rels/workbook.xml.rels" => "<Relationships>#{ids}</Relationships>"}
+    (1..3).each do |id|
+      row = "<row><c><v>#{id}</v></c></row>"
+      files["xl/worksheets/sheet#{id}.xml"] = "<worksheet><sheetData>#{row}</sheetData></worksheet>"
+    end
+
+    OfficeSpec.text_of(OfficeSpec.zip_of(files), "a.xlsx").should eq(%(## Plain\n1\n\n## B > C\n2\n\n## 5" > 4"\n3))
+  end
+
+  describe "comments, CDATA, and processing instructions" do
+    it "leaves out commented markup" do
+      OfficeSpec.docx("<w:p><!-- <w:r><w:t>ghost</w:t></w:r> --><w:r><w:t>x</w:t></w:r></w:p>").should eq("x")
+      OfficeSpec.docx(OfficeSpec.text_paragraph("a<!-- a comment longer than its marker -->b")).should eq("ab")
+      OfficeSpec.between("<!-- a > b <c don't -->").should eq("first\nlast")
+      OfficeSpec.between("<!--><w:p><w:t>ghost</w:t></w:p>-->").should eq("first\nlast")
+    end
+
+    it "leaves out processing instructions" do
+      OfficeSpec.between("<?x <w:p><w:t>it's</w:t></w:p>?>").should eq("first\nlast")
+      OfficeSpec.between("<?x a=\"1>2\" <b don't ?>").should eq("first\nlast")
+      OfficeSpec.between(%(<?x a="1>2" <w:p><w:t>ghost</w:t></w:p>?>)).should eq("first\nlast")
+      OfficeSpec.docx("<w:p><?w:t x?>ghost<w:t>x</w:t></w:p>").should eq("x")
+    end
+
+    it "reads CDATA as it is written" do
+      OfficeSpec.docx(OfficeSpec.text_paragraph("<![CDATA[R&D &amp; <b> > don't]]>")).should eq("R&D &amp; <b> > don't")
+      OfficeSpec.docx(OfficeSpec.text_paragraph("a<![CDATA[]]>b<![CDATA[é]>]]>c")).should eq("abé]>c")
+    end
+
+    it "yields CDATA the way it yields other text" do
+      yielded = [] of {String, String?, String?}
+      OfficeSpec::Office::Markup.scan("<a>x<![CDATA[&]]></a>") { |kind, name, content| yielded << {kind.to_s, name, content}; nil }
+
+      yielded.should eq([{"Open", "a", "a"}, {"Text", nil, "x"}, {"Text", nil, "&amp;"}, {"Close", "a", nil}])
+    end
+
+    it "reads CDATA only where text counts" do
+      OfficeSpec.between("<![CDATA[between]]>").should eq("first\nlast")
+      OfficeSpec.between("<w:sectPr><w:t><![CDATA[skipped]]></w:t></w:sectPr>").should eq("first\nlast")
+      OfficeSpec.docx("<w:p><w:t><![CDATA[a]]></w:t><w:tabs><![CDATA[b]]></w:tabs></w:p>").should eq("a")
+      OfficeSpec.docx("<w:p><w:t>a<w:tabs><![CDATA[b]]></w:tabs>c</w:t></w:p>").should eq("ac")
+    end
+
+    it "leaves commented cells out of a sheet" do
+      cells = %(<c><v>1</v></c><!-- <c><v>9</v></c> --><c t="str"><v><![CDATA[a < b]]></v></c>)
+      files = {"xl/worksheets/sheet1.xml" => "<worksheet><sheetData><row>#{cells}</row></sheetData></worksheet>"}
+
+      OfficeSpec.text_of(OfficeSpec.zip_of(files), "a.xlsx").should eq("## Sheet 1\n1\ta < b")
+    end
   end
 
   describe "entry names with backslashes" do
@@ -351,6 +458,30 @@ describe CrystalLLM::FileStore::Converters::Office do
       log.should_not contain("Could not read an Office file")
     end
 
+    it "keeps the paragraphs before markup that never ends" do
+      ["<w:p name=\"", "<w:p name='", "<!-- ", "<![CDATA[", "<?x "].each do |unfinished|
+        OfficeSpec.docx("<w:p><w:t>first</w:t></w:p>#{unfinished}><w:p><w:t>second</w:t></w:p>").should eq("first")
+      end
+    end
+
+    it "keeps the text right before markup that never ends" do
+      sheet = %(<worksheet><sheetData><row><c t="s"><v>0</v></c></row></sheetData></worksheet>)
+
+      ["<b", "<b name=\">", "<!-- >", "<![CDATA[>", "<?x >"].each do |unfinished|
+        strings = "<sst><si><t>kept#{unfinished}</t></si></sst>"
+        files = {"xl/sharedStrings.xml" => strings, "xl/worksheets/sheet1.xml" => sheet}
+
+        OfficeSpec.text_of(OfficeSpec.zip_of(files), "a.xlsx").should eq("## Sheet 1\nkept")
+      end
+    end
+
+    it "reads unclosed quotes in linear time" do
+      log = capture_log do
+        OfficeSpec.docx("<w:p><w:t>first</w:t></w:p><a #{%("" '' ) * 500_000}").should eq("first")
+      end
+      log.should_not contain("Could not read an Office file")
+    end
+
     it "reads unclosed tags in linear time" do
       log = capture_log do
         OfficeSpec.docx("<w:p><w:r><w:t>first</w:t></w:r></w:p>#{"<w:p>" * 1_000_000}").should eq("first")
@@ -380,11 +511,23 @@ describe CrystalLLM::FileStore::Converters::Office do
       OfficeSpec.value(46_112, 0).should eq("46112")
       OfficeSpec.value(46_112, 3).should eq("46112")
       OfficeSpec.value(1.5, 4).should eq("1.5")
+      OfficeSpec.value(1.5, 7).should eq("1.5")
+    end
+
+    it "reads the last date Excel can hold" do
+      OfficeSpec.value(2_958_465, 1).should eq("9999-12-31")
+      OfficeSpec.value(2_958_466, 1).should eq("2958466")
+    end
+
+    it "reads dates from formats whose date is in a later section" do
+      OfficeSpec.value(46_112, 16).should eq("2026-03-31")
+      OfficeSpec.value(46_112, 18).should eq("2026-03-31")
     end
 
     it "reads times and dates with times" do
       OfficeSpec.value(46_112.5, 5).should eq("2026-03-31 12:00:00")
       OfficeSpec.value(0.5, 6).should eq("12:00:00")
+      OfficeSpec.value(0.5, 5).should eq("12:00:00")
     end
 
     it "keeps Excel's fictitious 1900-02-29 and the days around it" do
@@ -404,8 +547,56 @@ describe CrystalLLM::FileStore::Converters::Office do
       text.lines.last.should eq("2026-03-31")
     end
 
+    describe "with a 1904 date system" do
+      workbook = %(<workbook><workbookPr date1904="1"/></workbook>)
+
+      it "keeps the epoch date in fractional calendar cells" do
+        [5, 8, 11, 13, 14, 21].each do |style|
+          OfficeSpec.value(0.5, style, workbook: workbook).should eq("1904-01-01 12:00:00")
+        end
+      end
+
+      it "renders fractional clock cells as times" do
+        [6, 9, 10, 12, 15].each { |style| OfficeSpec.value(0.5, style, workbook: workbook).should eq("12:00:00") }
+      end
+
+      it "keeps the epoch date when a literal looks like a condition" do
+        [22, 23].each { |style| OfficeSpec.value(0.5, style, workbook: workbook).should eq("1904-01-01 12:00:00") }
+      end
+
+      it "leaves the first day a time when a condition picks the section" do
+        [17, 19, 20].each { |style| OfficeSpec.value(0.5, style, workbook: workbook).should eq("12:00:00") }
+        OfficeSpec.value(1.5, 17, workbook: workbook).should eq("1904-01-02 12:00:00")
+      end
+
+      it "keeps the converter conventions for midnight and dates after the epoch" do
+        OfficeSpec.value(0, 8, workbook: workbook).should eq("1904-01-01")
+        OfficeSpec.value(1.5, 8, workbook: workbook).should eq("1904-01-02 12:00:00")
+      end
+    end
+
     it "reads booleans as TRUE and FALSE" do
       OfficeSpec.xlsx(%(<c r="A1" t="b"><v>1</v></c><c r="B1" t="b"><v>0</v></c>)).lines.last.should eq("TRUE\tFALSE")
+    end
+
+    describe "typed cells" do
+      it "keeps empty ones blank, in their columns" do
+        OfficeSpec.typed({"s", "<v></v>"}, {"b", "<v/>"}, {"s", ""}, {"s", "<v>1</v>"}).lines.last.should eq("\t\t\tBeta")
+      end
+
+      it "drops a row of empty ones" do
+        OfficeSpec.typed({"s", "<v></v>"}, {"b", "<v/>"}).should eq("## Sheet 1")
+      end
+
+      it "leaves a reference to no string blank" do
+        OfficeSpec.typed({"s", "<v>-1</v>"}, {"s", "<v>oops</v>"}, {"s", "<v>\n</v>"}, {"s", "<v>2</v>"}, {"s", "<v>0</v>"})
+          .lines.last.should eq("\t\t\t\tAlpha")
+      end
+
+      it "reads an index however it is padded" do
+        OfficeSpec.typed({"s", "<v>1</v>"}, {"s", "<v>01</v>"}, {"s", "<v> 1 </v>"}, {"s", "<v>1.0</v>"})
+          .lines.last.should eq("Beta\tBeta\tBeta\tBeta")
+      end
     end
 
     it "drops a blank row" do
@@ -422,11 +613,32 @@ describe CrystalLLM::FileStore::Converters::Office do
       OfficeSpec.xlsx(%(<c r="XFD1"><v>1</v></c>)).lines.last.size.should eq(16_384)
     end
 
+    it "keeps a row on one line whatever its cells hold" do
+      strings = "<sst><si><t>12 Main St\nSpring\tfield</t></si></sst>"
+      cells = %(<c r="A1" t="s"><v>0</v></c><c r="B1"><v>42</v></c>)
+
+      OfficeSpec.xlsx(cells, parts: {"xl/sharedStrings.xml" => strings}).lines.last.should eq("12 Main St Spring field\t42")
+    end
+
     it "leaves out phonetic hints and formulas" do
       strings = "<sst><si><t>東京</t><rPh sb=\"0\" eb=\"2\"><t>トウキョウ</t></rPh></si></sst>"
       cells = %(<c r="A1" t="s"><v>0</v></c><c r="B1"><f>1+1</f><v>2</v></c>)
 
       OfficeSpec.xlsx(cells, parts: {"xl/sharedStrings.xml" => strings}).lines.last.should eq("東京\t2")
+    end
+
+    it "counts an empty shared string, however it is written" do
+      cells = (0..4).map { |index| %(<c t="s"><v>#{index}</v></c>) }.join
+      strings = "<sst><si/><si><t>A</t></si><si></si><si><t/></si><si><r><t>B</t></r></si></sst>"
+
+      OfficeSpec.xlsx(cells, parts: {"xl/sharedStrings.xml" => strings}).lines.last.should eq("\tA\t\t\tB")
+    end
+
+    it "reads shared strings without the whitespace around their text" do
+      cells = %(<c t="s"><v>0</v></c><c t="s"><v>1</v></c>)
+      strings = "<sst>\n<t>stray</t>\n<si>\n<t/>\n<t>A</t>\n</si>\n<si><t> B </t>\n</si></sst>"
+
+      OfficeSpec.xlsx(cells, parts: {"xl/sharedStrings.xml" => strings}).lines.last.should eq("A\t B ")
     end
   end
 
@@ -477,7 +689,7 @@ describe CrystalLLM::FileStore::Converters::Office do
       it "reads a paragraph's own outline level first" do
         styles = OfficeSpec.paragraph_style("H1", OfficeSpec.named("heading 1"), OfficeSpec.outline(0))
 
-        OfficeSpec.word(OfficeSpec.paragraph("A", %(<w:outlineLvl w:val="2"/>)) +
+        OfficeSpec.word(OfficeSpec.paragraph("A", %(<w:outlineLvl w:val =\n"2"/>)) +
                         OfficeSpec.paragraph("B", "#{OfficeSpec.style("H1")}<w:outlineLvl w:val=\"9\"/>"), styles: styles)
           .should eq("### A\nB")
       end
@@ -635,6 +847,10 @@ describe CrystalLLM::FileStore::Converters::Office do
       paragraph = "<w:p>#{OfficeSpec.run("<w:t>Name</w:t><w:tab/><w:t>Value</w:t><w:br/><w:t>Next</w:t>")}</w:p>"
 
       OfficeSpec.docx(paragraph).should eq("Name\tValue\nNext")
+    end
+
+    it "reads non-breaking hyphens" do
+      OfficeSpec.docx("<w:p>#{OfficeSpec.run("<w:t>555</w:t><w:noBreakHyphen/><w:t>1234</w:t>")}</w:p>").should eq("555-1234")
     end
 
     it "leaves out the tab stops a paragraph defines" do

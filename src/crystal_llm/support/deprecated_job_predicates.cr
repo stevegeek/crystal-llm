@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/support/deprecated_job_predicates.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/support/deprecated_job_predicates.rb @ ruby_llm 2.3.0
 module CrystalLLM
   module Support
     # The 1.x predicates of job-like results, kept through CrystalLLM 2.x.

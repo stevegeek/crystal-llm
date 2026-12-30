@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/transport/release_request.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/transport/release_request.rb @ ruby_llm 2.3.0
 module CrystalLLM
   module Transport
     # Sits outside everything on a connection without retries, so an error

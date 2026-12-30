@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/evaluation/evidence.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/evaluation/evidence.rb @ ruby_llm 2.3.0
 require "base64"
 require "big"
 require "json"
@@ -138,7 +138,7 @@ module CrystalLLM
       # The primary output of *result*: the last assistant answer of a
       # conversation, the content of a Message, otherwise the result itself.
       def self.primary_output(conversation : Chat, messages : Array(Message), result) : String?
-        messages.reverse.find { |message| message.role == "assistant" }.try(&.content)
+        answer(messages)
       end
 
       # :ditto:
@@ -149,6 +149,24 @@ module CrystalLLM
       # :ditto:
       def self.primary_output(conversation, messages : Array(Message), result)
         result
+      end
+
+      # The answer *messages* end with: the result a tool halted the last turn
+      # with, otherwise the last assistant message that is no compaction.
+      def self.answer(messages : Array(Message)) : String?
+        messages = messages.reject(&.compaction?)
+        message = halted_result(messages) || messages.reverse.find { |candidate| candidate.role == "assistant" }
+        message.try(&.content)
+      end
+
+      private def self.halted_result(messages : Array(Message)) : Message?
+        calls = messages.reverse.find(&.tool_call?).try(&.tool_calls.try(&.keys)) || [] of String
+        return unless (calls - messages.compact_map(&.tool_call_id)).empty?
+
+        messages.reverse_each do |message|
+          return unless message.tool_result?
+          return message if message.halted?
+        end
       end
 
       # What `primary_output` returns for *result*, for `typeof`: it reads
@@ -325,9 +343,8 @@ module CrystalLLM
       end
 
       private def conversation_data(chat : Chat, parents : Array(UInt64)) : JSON::Any
-        answer = chat.messages.reverse.find { |message| message.role == "assistant" }.try(&.content)
         JSON::Any.new({
-          "output"            => JSON::Any.new(answer),
+          "output"            => JSON::Any.new(Evidence.answer(chat.messages)),
           "messages"          => serialize(chat.messages, parents),
           "complete"          => JSON::Any.new(chat.complete?),
           "waiting"           => JSON::Any.new(chat.waiting?),

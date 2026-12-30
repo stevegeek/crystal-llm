@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/batch.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/batch.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -29,7 +29,8 @@ module CrystalLLM
   #   `Batch.new(description, provider: ...)` reads one.
   # - One collected answer (`Provider#batch_results`) is a `Batch::Result`,
   #   ruby_llm's `[index, result, failure_status, billed]` Array, and
-  #   `billed` a `Batch::Billed`, its `{tokens:, model:}` Hash.
+  #   `billed` a `Batch::Billed`, its `{tokens:, model:, operation:,
+  #   category:}` Hash.
   # - The persistence adapter is a `Batch::Store`, a record that stands for
   #   a chat includes `Batch::ChatRecord`, and a store's delivery hook is a
   #   `Batch::Delivery` Proc.
@@ -41,7 +42,7 @@ module CrystalLLM
     AWAITING_ROLES = %w[user tool]
 
     # The usage a request that failed was still billed.
-    record Billed, tokens : Tokens, model : String?
+    record Billed, tokens : Tokens, model : String?, operation : String = "chat", category : String = "text_tokens"
 
     # One answered request of a batch: the *index* it was submitted at, the
     # Message or Embedding (nil when the request failed), "failed" or
@@ -123,6 +124,9 @@ module CrystalLLM
     @request_count : Int32?
     @messages : Array(Answer)? = nil
     @deferred = false
+    @handing_off = false
+    @reported = Set(Int32).new
+    @recorded = Set(Int32).new
 
     # Submits chats or embedding requests to their shared provider as a
     # batch and returns a new Batch. Accepts a single Chat or an array.
@@ -248,7 +252,21 @@ module CrystalLLM
         )
       end
 
-      normalized
+      reject_code_tools(normalized)
+    end
+
+    private def self.reject_code_tools(chats : Array(Chat)) : Array(Chat)
+      return chats if chats.none? { |chat| code_tools?(chat) || chat.program_waiting? }
+
+      raise ArgumentError.new("A batch cannot return each result to code that calls a chat's tools while it waits")
+    end
+
+    private def self.code_tools?(chat : Chat) : Bool
+      options = chat.code_execution.as?(CodeExecution::Options)
+      return false unless options.responds_to?(:native?) && options.responds_to?(:tools) && options.native?
+
+      tools = options.tools
+      tools.is_a?(Array) ? !tools.empty? : tools == true
     end
 
     private def self.awaiting_model?(chat : Chat) : Bool
@@ -428,6 +446,7 @@ module CrystalLLM
 
       results.each do |entry|
         index = entry.index
+        entry = validate_embedding_result(entry)
         result = entry.result
         if result.is_a?(Message)
           result = Chat::ToolCallIds.new(namespace: [@provider.slug, id, index]).assign(result)
@@ -435,7 +454,7 @@ module CrystalLLM
         slots[index] = result
         deliver(index, result, entry.failure_status)
         if billed = entry.billed
-          deliver_failed_usage(index, tokens: billed.tokens, model: billed.model)
+          deliver_failed_usage(index, billed)
         end
       end
 
@@ -502,21 +521,42 @@ module CrystalLLM
         owner: chat.try(&.owner))
       return if settled?(index, !chat.nil?) || (chat && already_in_chat?(chat, message))
 
-      delivered = exclusively(index) do
+      delivered = hand_off_message(index, chat, message, entry)
+      delivered ? (@delivered[index] = true) : (@deferred = true)
+    end
+
+    private def hand_off_message(index : Int32, chat : Chat?, message : Message,
+                                 entry : Accounting::Usage::Entry?) : Bool
+      appended = false
+      exclusively(index) do
         @delivered[index] = true
-        report_batch_usage(entry, chat: chat) if entry
-        chat.try(&.add_completion(message, record_usage: true))
+        report_batch_usage(entry, chat: chat) if entry && !@reported.includes?(index)
+        @reported << index if chat
+        record_usage = !@recorded.includes?(index)
+        @recorded << index if chat
+        chat.try(&.add_completion(message, record_usage: record_usage) { appended = true })
         nil
       end
-      delivered ? (@delivered[index] = true) : (@deferred = true)
+    rescue error
+      release(index, appended: appended == true)
+      raise error
+    end
+
+    # A callback can collect this very batch before it raises, and a
+    # rolled-back delivery takes its usage with it.
+    private def release(index : Int32, *, appended : Bool) : Nil
+      @messages = nil
+      @delivered.delete(index) if @delivery || !appended
+      @recorded.delete(index) if @delivery
     end
 
     # A slot CrystalLLM could not parse still cost what the provider
     # reported.
-    private def deliver_failed_usage(index : Int32, *, tokens : Tokens, model : String?) : Nil
+    private def deliver_failed_usage(index : Int32, billed : Billed) : Nil
       chat = chats.try(&.[index]?)
-      entry = failed_usage_entry(tokens, model, chat)
-      return if entry.nil? || settled?(index, !chat.nil?)
+      owner = chat || requests.try(&.[index]?)
+      entry = failed_usage_entry(billed, chat, model: owner.try(&.model))
+      return if entry.nil? || settled?(index, !owner.nil?)
 
       delivered = exclusively(index, failed: true) do
         report_batch_usage(entry, chat: chat)
@@ -526,19 +566,56 @@ module CrystalLLM
       delivered ? (@delivered[index] = true) : (@deferred = true)
     end
 
+    private def validate_embedding_result(entry : Result) : Result
+      embedding = entry.result
+      request = requests.try(&.[entry.index]?)
+      return entry unless embedding.is_a?(Embedding) && request
+      return entry if matching_embedding_count?(embedding.raw_vectors, request.text)
+
+      CrystalLLM.logger.warn { "Batch request #{entry.index} failed: embedding count did not match staged input" }
+      Result.new(index: entry.index, failure_status: "failed", billed: failed_embedding_usage(embedding))
+    end
+
+    private def matching_embedding_count?(vectors : Embedding::RawVector | Array(Embedding::RawVector),
+                                          text : String | Array(String)) : Bool
+      return numbers?(vectors) unless text.is_a?(Array)
+
+      vectors.is_a?(Array(Embedding::RawVector)) && vectors.size == text.size && vectors.all? { |vector| numbers?(vector) }
+    end
+
+    private def numbers?(vector : Embedding::RawVector | Array(Embedding::RawVector)) : Bool
+      (vector.is_a?(Array(Float64)) || vector.is_a?(Array(Int64))) && !vector.empty?
+    end
+
+    private def failed_embedding_usage(embedding : Embedding) : Billed?
+      tokens = embedding.tokens
+      return if tokens.to_h.empty?
+
+      Billed.new(tokens: tokens, model: embedding.model, operation: "embedding", category: "embeddings")
+    end
+
     private def settled?(index : Int32, owned : Bool) : Bool
       @delivered[index]? == true || !(owned || complete?)
     end
 
     # A store may run this in its own turn, returning false when it could
-    # not, so the next poll delivers the result.
+    # not, so the next poll delivers the result. A callback that polls the
+    # batch during a handoff delivers nothing: a failed handoff can undo
+    # only its own slot.
     private def exclusively(index : Int32, *, failed : Bool = false, &deliver : -> Nil) : Bool
-      if delivery = @delivery
-        return delivery.call(index, failed, deliver)
-      end
+      return false if @handing_off
 
-      deliver.call
-      true
+      begin
+        @handing_off = true
+        if delivery = @delivery
+          return delivery.call(index, failed, deliver)
+        end
+
+        deliver.call
+        true
+      ensure
+        @handing_off = false
+      end
     end
 
     private def attach_batch_usage(result : Message | Embedding, *, operation : String, model : Model?,
@@ -555,13 +632,14 @@ module CrystalLLM
       entry
     end
 
-    private def failed_usage_entry(tokens : Tokens, model_id : String?, chat : Chat?) : Accounting::Usage::Entry?
-      model = chat.try(&.model) || model_id.try { |id| result_model(id) }
+    private def failed_usage_entry(billed : Billed, chat : Chat?, *, model : Model?) : Accounting::Usage::Entry?
+      model_id = billed.model
+      model ||= model_id.try { |id| result_model(id) }
       model_id ||= model.try(&.id)
       return unless model_id
 
-      batch_usage_entry(operation: "chat", model_id: model_id, model: model, status: "failed", tokens: tokens,
-        category: "text_tokens", owner: chat.try(&.owner))
+      batch_usage_entry(operation: billed.operation, model_id: model_id, model: model, status: "failed",
+        tokens: billed.tokens, category: billed.category, owner: chat.try(&.owner))
     end
 
     private def batch_usage_entry(*, operation : String, model_id : String?, model : Model?, status : String,

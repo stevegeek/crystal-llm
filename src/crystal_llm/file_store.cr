@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/file_store.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/file_store.rb @ ruby_llm 2.3.0
 require "digest/sha256"
 
 module CrystalLLM
@@ -44,6 +44,8 @@ module CrystalLLM
   # - Content is a String holding the bytes as they are (a binary String in
   #   Ruby), or an IO to write from.
   # - `[]?` is `[]` under Crystal's name for a lookup that may find nothing.
+  # - The converted text a store keeps is a String, which nothing can change,
+  #   so it is handed out as it is (ruby_llm dups it).
   class FileStore
     include Enumerable(StoredFile)
 
@@ -63,6 +65,7 @@ module CrystalLLM
     private UNSAFE_CHARACTERS = /[\x00-\x1f\x7f\\:*?"<>|]/
     private DIGEST_CHUNK      = 1024 * 1024
     private SNIFF_BYTES       = 4096
+    private MAX_NAME_BYTES    =  255
 
     # Returns *name* as a path inside a store: relative, with forward
     # slashes, and with a leading `./` or `/` and repeated slashes removed.
@@ -378,20 +381,22 @@ module CrystalLLM
       content = attachment.content.to_s
       digest = FileStore.digest(content)
       name = FileStore.filename(attachment.filename)
-      extension = File.extname(name)
-      base = name.rchop(extension)
-      number = 1
-      loop do
-        path = number == 1 ? name : "#{base}-#{number}#{extension}"
-        number += 1
-        existing = self[path]
-        return existing if existing && same_content?(existing, content, digest)
-        next if existing || folder?(path)
+      existing, path = locate_attachment(attachment, name, content, digest)
+      return existing if existing
 
-        file = write_attachment(path, attachment, content)
+      written = nil.as(StoredFile?)
+      prepare_attachment(path, attachment, content) do |prepared|
+        with_lock do
+          existing, path = locate_attachment(attachment, name, content, digest)
+          written = write_attachment(path, prepared, content) unless existing
+        end
+        nil
+      end
+      if file = written
         yield file
         return file
       end
+      existing.not_nil!
     end
 
     private def folder?(path : String) : Bool
@@ -406,8 +411,46 @@ module CrystalLLM
       raise ArgumentError.new("#{path} is a file: delete it with delete")
     end
 
+    private def refuse_write_over_folder(path : String) : NoReturn
+      raise ArgumentError.new("#{path} is a folder, not a file")
+    end
+
+    # Yields the attachment to write, before the store is locked. A store
+    # that must upload the content first does it here.
+    private def prepare_attachment(path : String, attachment : Attachment, content : String, & : Attachment -> Nil) : Nil
+      yield attachment
+    end
+
     private def write_attachment(path : String, attachment : Attachment, content : String) : StoredFile
       write(path, content, content_type: attachment.mime_type)
+    end
+
+    # Returns the file that already holds *content*, or nil, and the path it
+    # has or a new file would take.
+    private def locate_attachment(attachment : Attachment, name : String, content : String,
+                                  digest : String) : {StoredFile?, String}
+      extension = File.extname(name)
+      extension = "" if extension.bytesize > MAX_NAME_BYTES // 2
+      base = name.rchop(extension)
+      number = 1
+      loop do
+        path = shortened(base, number == 1 ? extension : "-#{number}#{extension}")
+        number += 1
+        existing = self[path]
+        return {existing, path} if existing && reuse?(existing, attachment, content, digest)
+        return {nil, path} unless existing || folder?(path)
+      end
+    end
+
+    private def reuse?(file : StoredFile, attachment : Attachment, content : String, digest : String) : Bool
+      same_content?(file, content, digest)
+    end
+
+    private def shortened(base : String, ending : String) : String
+      room = MAX_NAME_BYTES - ending.bytesize
+      return "#{base}#{ending}" if base.bytesize <= room
+
+      "#{base.byte_slice(0, room).scrub("")}#{ending}"
     end
 
     private def same_content?(file : StoredFile, content : String, digest : String) : Bool

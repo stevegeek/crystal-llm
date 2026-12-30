@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/open_telemetry_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/open_telemetry_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm stubs `provider.complete` on an OpenAI chat; these examples use
 # the scripted provider of `spec/support/chat_helpers.cr` ("scripted", model
@@ -150,6 +150,7 @@ describe CrystalLLM::OpenTelemetry do
       "gen_ai.usage.reasoning.output_tokens" => 1_i64,
     }.each { |key, value| chat_span.attributes[key]?.should eq(value) }
     %w[private gen_ai.system conversation.id].each { |text| chat_span.attributes.to_s.should_not contain(text) }
+    chat_span.attributes.has_key?("gen_ai.response.time_to_first_chunk").should be_false
     chat_span.status.should eq(OTel::Status::Unset)
   end
 
@@ -365,6 +366,7 @@ describe CrystalLLM::OpenTelemetry do
     seen.should eq([chunk])
     sole.attributes["gen_ai.request.stream"].should be_true
     sole.attributes["gen_ai.usage.output_tokens"].should eq(5)
+    sole.attributes["gen_ai.response.time_to_first_chunk"]?.should be_a(Float64)
   end
 
   it "finishes failed spans and restores context without exporting exception messages" do
