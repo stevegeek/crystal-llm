@@ -5197,4 +5197,12 @@ module CrystalLLM
       pending_questions.select(&.approval?).compact_map(&.tool_call.try(&.name)).uniq
     end
   end
+
+  # A subclass nothing uses. A union names a class differently once the
+  # class has a subclass, so when an application's (or a spec's) subclass
+  # was the first, `Instrumentation::Payload` could already be resolved, and
+  # Crystal 1.21 then rejected the program ("instance variable '@entries' of
+  # Hash(...) must be ..."). With one declared here, the union never changes.
+  private class SubclassedChat < Chat
+  end
 end
