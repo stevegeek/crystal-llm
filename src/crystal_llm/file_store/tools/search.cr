@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/file_store/tools/search.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/file_store/tools/search.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class FileStore
     module Tools
@@ -154,7 +154,11 @@ module CrystalLLM
           private def search(path : String, lines : Array(String)) : Bool?
             matched = [] of Int32
             lines.each_with_index do |line, index|
-              return stop(:time) if late?
+              if late?
+                stop(:time)
+                return show_matches(path, lines, matched, index)
+              end
+              line = lines[index] = line.sub("\r\n", "\n") if line.ends_with?("\r\n")
               next unless @pattern.matches?(line)
               return show([path]) if @files_only
 
@@ -163,9 +167,10 @@ module CrystalLLM
             show_matches(path, lines, matched)
           end
 
-          private def show_matches(path : String, lines : Array(String), matched : Array(Int32)) : Bool
+          private def show_matches(path : String, lines : Array(String), matched : Array(Int32),
+                                   scanned : Int32 = lines.size) : Bool
             hits = matched.to_set
-            windows(matched, lines.size).each_with_index.all? do |(first, last), index|
+            windows(matched, scanned).each_with_index.all? do |(first, last), index|
               (index.zero? || @context.zero? || show(["--"], match: false)) &&
                 (first..last).all? do |number|
                   mark = hits.includes?(number) ? ':' : '-'

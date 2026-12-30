@@ -1,4 +1,9 @@
-# ported from spec/ruby_llm/batch_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/batch_spec.rb and
+# spec/ruby_llm/batch_helpers_spec.rb @ ruby_llm 2.3.0
+# The live examples are those of the per-provider batch specs. Of the
+# embeddings that do not match their request, one that mixes numbers and
+# vectors cannot be built (`Embedding::RawVector`). Refusing a chat whose
+# tools code calls is in the code execution specs, as upstream.
 
 require "./spec_helper"
 require "./support/fake_operations"
@@ -123,6 +128,15 @@ private def vector(index : Int32, values : Array(Float64) = [0.1, 0.2], *, input
                                                               usage: {input: input}}}}
 end
 
+private def array_vector(index : Int32, vectors : Array(Array(Float64)), *, input : Int32? = nil)
+  {custom_id: index.to_s, response: {status_code: 200, body: {model: "ops-1", vectors: vectors, array: true,
+                                                              usage: {input: input}}}}
+end
+
+private def staged(*texts : String | Array(String)) : Array(CrystalLLM::EmbeddingRequest)
+  texts.to_a.map { |text| CrystalLLM.embed_later(text, model: "ops-1", provider: :fakeops) }
+end
+
 private def failed(index : Int32, message : String = "boom", status : String? = nil)
   {custom_id: index.to_s, status: status, response: {status_code: 500, body: {error: {message: message}}}}
 end
@@ -211,6 +225,17 @@ describe CrystalLLM::Batch do
         expect_raises(ArgumentError, "A batch takes one set of credentials per submission") do
           CrystalLLM.batch([first, second])
         end
+      end
+
+      it "rejects contexts that only differ in request headers" do
+        FakeOps.configure
+        chats = %w[gw-a gw-b].map do |key|
+          config = CrystalLLM.config.dup
+          config.request_headers = {"X-Gateway-Key" => key}
+          chat(provider: FakeOps::Provider.new(config))
+        end
+
+        expect_raises(ArgumentError, /one set of credentials/) { CrystalLLM.batch(chats) }
       end
 
       it "accepts separate configurations with the same credentials" do
@@ -497,6 +522,63 @@ describe CrystalLLM::Batch do
       end
     end
 
+    it "retries an answer that a before_message callback prevented from being appended" do
+      FakeOps.with_server(results(answer(0))) do |_requests|
+        recorder = FakeOps.record
+        staged = chat
+        batch = picked_up(chats: [staged])
+        attempts = 0
+        staged.before_message do
+          if (attempts += 1) == 1
+            batch.messages
+            raise "try again"
+          end
+        end
+
+        expect_raises(Exception, "try again") { batch.messages }
+        staged.complete?.should be_false
+        2.times { batch.messages }
+
+        staged.messages.map(&.content).should eq(%w[Hi Hello])
+        staged.complete?.should be_true
+        staged.usage_entries.size.should eq(1)
+        FakeOps.usage(recorder).size.should eq(1)
+      end
+    end
+
+    it "keeps the batch usage when the chat gets its answer another way after a failed handoff" do
+      FakeOps.with_server(results(answer(0))) do |_requests|
+        staged = chat
+        batch = picked_up(chats: [staged])
+        attempts = 0
+        staged.before_message { raise "try again" if (attempts += 1) == 1 }
+
+        expect_raises(Exception, "try again") { batch.messages }
+        staged.add_message(role: :assistant, content: "Recovered")
+        batch.messages
+
+        staged.messages.map(&.content).should eq(%w[Hi Recovered])
+        staged.usage_entries.size.should eq(1)
+      end
+    end
+
+    it "keeps an appended answer when after_message stages another turn and raises" do
+      FakeOps.with_server(results(answer(0))) do |_requests|
+        staged = chat
+        batch = picked_up(chats: [staged])
+        staged.after_message do
+          staged.add_message(role: :user, content: "Next")
+          raise "appended"
+        end
+
+        expect_raises(Exception, "appended") { batch.messages }
+        batch.messages
+
+        staged.messages.map(&.content).should eq(%w[Hi Hello Next])
+        staged.usage_entries.size.should eq(1)
+      end
+    end
+
     it "records successful responses at batch prices" do
       FakeOps.with_server(results(answer(0, input: 1_000_000, output: 1_000_000))) do |_requests|
         recorder = FakeOps.record
@@ -765,6 +847,73 @@ describe CrystalLLM::Batch do
           .should eq([{"embedding", "ops-1", "succeeded"}])
       end
     end
+
+    it "fails a short array embedding, preserves valid neighbors, and records billed usage once" do
+      FakeOps.with_server(results(array_vector(0, [[0.1], [0.2]], input: 5), vector(1, [0.3, 0.4], input: 3))) do |_requests|
+        FakeOps.register_models("ops-1")
+        ledger = [] of CrystalLLM::Accounting::Usage::Entry
+        CrystalLLM::Accounting::Usage.ledger = BatchSpecLedger.new(ledger)
+        requests = staged(%w[Ruby Python JavaScript], "Rails")
+        batch = picked_up(completed: false, requests: requests)
+
+        log = capture_log { 2.times { batch.results } }
+
+        valid = batch.results.last.as(CrystalLLM::Embedding)
+        batch.results.first.should be_nil
+        valid.vector.should eq([0.3, 0.4])
+        batch.statuses.should eq(%w[failed succeeded])
+        requests.first.result.should be_nil
+        requests.last.result.not_nil!.vector.should eq([0.3, 0.4])
+        log.should contain("Batch request 0 failed: embedding count did not match staged input")
+        # 0.5 USD per million, halved for the batch.
+        ledger.map { |entry| {entry.status, entry.operation, entry.provider, entry.model, entry.tokens.input} }
+          .should eq([{"failed", "embedding", "fakeops", "ops-1", 5}, {"succeeded", "embedding", "fakeops", "ops-1", 3}])
+        ledger.first.cost.total.not_nil!.should be_close(5 * 0.25 / 1_000_000, 1e-15)
+      end
+    end
+
+    it "rejects excess, empty, non-array, and misshaped embedding vectors" do
+      lines = results(array_vector(0, [[0.1], [0.2], [0.3]]), vector(1, [0.1, 0.2], input: 0), vector(2, [] of Float64, input: 0),
+        array_vector(3, [[0.1], [0.2]]), array_vector(4, [[] of Float64, [] of Float64]))
+      FakeOps.with_server(lines) do |_requests|
+        recorder = FakeOps.record
+        requests = staged(%w[Ruby Python], %w[Ruby Python], "Ruby", "Ruby", %w[Ruby Python])
+        batch = picked_up(requests: requests)
+
+        batch.results.should eq(Array.new(5, nil))
+        batch.statuses.should eq(Array.new(5, "failed"))
+        requests.map(&.result).should eq(Array.new(5, nil))
+        FakeOps.usage(recorder).all? { |usage| usage["tokens"].as(CrystalLLM::Tokens).input == 0 }.should be_true
+      end
+    end
+
+    it "accepts matching array, single-element array, and scalar embeddings" do
+      lines = results(array_vector(0, [[0.1, 0.2], [0.3, 0.4]], input: 4), array_vector(1, [[0.5, 0.6]], input: 2),
+        vector(2, [0.7, 0.8], input: 2))
+      FakeOps.with_server(lines) do |_requests|
+        requests = staged(%w[Ruby Python], ["Ruby"], "Ruby")
+        batch = picked_up(requests: requests)
+
+        batch.results.map(&.as(CrystalLLM::Embedding).raw_vectors)
+          .should eq([[[0.1, 0.2], [0.3, 0.4]], [[0.5, 0.6]], [0.7, 0.8]])
+        batch.statuses.should eq(%w[succeeded succeeded succeeded])
+        requests.map(&.result).should eq(batch.results)
+      end
+    end
+
+    it "checks results against the texts as staged, not as later changed" do
+      FakeOps.with_server(results(array_vector(0, [[0.1], [0.2]]))) do |_requests|
+        texts = %w[Ruby Python]
+        requests = staged(texts)
+        batch = picked_up(requests: requests)
+
+        texts << "JavaScript"
+
+        requests.first.text.should eq(%w[Ruby Python])
+        batch.results.size.should eq(1)
+        batch.statuses.should eq(%w[succeeded])
+      end
+    end
   end
 
   describe "delivery" do
@@ -810,6 +959,19 @@ describe CrystalLLM::Batch do
 
         FakeOps.usage(recorder).size.should eq(1)
         staged.first.result.should_not be_nil
+      end
+    end
+
+    it "records usage once when saving the answer fails" do
+      FakeOps.with_server(results(answer(0))) do |_requests|
+        recorder = FakeOps.record
+        staged = chat
+        staged.before_message { raise CrystalLLM::Error.new("database down") }
+        batch = picked_up(completed: false, chats: [staged])
+
+        2.times { expect_raises(CrystalLLM::Error, "database down") { batch.messages } }
+
+        FakeOps.usage(recorder).size.should eq(1)
       end
     end
 
@@ -888,6 +1050,31 @@ describe CrystalLLM::Batch do
 
         assistant_count(staged).should eq(1)
         requests.size.should eq(2)
+      end
+    end
+
+    it "leaves other chats to the outer poll when a callback polls during a handoff" do
+      FakeOps.with_server(results(answer(0), answer(1))) do |_requests|
+        open = [] of Int32
+        nested = [] of Int32
+        delivery = ->(index : Int32, _failed : Bool, deliver : Proc(Nil)) do
+          nested << index unless open.empty?
+          open << index
+          begin
+            deliver.call
+            true
+          ensure
+            open.delete(index)
+          end
+        end
+        chats = [chat, chat]
+        batch = picked_up(chats: chats, delivery: delivery)
+        chats.first.after_message { batch.messages }
+
+        batch.messages
+
+        nested.should be_empty
+        chats.map { |staged| assistant_count(staged) }.should eq([1, 1])
       end
     end
 

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/workflow_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/workflow_spec.rb @ ruby_llm 2.3.0.
 #
 # Crystal fibers do not inherit fiber storage, so the examples of child
 # fibers and threads carry it across with `Support::FiberStorage`, as the

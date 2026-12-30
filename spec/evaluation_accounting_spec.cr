@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/evaluation_accounting_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/evaluation_accounting_spec.rb @ ruby_llm 2.3.0
 #
 # The task and the reviewer both use "fake-1" on one FakeLLM server (see
 # `EvalSpec.with_reviewer_server`): a task chat reports 9 input and 2

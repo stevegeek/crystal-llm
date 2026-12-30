@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/file_store/converters.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/file_store/converters.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class FileStore
     # Converters turn files into text the model can read and search. A

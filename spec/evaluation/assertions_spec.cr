@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/evaluation/assertions_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/evaluation/assertions_spec.rb @ ruby_llm 2.3.0
 #
 # Not ported: "explains how to install Minitest when assertions run without
 # it". The assertions are CrystalLLM's own, so there is no gem to install.

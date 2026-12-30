@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/evaluation/result.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/evaluation/result.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -12,14 +12,14 @@ module CrystalLLM
       include Support::Inspectable
 
       # What a criterion's value can be: a verdict (true, false, or nil when
-      # the evaluator abstained) or a native decision.
-      alias Value = Bool | Probability | Score | Choice | Nil
+      # the evaluator abstained), a native decision, or a refusal to make one.
+      alias Value = Bool | Probability | Score | Choice | Refusal | Nil
 
       # Returns the criterion name.
       getter name : String
 
-      # Returns a boolean, Probability, Score, or Choice without discarding
-      # its distribution.
+      # Returns a boolean, Probability, Score, Choice, or Refusal without
+      # discarding its distribution.
       getter value : Value
 
       # Returns the evaluator's explanation, when available.
@@ -40,7 +40,7 @@ module CrystalLLM
       # :nodoc:
       def initialize(*, name : String | Symbol, value : Value = nil, @reason : String? = nil, minimum : Number? = nil,
                      @error : Exception? = nil, @model : String? = nil, @evidence : JSON::Any? = nil)
-        if !minimum.nil? && !value.is_a?(Probability) && !value.is_a?(Score)
+        if !minimum.nil? && !value.is_a?(Probability | Score | Refusal)
           raise ArgumentError.new("Minimum applies only to a probability or score")
         end
 
@@ -74,7 +74,7 @@ module CrystalLLM
       # Returns "passed", "failed", "measured", "unassessed", or "error".
       def status : String
         return "error" if error
-        return "unassessed" if value.nil?
+        return "unassessed" if value.nil? || value.is_a?(Refusal)
 
         decision = self.decision
         return "measured" if decision.nil?

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/evaluation_integration_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/evaluation_integration_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm runs RSpec, Minitest, and its rake task in child Ruby processes.
 # Here the spec integration (`crystal_llm/evaluation/spec`, which stands for

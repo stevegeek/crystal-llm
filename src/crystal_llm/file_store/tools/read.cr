@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/file_store/tools/read.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/file_store/tools/read.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class FileStore
     module Tools
@@ -44,6 +44,17 @@ module CrystalLLM
             "required"             => %w[path],
             "additionalProperties" => false,
           })
+        end
+
+        # Returns whether *path* names a folder of the store rather than a
+        # file, for a native editor whose view command takes either.
+        #
+        # :nodoc:
+        def folder?(path : String) : Bool
+          folder = path_for(path)
+          store[folder].nil? && !store.list(folder).empty?
+        rescue ToolError | ArgumentError
+          false
         end
 
         def execute(path : String, offset : Int64? = nil, limit : Int64? = nil, unit : String? = nil)
@@ -97,7 +108,11 @@ module CrystalLLM
         private def characters(file : StoredFile, text : String, offset : Int64?, limit : Int64?) : String
           start = Math.max(offset || 0_i64, 0_i64)
           count = limit && limit > 0 ? Math.min(limit, Read.max_characters.to_i64) : Read.max_characters.to_i64
-          part = start <= text.size ? text[start.to_i, Math.min(count, text.size.to_i64).to_i] : ""
+          if start > text.size
+            raise ToolError.new("#{file.path} has #{text.size} characters; offset #{start} is past the end.")
+          end
+
+          part = text[start.to_i, count.to_i]
           finish = start + part.size
           more = "[#{text.size - finish} more characters. Continue with offset #{finish}.]" if finish < text.size
           [header(file, "characters #{start}-#{finish} of #{text.size}"), part, more].compact.join("\n")

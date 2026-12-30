@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/support/utils.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/support/utils.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -9,6 +9,8 @@ module CrystalLLM
     # hash keys or its runtime constant lookup, which have no Crystal
     # counterpart (wire data is `Hash(String, JSON::Any)` throughout):
     # `deep_stringify_keys`, `deep_symbolize_keys`, and `safe_constantize`.
+    # For the same reason `deep_merge` does not match a String key with a
+    # Symbol one (`matching_key`).
     #
     # :nodoc:
     module Utils

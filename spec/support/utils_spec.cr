@@ -1,4 +1,7 @@
-# ported from spec/ruby_llm/support/utils_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/support/utils_spec.rb @ ruby_llm 2.3.0
+#
+# Not ported: ".deep_merge with String and Symbol keys", as payload keys are
+# all Strings.
 
 require "../spec_helper"
 

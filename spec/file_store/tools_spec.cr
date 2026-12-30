@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/file_store/tools_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/file_store/tools_spec.rb @ ruby_llm 2.3.0
 # The chat is on the fake provider; no request is sent. Where ruby_llm stubs
 # a constant, the spec lowers the tool's `class_property` of that name; where
 # it stubs a method of the chat's store, the chat gets a store subclass that
@@ -6,6 +6,9 @@
 # and an error result is the `JSON::Any` `{"error" => ...}`. "refuses an
 # empty query and a regular expression that runs too long" searches a line
 # that runs PCRE2 into its match limit where ruby_llm stubs a timeout. The
+# "shows the lines it scanned in the file when time runs out" runs a
+# `Search::Run` subclass whose clock runs out. The examples for JRuby's
+# IOError are not ported. The
 # fixture `ruby.mp3` is a few bytes named `song.mp3`: only its name matters.
 
 require "../spec_helper"
@@ -92,6 +95,15 @@ module FileToolsSpec
 
     def with_lock(&)
       @directory.with_lock { yield }
+    end
+  end
+
+  # A search whose time runs out after its first line.
+  class LateRun < CrystalLLM::FileStore::Tools::Search::Run
+    @lines_seen = 0
+
+    private def late? : Bool
+      (@lines_seen += 1) > 1
     end
   end
 
@@ -202,6 +214,16 @@ describe CrystalLLM::FileStore::Tools do
       F.files(chat).write("log.txt", text)
 
       F.text(F.call(chat, "read_file", path: "log.txt")).lines.first.should eq("log.txt, lines 1-30 of 30:")
+    end
+
+    it "accepts the character offset at EOF and rejects offsets past it" do
+      chat = F.chat
+      F.files(chat).write("short.txt", "猫犬")
+
+      F.call(chat, "read_file", path: "short.txt", unit: "characters", offset: 2)
+        .should eq("short.txt, characters 2-2 of 2:\n")
+      F.call(chat, "read_file", path: "short.txt", unit: "characters", offset: 3)
+        .should eq(F.error_result("short.txt has 2 characters; offset 3 is past the end."))
     end
 
     it "reads by characters" do
@@ -351,6 +373,14 @@ describe CrystalLLM::FileStore::Tools do
       F.call(chat, "search_files", query: "ORCHID (").should eq("No lines match ORCHID (.\n[Not searched, no text: logo.png]")
     end
 
+    it "matches end anchors on CRLF lines without dropping trailing spaces" do
+      chat = F.chat
+      F.files(chat).write("win.md", "Alpha\r\nBeta\r\nAlpha \r\n")
+
+      F.call(chat, "search_files", path: "win.md", query: "^al.ha$", context: 1).should eq("win.md:1: Alpha\nwin.md-2- Beta")
+      F.call(chat, "search_files", path: "win.md", query: "^beta$", files_only: true).should eq("win.md")
+    end
+
     it "searches one file or folder" do
       chat = F.chat
       seed.call(chat)
@@ -393,6 +423,16 @@ describe CrystalLLM::FileStore::Tools do
 
         F.call(chat, "write_file", path: "reports", content: "oops").should eq(F.error_result("reports is a folder, not a file"))
         F.files(chat).read("reports/q3.md").should eq("x")
+      end
+    end
+
+    it "answers write_file with the reason when the path is inside a file, and keeps the file" do
+      FileStoreSpec.with_tempdir("crystal_llm-store") do |root|
+        chat = F.chat(CrystalLLM::FileStore::Directory.new(root))
+        F.files(chat).write("notes", "kept")
+
+        F.call(chat, "write_file", path: "notes/a/todo.md", content: "x").should eq(F.error_result("notes is a file, not a folder"))
+        F.files(chat).read("notes").should eq("kept")
       end
     end
 
@@ -462,6 +502,28 @@ describe CrystalLLM::FileStore::Tools do
       F.files(chat).read("plan.md").should eq("one two\nfour two")
     end
 
+    it "matches lines read from a CRLF file, and keeps its line endings" do
+      chat = F.chat
+      F.files(chat).write("plan.md", "one\r\ntwo\r\nthree\r\n")
+      F.call(chat, "read_file", path: "plan.md")
+
+      F.call(chat, "edit_file", path: "plan.md", old_text: "one\ntwo", new_text: "1\n2\n2b")
+        .should eq("Replaced 1 occurrence in plan.md.")
+      F.call(chat, "edit_file", path: "plan.md", old_text: "2b\r\nthree", new_text: "3\r\n4")
+        .should eq("Replaced 1 occurrence in plan.md.")
+      F.files(chat).read("plan.md").should eq("1\r\n2\r\n3\r\n4\r\n")
+    end
+
+    it "leaves the line endings of a mixed file alone" do
+      chat = F.chat
+      F.files(chat).write("plan.md", "one\r\ntwo\nthree\n")
+      F.call(chat, "read_file", path: "plan.md")
+
+      F.call(chat, "edit_file", path: "plan.md", old_text: "two\nthree", new_text: "2\n3")
+
+      F.files(chat).read("plan.md").should eq("one\r\n2\n3\n")
+    end
+
     it "refuses a span that is missing or not unique, unless replacing all" do
       chat = F.chat
       F.files(chat).write("plan.md", "two \\1 two")
@@ -482,6 +544,78 @@ describe CrystalLLM::FileStore::Tools do
 
       F.error(F.call(chat, "edit_file", path: "logo.png", old_text: "PNG", new_text: "x")).not_nil!.should contain("not a text file")
       F.error(F.call(chat, "edit_file", path: "missing.md", old_text: "a", new_text: "b")).not_nil!.should contain("There is no file")
+    end
+  end
+
+  describe "edit_file with insert_line" do
+    seeded = -> do
+      chat = F.chat
+      F.files(chat).write("plan.md", "one\ntwo")
+      F.call(chat, "read_file", path: "plan.md")
+      chat
+    end
+
+    it "inserts text after a line, ending lines where the file needs them" do
+      chat = seeded.call
+      F.call(chat, "edit_file", path: "plan.md", insert_line: 1, new_text: "one and a half")
+        .should eq("Inserted the text after line 1 of plan.md.")
+      F.call(chat, "edit_file", path: "plan.md", insert_line: 3, new_text: "three")
+        .should eq("Inserted the text after line 3 of plan.md.")
+      F.files(chat).read("plan.md").should eq("one\none and a half\ntwo\nthree")
+    end
+
+    it "refuses a line outside the file" do
+      F.call(seeded.call, "edit_file", path: "plan.md", insert_line: 3, new_text: "x")
+        .should eq(F.error_result("insert_line must be between 0 and 2, the lines in plan.md."))
+    end
+
+    it "takes the path in any form the store accepts" do
+      F.call(seeded.call, "edit_file", path: "./plan.md", insert_line: 0, new_text: "zero")
+        .should eq("Inserted the text after line 0 of plan.md.")
+    end
+
+    it "keeps the line endings of a CRLF file" do
+      chat = F.chat
+      F.files(chat).write("crlf.md", "one\r\ntwo\r\n")
+      F.call(chat, "read_file", path: "crlf.md")
+
+      F.call(chat, "edit_file", path: "crlf.md", insert_line: 1, new_text: "middle\n")
+
+      F.files(chat).read("crlf.md").should eq("one\r\nmiddle\r\ntwo\r\n")
+    end
+
+    it "asks for the text to insert" do
+      F.call(seeded.call, "edit_file", path: "plan.md", insert_line: 0)
+        .should eq(F.error_result("Pass new_text, the text to insert."))
+    end
+  end
+
+  # Crystal-only: ruby_llm covers these through its native patch tool.
+  describe "edit_file with whole_lines" do
+    edit = ->(chat : CrystalLLM::Chat, old_text : String, new_text : String, end_of_file : Bool) do
+      F.call(chat, "edit_file", path: "plan.md", edits: [
+        {"old_text" => old_text, "new_text" => new_text, "whole_lines" => true, "end_of_file" => end_of_file},
+      ])
+    end
+
+    it "matches only complete lines, and keeps their endings" do
+      chat = F.chat
+      F.files(chat).write("plan.md", "one two\ntwo\nthree")
+      F.call(chat, "read_file", path: "plan.md")
+
+      edit.call(chat, "two\n", "2\n", false).should eq("Replaced 1 occurrence in plan.md.")
+      F.files(chat).read("plan.md").should eq("one two\n2\nthree")
+      edit.call(chat, "2\n", "", false).should eq("Replaced 1 occurrence in plan.md.")
+      F.files(chat).read("plan.md").should eq("one two\nthree")
+    end
+
+    it "matches the last lines with end_of_file" do
+      chat = F.chat
+      F.files(chat).write("plan.md", "end\nmiddle\nend\n")
+      F.call(chat, "read_file", path: "plan.md")
+
+      edit.call(chat, "end\n", "END\n", true).should eq("Replaced 1 occurrence in plan.md.")
+      F.files(chat).read("plan.md").should eq("end\nmiddle\nEND\n")
     end
   end
 
@@ -617,6 +751,24 @@ describe CrystalLLM::FileStore::Tools do
         .should eq(F.error_result("Pass old_text and new_text, or edits, not both."))
       F.call(chat, "edit_file", edits: edits.call([edit.call("one", "uno", nil, nil)]))
         .should eq(F.error_result("Edit 1 has no path. Pass path, or a path in each edit."))
+    end
+
+    it "tells the model when an edit is not an object" do
+      chat = seeded.call
+
+      F.call(chat, "edit_file", path: "a.md",
+        edits: [JSON.parse(%({"old_text": "one", "new_text": "uno"})), JSON::Any.new("two to dos")])
+        .should eq(F.error_result("Edit 2 is not an object. Pass each edit as an object with old_text and new_text."))
+    end
+
+    it "tells the model when edits is not an array, or is empty" do
+      chat = seeded.call
+
+      F.call(chat, "edit_file", path: "a.md", edits: %([{"old_text":"one","new_text":"uno"}]))
+        .should eq(F.error_result("edits must be an array of objects."))
+      F.call(chat, "edit_file", path: "a.md", edits: {"old_text" => "one", "new_text" => "uno"})
+        .should eq(F.error_result("edits must be an array of objects."))
+      F.call(chat, "edit_file", path: "a.md", edits: [] of JSON::Any).should eq(F.error_result("edits is empty."))
     end
   end
 
@@ -762,6 +914,13 @@ describe CrystalLLM::FileStore::Tools do
       end
     end
 
+    it "shows the lines it scanned in the file when time runs out" do
+      file = CrystalLLM::FileStore::Memory.new.write("notes/b.md", "orchid\nmore orchid")
+
+      F::LateRun.new(/orchid/i, context: 1, files_only: false).call([file]) { "orchid\nmore orchid" }.report("orchid")
+        .should eq("notes/b.md:1: orchid\n[The search took too long and stopped. Narrow it with path or glob.]")
+    end
+
     it "stops a search that runs too long" do
       CrystalLLM::FileStore::Tools::Search.max_seconds = 0
       begin
@@ -827,6 +986,16 @@ describe CrystalLLM::FileStore::Tools do
   end
 
   describe "on a folder store" do
+    it "tells a folder from a file and from a path the store refuses" do
+      FileStoreSpec.with_tempdir do |root|
+        chat = F.global_chat.with_file_store(CrystalLLM::FileStore::Directory.new(root))
+        F.files(chat).write("src/a.cr", "one\n")
+        tool = chat.tools["read_file"].as(CrystalLLM::FileStore::Tools::Read)
+
+        %w[src src/a.cr .env src/.env].map { |path| tool.folder?(path) }.should eq([true, false, false, false])
+      end
+    end
+
     it "shows the current version and marks only those bytes as read" do
       FileStoreSpec.with_tempdir do |root|
         chat = F.global_chat.with_file_store(CrystalLLM::FileStore::Directory.new(root))

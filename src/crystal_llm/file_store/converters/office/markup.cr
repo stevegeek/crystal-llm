@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/file_store/converters/office/markup.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/file_store/converters/office/markup.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class FileStore
     module Converters
@@ -25,16 +25,20 @@ module CrystalLLM
           private ENTITIES        = {"amp" => "&", "lt" => "<", "gt" => ">", "quot" => "\"", "apos" => "'"}
           private ENTITY          = /&(?:#(\d+)|#x([[:xdigit:]]+)|(amp|lt|gt|quot|apos));/
           private NAME            = /\A(?:[^\s:\/]+:)?([^\s\/]+)/
-          private RELATIONSHIP_ID = /\s[\w.-]+:id=(?:"([^"]*)"|'([^']*)')/
+          private RELATIONSHIP_ID = /\s[\w.-]+:id[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|'([^']*)')/
           private ATTRIBUTES      = Hash(String, Regex).new do |patterns, name|
-            patterns[name] = /\s#{Regex.escape(name)}=(?:"([^"]*)"|'([^']*)')/
+            patterns[name] = /\s#{Regex.escape(name)}[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|'([^']*)')/
           end
           private PREFIXED = Hash(String, Regex).new do |patterns, name|
-            patterns[name] = /\s(?:[\w.-]+:)?#{Regex.escape(name)}=(?:"([^"]*)"|'([^']*)')/
+            patterns[name] = /\s(?:[\w.-]+:)?#{Regex.escape(name)}[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|'([^']*)')/
           end
           private SLASH    = 47_u8
           private QUESTION = 63_u8
           private BANG     = 33_u8
+          private GREATER  = 62_u8
+          private QUOTES   = {34_u8, 39_u8}
+          private COMMENT  = "<!--"
+          private CDATA    = "<![CDATA["
 
           # Yields `Kind::Open`, `Kind::Empty`, or `Kind::Close` with each
           # tag's name and its source, and `Kind::Text` with nil and the
@@ -106,26 +110,74 @@ module CrystalLLM
 
           def run : Nil
             while start = @xml.byte_index('<'.ord, @position)
-              finish = @xml.byte_index('>'.ord, start)
-              break unless finish
-
               if start > @position && !@skipping
                 @block.call(Kind::Text, nil, @xml.byte_slice(@position, start - @position))
               end
+              finish = end_of(start)
+              break unless finish
+
               @position = finish + 1
               tag(start, finish)
             end
           end
 
+          private def end_of(start : Int32) : Int32?
+            case @xml.byte_at?(start + 1)
+            when QUESTION then ending("?>", start)
+            when BANG     then declaration_end(start)
+            else               tag_end(start)
+            end
+          end
+
+          private def declaration_end(start : Int32) : Int32?
+            return ending("-->", start + COMMENT.bytesize) if at?(COMMENT, start)
+
+            at?(CDATA, start) ? ending("]]>", start + CDATA.bytesize) : @xml.byte_index('>'.ord, start)
+          end
+
+          private def tag_end(start : Int32) : Int32?
+            position = start + 1
+            while byte = @xml.byte_at?(position)
+              return position if byte == GREATER
+
+              if QUOTES.includes?(byte)
+                closing = @xml.byte_index(byte, position + 1)
+                return unless closing
+
+                position = closing
+              end
+              position += 1
+            end
+          end
+
+          private def ending(delimiter : String, position : Int32) : Int32?
+            found = @xml.byte_index(delimiter, position)
+            found + delimiter.bytesize - 1 if found
+          end
+
+          private def at?(markup : String, position : Int32) : Bool
+            position + markup.bytesize <= @xml.bytesize &&
+              @xml.to_slice[position, markup.bytesize] == markup.to_slice
+          end
+
           private def tag(start : Int32, finish : Int32) : Nil
             first = @xml.byte_at?(start + 1)
-            return if first == QUESTION || first == BANG
+            return if first == QUESTION
+            return cdata(start, finish) if first == BANG
 
             if first == SLASH
               closing(name_of(@xml.byte_slice(start + 2, finish - start - 2)))
             else
               opening(@xml.byte_slice(start + 1, finish - start - 1))
             end
+          end
+
+          # Readers unescape the text they are given, and CDATA has no entities.
+          private def cdata(start : Int32, finish : Int32) : Nil
+            return if @skipping || !at?(CDATA, start)
+
+            from = start + CDATA.bytesize
+            @block.call(Kind::Text, nil, @xml.byte_slice(from, finish - from - 2).gsub("&", "&amp;"))
           end
 
           private def opening(source : String) : Nil

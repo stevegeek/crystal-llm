@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/file_store/tools/write.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/file_store/tools/write.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class FileStore
     module Tools
@@ -31,9 +31,17 @@ module CrystalLLM
         def execute(path : String, content : String)
           guarded_write do |write|
             target = path_for(path)
-            file = changing(target) { write.call(target, content) }
+            file = changing(target) do
+              refuse_inside_file(target)
+              write.call(target, content)
+            end
             "Wrote #{file.path} (#{file.human_size})."
           end
+        end
+
+        private def refuse_inside_file(path : String) : Nil
+          parent = Path.posix(path).parents.map(&.to_s).reject(".").find { |folder| store[folder] }
+          raise ToolError.new("#{parent} is a file, not a folder") if parent
         end
       end
     end

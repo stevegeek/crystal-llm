@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/file_store/converters/office/workbook.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/file_store/converters/office/workbook.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class FileStore
     module Converters
@@ -10,14 +10,22 @@ module CrystalLLM
         #
         # :nodoc:
         class Workbook
-          private MAX_COLUMN            =    16_384
-          private MAX_SERIAL            = 2_958_465
-          private SECONDS_A_DAY         =    86_400
-          private BUILT_IN_DATE_FORMATS = (14..22).to_a + (27..36).to_a + (45..47).to_a + (50..58).to_a
-          private TRUTHY                = %w[1 true on]
+          # What a cell's number format shows of a date.
+          private enum DateKind
+            Calendar
+            Clock
+          end
+
+          private MAX_COLUMN                =    16_384
+          private MAX_SERIAL                = 2_958_465
+          private SECONDS_A_DAY             =    86_400
+          private BUILT_IN_CALENDAR_FORMATS = (14..17).to_a + [22] + (27..31).to_a + [36, 50, 51, 54, 57, 58]
+          private BUILT_IN_CLOCK_FORMATS    = (18..21).to_a + (32..35).to_a + [45, 47, 52, 53, 55, 56]
+          private NON_TOKENS                = /"[^"]*"|\\.|_.|\*.|\[[^\]]*\]/
+          private TRUTHY                    = %w[1 true on]
 
           @strings = [] of String
-          @date_styles = [] of Bool
+          @date_styles = [] of DateKind?
           @date1904 = false
           @size = 0
           @lines = [] of String
@@ -42,14 +50,10 @@ module CrystalLLM
             strings = [] of String
             capturing = false
             Markup.scan(@zip["xl/sharedStrings.xml"]?, skip: %w[rPh]) do |kind, name, content|
-              case kind
-              when .open?
-                strings << "" if name == "si"
-                capturing = true if name == "t"
-              when .close?
-                capturing = false if name == "t"
-              when .text?
-                strings[-1] += Markup.unescape(content) if capturing && !strings.empty?
+              case name
+              when "si" then strings << "" unless kind.close?
+              when "t"  then capturing = kind.open?
+              when nil  then strings[-1] += Markup.unescape(content) if capturing && !strings.empty?
               end
             end
             strings
@@ -96,7 +100,7 @@ module CrystalLLM
           private def add_row(lines : Array(String), row : Array(String)) : Nil
             return if row.all?(&.empty?)
 
-            line = row.join("\t")
+            line = row.join("\t") { |cell| cell.tr("\t\r\n", "   ") }
             @size += line.bytesize
             raise Zip::Error.new("workbook too large") if @size > Office.max_size
 
@@ -119,23 +123,30 @@ module CrystalLLM
           end
 
           private def render(tag : String, value : String) : String
+            return "" if value.empty?
+
             case Markup.attribute(tag, "t")
-            when "s"      then Workbook.ruby_at(@strings, Workbook.ruby_to_i(value)) || ""
+            when "s"      then shared_string(value)
             when "b"      then value == "1" ? "TRUE" : "FALSE"
             when nil, "n" then number(tag, Markup.unescape(value))
             else               Markup.unescape(value)
             end
           end
 
-          private def number(tag : String, value : String) : String
-            style = Markup.attribute(tag, "s")
-            return value unless style && Workbook.ruby_at(@date_styles, Workbook.ruby_to_i(style))
-
-            serial = value.to_f?
-            serial && serial >= 0 && serial <= MAX_SERIAL ? date(serial) || value : value
+          private def shared_string(value : String) : String
+            value.matches?(/\A\s*\d/) ? @strings[Workbook.ruby_to_i(value)]? || "" : ""
           end
 
-          private def date(serial : Float64) : String?
+          private def number(tag : String, value : String) : String
+            style = Markup.attribute(tag, "s")
+            kind = Workbook.ruby_at(@date_styles, Workbook.ruby_to_i(style)) if style
+            return value unless kind
+
+            serial = value.to_f?
+            serial && serial >= 0 && serial <= MAX_SERIAL ? date(serial, kind) || value : value
+          end
+
+          private def date(serial : Float64, kind : DateKind) : String?
             day = serial.floor.to_i64
             seconds = ((serial - day) * SECONDS_A_DAY).round(:ties_away).to_i64
             if seconds == SECONDS_A_DAY
@@ -143,7 +154,7 @@ module CrystalLLM
               seconds = 0_i64
             end
             time = "%02d:%02d:%02d" % {seconds // 3600, seconds % 3600 // 60, seconds % 60}
-            return time if day.zero? && seconds.positive?
+            return time if day.zero? && seconds.positive? && (!@date1904 || kind.clock?)
 
             calendar = calendar_day(day)
             return unless calendar
@@ -161,9 +172,9 @@ module CrystalLLM
             Workbook.iso_date(Workbook.days_from_civil(1899, 12, day < 60 ? 31 : 30) + day)
           end
 
-          private def date_styles : Array(Bool)
+          private def date_styles : Array(DateKind?)
             formats = {} of Int32 => String?
-            styles = [] of Bool
+            styles = [] of DateKind?
             in_cell_formats = false
             Markup.scan(@zip["xl/styles.xml"]?) do |kind, name, tag|
               case name
@@ -173,19 +184,42 @@ module CrystalLLM
                 in_cell_formats = kind.open?
               when "xf"
                 if in_cell_formats && tag
-                  styles << date_format?(Workbook.ruby_to_i(Markup.attribute(tag, "numFmtId")), formats)
+                  styles << date_format(Workbook.ruby_to_i(Markup.attribute(tag, "numFmtId")), formats)
                 end
               end
             end
             styles
           end
 
-          private def date_format?(id : Int32, formats : Hash(Int32, String?)) : Bool
+          private def date_format(id : Int32, formats : Hash(Int32, String?)) : DateKind?
             code = formats[id]?
-            return BUILT_IN_DATE_FORMATS.includes?(id) unless code
-            return false if code.matches?(/\[(?:h+|m+|s+)\]/i)
+            return built_in_date_format(id) unless code
+            return if code.matches?(/\[(?:h+|m+|s+)\]/i)
 
-            code.gsub(/"[^"]*"|\\.|_.|\*.|\[[^\]]*\]/, "").matches?(/[ymdhs]/i)
+            tokens = code.gsub(NON_TOKENS, "")
+            return unless tokens.matches?(/[ymdhs]/i)
+
+            conditional = code.scan(NON_TOKENS).any?(&.[0].matches?(/\A\[[<>=]/))
+            !conditional && calendar?(tokens.partition(';').first) ? DateKind::Calendar : DateKind::Clock
+          end
+
+          private def calendar?(code : String) : Bool
+            code.matches?(/[yd]/i) || calendar_month?(code)
+          end
+
+          private def built_in_date_format(id : Int32) : DateKind?
+            return DateKind::Calendar if BUILT_IN_CALENDAR_FORMATS.includes?(id)
+
+            DateKind::Clock if BUILT_IN_CLOCK_FORMATS.includes?(id)
+          end
+
+          # An `m` is a month unless it follows an hour or comes before
+          # seconds.
+          private def calendar_month?(code : String) : Bool
+            tokens = [""] + code.downcase.scan(/am\/pm|a\/p|m+|[hs]/).map(&.[0]) + [""]
+            tokens.each_cons(3).any? do |(previous, token, following)|
+              token.starts_with?('m') && (token.size > 2 || (previous != "h" && following != "s"))
+            end
           end
 
           private def date1904? : Bool

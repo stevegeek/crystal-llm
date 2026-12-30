@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/files/saving.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/files/saving.rb @ ruby_llm 2.3.0
 module CrystalLLM
   module Files
     # The `#save` every complete downloadable result shares. Includers supply

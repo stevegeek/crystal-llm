@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/evaluation/reviewer.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/evaluation/reviewer.rb @ ruby_llm 2.3.0
 module CrystalLLM
   class Evaluation
     # The built-in Agent that grades criteria when no Judge, decision

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/file_store/converters_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/file_store/converters_spec.rb @ ruby_llm 2.3.0
 # Converters are `Converters::Base` objects or Procs taking an Attachment.
 # Where ruby_llm stubs a constant, the spec lowers `Office.max_size`; where
 # it stubs `RubyLLM.ocr`, the OCR converter calls a scripted OCR provider

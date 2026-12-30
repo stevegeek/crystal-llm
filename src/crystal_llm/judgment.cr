@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/judgment.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/judgment.rb @ ruby_llm 2.3.0
 module CrystalLLM
   # The typed answers to a set of questions, with model identity and
   # accounting. Obtain one through `CrystalLLM.judge` or `Judge.judge`.
@@ -15,6 +15,9 @@ module CrystalLLM
   # a typed reader per question its class body declares, so
   # `Urgency.judge(input).urgent.probability` reads as in ruby_llm.
   #
+  # A question the provider declined to answer has a Refusal as its answer,
+  # which a typed reader cannot return: read it with `#[]` or `#answers`.
+  #
   # Divergences from ruby_llm:
   # - Answer names are Strings, and an answer is the union `Answer`, to be
   #   narrowed with `.as` or `case`, except through a judge class's typed
@@ -24,7 +27,7 @@ module CrystalLLM
   #   does not know the names.
   class Judgment
     # One typed answer.
-    alias Answer = Probability | Choice | Score
+    alias Answer = Probability | Choice | Score | Refusal
 
     include Enumerable({String, Answer})
     include Support::Inspectable

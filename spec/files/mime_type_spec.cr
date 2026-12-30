@@ -1,4 +1,4 @@
-# Crystal-only: Files::MimeType (lib/ruby_llm/files/mime_type.rb @ ruby_llm 2.2.3 has no spec upstream).
+# Crystal-only: Files::MimeType (lib/ruby_llm/files/mime_type.rb @ ruby_llm 2.3.0 has no spec upstream).
 # `for` replaces marcel: stdlib MIME (by filename) + a magic-byte sniffer.
 
 require "../spec_helper"

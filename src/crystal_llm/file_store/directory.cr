@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/file_store/directory.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/file_store/directory.rb @ ruby_llm 2.3.0
 require "file_utils"
 require "random/secure"
 
@@ -14,7 +14,9 @@ module CrystalLLM
     #
     # Files are opened with the POSIX `open(2)` flags ruby_llm uses
     # (`O_NOFOLLOW`, `O_NONBLOCK` to sniff, `O_EXCL` for the temporary file a
-    # write goes through), and the folder is locked with `flock(2)`.
+    # write goes through), and the folder is locked with `flock(2)`. The
+    # checks ruby_llm adds where those flags are missing (Windows) or a
+    # failed rename loses its errno (JRuby) have no counterpart.
     class Directory < FileStore
       private OPEN_FLAGS  = LibC::O_RDONLY | LibC::O_NOFOLLOW | LibC::O_CLOEXEC
       private SNIFF_FLAGS = OPEN_FLAGS | LibC::O_NONBLOCK
@@ -132,7 +134,7 @@ module CrystalLLM
       end
 
       private def write_file(path : String, content : String | IO) : StoredFile
-        raise ArgumentError.new("#{path} is a folder, not a file") if folder?(path)
+        refuse_write_over_folder(path) if folder?(path)
 
         full = full_path(path)
         make_room(full)

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/evaluation_defaults_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/evaluation_defaults_spec.rb @ ruby_llm 2.3.0
 #
 # The default chat model is "fake-1" on the FakeLLM server, which grades
 # every criterion a reviewer's schema requires as passed; decision models
@@ -117,6 +117,18 @@ end
 
 class DefaultsSpecDecisionThreshold < DefaultsSpecDecisionModel
   evaluation :correctness, minimum: 0.8
+end
+
+class DefaultsSpecRefusedJudge < CrystalLLM::Judge
+  model EvalSpec::JUDGE_MODEL, provider: :fakeops
+  probability :correctness, "The answer agrees with the expected output"
+  probability :concise, "The answer is brief"
+end
+
+class DefaultsSpecRefused < DefaultsSpecEcho
+  evaluator DefaultsSpecRefusedJudge
+  evaluation :correctness, minimum: 0.8
+  evaluation :concise, minimum: 0.8
 end
 
 describe CrystalLLM::Evaluation do
@@ -291,6 +303,22 @@ describe CrystalLLM::Evaluation do
         measured.first.evaluations.first.value.should be_a(CrystalLLM::Probability)
         accepted.passed?.should be_true
         FakeOps.body(requests.last)["questions"]["correctness"].should eq("The answer agrees with the expected output")
+      end
+    end
+
+    it "keeps successful evaluations when a thresholded question is refused" do
+      reply = FakeLLM.json({model:   EvalSpec::JUDGE_MODEL,
+                            answers: {correctness: {type: "refusal"}, concise: {type: "probability", probability: 0.95}},
+                            usage:   {input: 80, output: 1}})
+      EvalSpec.with_judge_server(reply) do
+        results = DefaultsSpecRefused.run(dataset: default_cases).first.evaluations
+
+        results.map(&.name).should eq(%w[correctness concise])
+        results.first.value.should be_a(CrystalLLM::Refusal)
+        results.first.status.should eq("unassessed")
+        results.first.error.should be_nil
+        results.last.value.should be_a(CrystalLLM::Probability)
+        results.last.passed?.should be_true
       end
     end
   end

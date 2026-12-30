@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/evaluation_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/evaluation_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm builds a fresh anonymous Evaluation class per example and
 # redefines its methods with `define_method`; Crystal classes are global and
@@ -9,6 +9,11 @@
 #   it configures ActiveSupport's inflector, which Crystal has no
 #   counterpart of (a class name is underscored by its capitals, as the
 #   namespaced example checks).
+# - "lets non-assertion Exception subclasses escape teardown": every Crystal
+#   exception is an Exception, so there is none `rescue` leaves alone.
+# - "loads a JSONL dataset on a Ruby whose File.foreach takes no keyword
+#   options": it is about that Ruby; its blank lines between rows are in the
+#   JSONL example.
 # - "loads UTF-8 JSON and JSONL datasets under an ASCII locale" is ported
 #   without the locale: Crystal reads files as UTF-8 whatever the locale.
 require "./spec_helper"
@@ -77,6 +82,32 @@ class EvaluationSpecFailingCleanup < EvaluationSpecUpcase
   def teardown
     raise "cleanup failed"
   end
+end
+
+class EvaluationSpecAssertingCleanup < EvaluationSpecUpcase
+  def teardown
+    EVALUATION_SPEC_CLEANUPS << input.as_s
+    assert(false, "cleanup assertion") if input == "hello"
+  end
+end
+
+class EvaluationSpecTwoAssertions < EvaluationSpecUpcase
+  def assertions
+    assert(false, "primary assertion")
+  end
+
+  def teardown
+    assert(false, "cleanup assertion")
+  end
+end
+
+class EvaluationSpecTaskAndAssertion < EvaluationSpecTwoAssertions
+  def perform(input)
+    raise "task failed"
+  end
+end
+
+class EvaluationSpecLazy < EvaluationSpecUpcase
 end
 
 class EvaluationSpecUnassessed < EvaluationSpecUpcase
@@ -176,6 +207,25 @@ describe CrystalLLM::Evaluation do
     report.to_s.should contain("WRONG")
   end
 
+  it "materializes finite lazy datasets once during discovery" do
+    first = greeting_cases.first
+    rows = [first, {"name" => "second", "inputs" => "bye"}]
+    visited = [] of CrystalLLM::Evaluation::Case | Hash(String, String)
+    EvaluationSpecLazy.dataset { rows.each.map { |row| row.tap { visited << row } } }
+
+    discovered = EvaluationSpecLazy.cases
+    discovered.map(&.name).should eq(%w[greeting second])
+    discovered.first.should be(first)
+    visited.should eq(rows)
+    EvaluationSpecLazy.cases(only: "second").map(&.name).should eq(["second"])
+  end
+
+  it "validates empty and duplicate names in finite lazy datasets" do
+    empty = [] of CrystalLLM::Evaluation::Case
+    expect_raises(ArgumentError, /cannot be empty/) { EvaluationSpecUpcase.cases(dataset: empty.each) }
+    expect_raises(ArgumentError, /must be unique/) { EvaluationSpecUpcase.cases(dataset: (greeting_cases * 2).each) }
+  end
+
   it "lists and selects named cases without executing the application during discovery" do
     cases = greeting_cases << CrystalLLM::Evaluation::Case.new(name: "second", inputs: "bye", expected_output: "BYE")
     EvaluationSpecUpcase.cases(dataset: cases, only: "second").should eq([cases.last])
@@ -213,6 +263,30 @@ describe CrystalLLM::Evaluation do
 
     report.first.status.should eq("error")
     report.first.error.try(&.message).should eq("cleanup failed")
+  end
+
+  it "records teardown assertion failures without aborting later cases" do
+    EVALUATION_SPEC_CLEANUPS.clear
+    cases = greeting_cases << CrystalLLM::Evaluation::Case.new(name: "second", inputs: "bye", expected_output: "BYE")
+    report = EvaluationSpecAssertingCleanup.run(dataset: cases)
+
+    report.map(&.status).should eq(%w[failed passed])
+    report.first.assertion_failure.should be_a(CrystalLLM::Evaluation::Assertions::Failure)
+    report.first.assertion_failure.try(&.message).should eq("cleanup assertion")
+    report.first.assertion_count.should be >= 4
+    EVALUATION_SPEC_CLEANUPS.should eq(%w[hello bye])
+  end
+
+  it "preserves earlier assertion and task failures when teardown asserts" do
+    report = EvaluationSpecTwoAssertions.run(dataset: greeting_cases)
+
+    report.first.status.should eq("failed")
+    report.first.assertion_failure.try(&.message).should eq("primary assertion")
+
+    error_report = EvaluationSpecTaskAndAssertion.run(dataset: greeting_cases)
+
+    error_report.first.status.should eq("error")
+    error_report.first.error.try(&.message).should eq("task failed")
   end
 
   it "does not pass a case that assessed nothing" do
@@ -276,7 +350,7 @@ describe CrystalLLM::Evaluation do
   it "loads YAML, JSON, and JSONL with the same data and explicit paths" do
     with_tempdir do |directory|
       files = {"yml" => cases_yaml(greeting_cases), "json" => greeting_cases.map(&.to_h).to_json,
-               "jsonl" => greeting_cases.first.to_h.to_json}
+               "jsonl" => "#{greeting_cases.first.to_h.to_json}\n\n"}
       files.each do |extension, body|
         path = File.join(directory, "cases.#{extension}")
         File.write(path, body)

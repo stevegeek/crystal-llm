@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/open_telemetry.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/open_telemetry.rb @ ruby_llm 2.3.0
 require "./open_telemetry/api"
 require "./open_telemetry/attributes"
 require "./open_telemetry/content"

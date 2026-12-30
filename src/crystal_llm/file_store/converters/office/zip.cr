@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/file_store/converters/office/zip.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/file_store/converters/office/zip.rb @ ruby_llm 2.3.0
 require "compress/deflate"
 
 module CrystalLLM
@@ -170,23 +170,23 @@ module CrystalLLM
                    end
             remaining = Office.max_size.to_i64 - @inflated
             limit = (size = entry.size) ? Math.min(size, remaining) : remaining
-            output = contents(entry.method, data, limit)
+            output = contents(entry.method, data, limit, entry.size)
             @inflated += output.bytesize
             output
           end
 
-          private def contents(method : Int64, data : Bytes, limit : Int64) : String
+          private def contents(method : Int64, data : Bytes, limit : Int64, size : Int64?) : String
             case method
             when 0
               raise Error.new("entry too large") if data.size > limit
 
               String.new(data)
-            when 8 then inflate(data, limit)
+            when 8 then inflate(data, limit, size)
             else        raise Error.new("unsupported compression #{method}")
             end
           end
 
-          private def inflate(data : Bytes, limit : Int64) : String
+          private def inflate(data : Bytes, limit : Int64, size : Int64?) : String
             output = IO::Memory.new
             buffer = Bytes.new(INFLATE_STEP)
             Compress::Deflate::Reader.open(IO::Memory.new(data)) do |inflater|
@@ -196,7 +196,11 @@ module CrystalLLM
               end
             end
             output.to_s
-          rescue Compress::Deflate::Error
+          rescue error : Compress::Deflate::Error
+            # A stream whose end was never reported is whole when it gave
+            # the size the entry declares.
+            return output.to_s if output && output.size == size && error.message.to_s.includes?("buffer error")
+
             raise Error.new("truncated entry")
           end
         end
