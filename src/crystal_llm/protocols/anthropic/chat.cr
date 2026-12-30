@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/anthropic/chat.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/anthropic/chat.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -13,15 +13,17 @@ module CrystalLLM
       #   and reads responses with String keys, and looks a key up both ways
       #   (`block_value`) where a hook may have added parsed JSON.
       # - ruby_llm's `module_function` makes every helper callable on the
-      #   module. Here they are methods of the protocol; `Chat.parse_citation`
-      #   and `Chat.parse_web_sources`, which need no protocol, are also
-      #   class methods of the module.
+      #   module. Here they are methods of the protocol; `Chat.parse_citation`,
+      #   `Chat.parse_web_sources`, and `Chat.parse_answer_text`, which need no
+      #   protocol, are also class methods of the module.
       # - A turn's raw content that is not a list of blocks replays as it is.
       module Chat
         FINISH_REASONS = {
           "end_turn" => "stop", "stop_sequence" => "stop", "max_tokens" => "max_tokens",
           "model_context_window_exceeded" => "max_tokens", "tool_use" => "tool_calls", "refusal" => "content_filter",
+          "schema_enforcement_failed" => "schema_enforcement_failed",
         }
+        SCHEMA_ENFORCEMENT_FAILED = "schema_enforcement_failed"
 
         ANTHROPIC_INLINE_REQUEST_LIMIT = 24 * 1024 * 1024
         CACHE_CONTROL_TYPE             = "ephemeral"
@@ -32,7 +34,35 @@ module CrystalLLM
         COUNT_TOKENS_KEYS              = %w[model messages system tools tool_choice thinking]
         THINKING_BLOCK_TYPES           = %w[thinking redacted_thinking]
         PORTABLE_BLOCK_TYPES           = %w[text tool_use]
+        PLAIN_BLOCK_TYPES              = PORTABLE_BLOCK_TYPES + THINKING_BLOCK_TYPES
+        CONTAINER                      = "container"
         EFFORT_BUDGETS                 = {"low" => 1024_i64, "medium" => 40_000_i64, "high" => 63_999_i64}
+
+        UNSUPPORTED_PARAMETER_MESSAGE = /\A(?<path>[a-z_]+(?:\.\w+)*): /
+        PARAMETERS                    = {
+          "temperature" => "temperature", "thinking" => "thinking", "output_config.effort" => "thinking",
+        }
+        REQUEST_FIELDS = %w[model messages system max_tokens tools tool_choice output_config]
+
+        # Claude starts the message with the path of the field it rejected.
+        # Fields CrystalLLM builds the request from are never reported, since
+        # leaving them out cannot make the request valid.
+        def parse_unsupported_parameter(response : Transport::Response) : String?
+          message = parse_error(response)
+          message = message.as_s? || message.to_json if message.is_a?(JSON::Any)
+          path = message.to_s.match(UNSUPPORTED_PARAMETER_MESSAGE).try(&.["path"])
+          return unless path
+          return path if PARAMETERS.has_key?(path)
+
+          field = path.split('.').first
+          return field if PARAMETERS.has_key?(field)
+
+          path unless REQUEST_FIELDS.includes?(field)
+        end
+
+        def wire_parameters : Hash(String, String)
+          PARAMETERS
+        end
 
         def finish_reasons : Hash(String, String)
           FINISH_REASONS
@@ -68,7 +98,42 @@ module CrystalLLM
           add_optional_fields(payload, system_content: system_content, tools: tools, tool_prefs: tool_prefs,
             temperature: temperature, schema: schema)
           payload["cache_control"] = JSON::Any.new(prompt_cache_control(caching)) if caching
+          continued_container(chat_messages).try { |container| payload["container"] = container }
           payload
+        end
+
+        # A turn that paused, for a server tool or for the results of the
+        # tool calls its code made, continues in the container it ran in.
+        # The API rejects a continuation of paused code without it.
+        def continued_container(messages : Array(Message)) : JSON::Any?
+          index = messages.rindex { |message| message.role == "assistant" }
+          return unless index
+
+          blocks = messages[index].raw_content.try(&.as_a?)
+          return unless blocks
+
+          later = messages[(index + 1)..]
+          return unless later.empty? || later.any?(&.tool_result?)
+
+          container = blocks.reverse_each.find { |block| container_block?(block) }
+          truthy_value(container.try(&.as_h["id"]?))
+        end
+
+        def own_block?(block : JSON::Any) : Bool
+          thinking_block?(block) || container_block?(block)
+        end
+
+        def container_block?(block : JSON::Any) : Bool
+          block_type(block) == CONTAINER
+        end
+
+        # The response names its container beside the content, and CrystalLLM
+        # keeps it with the blocks it replays so the continuation finds it.
+        def with_container(blocks : Array(JSON::Any), container : JSON::Any?) : Array(JSON::Any)
+          fields = container.try(&.as_h?)
+          return blocks unless fields
+
+          blocks + [JSON::Any.new(fields.merge({"type" => JSON::Any.new(CONTAINER)}))]
         end
 
         def count_tokens_url : String
@@ -90,11 +155,8 @@ module CrystalLLM
             citations: citations,
             caching: caching
           )
-          payload = Tools.apply_tool_search(payload).select(COUNT_TOKENS_KEYS)
-          if settings = payload["thinking"]?.try(&.as_h?)
-            payload["thinking"] = JSON::Any.new(settings.reject("block_binding"))
-          end
-          payload
+          payload = apply_code_tools(payload, tool_prefs.try(&.["code"]?))
+          Tools.apply_tool_search(payload).select(COUNT_TOKENS_KEYS)
         end
 
         def parse_count_tokens_response(response : Transport::Response) : Int64
@@ -163,7 +225,8 @@ module CrystalLLM
             calls.merge!(msg.tool_calls.to_h)
             if msg.tool_result?
               tool_result_blocks << JSON::Any.new(
-                Tools.render_tool_result_block(msg, citations: citations, tool_call: calls[msg.tool_call_id]?))
+                Tools.render_tool_result_block(msg, citations: citations, tool_call: calls[msg.tool_call_id]?,
+                  background: background_tool_calls?))
               if cache_boundary?(msg, caching: caching)
                 inject_cache_control(tool_result_blocks, caching: caching, ttl: msg.cache_ttl)
               end
@@ -180,7 +243,36 @@ module CrystalLLM
           end
 
           rendered << json(role: "user", content: tool_result_blocks) unless tool_result_blocks.empty?
-          rendered
+          results_before_text(rendered)
+        end
+
+        # The result of a background call can arrive after the person's
+        # next messages, and the API reads consecutive user messages as one,
+        # whose tool results must come first.
+        def results_before_text(rendered : Array(Payload)) : Array(Payload)
+          merged = [] of Payload
+          rendered.each do |message|
+            run = late_result?(message) ? user_run(merged) : 0
+            if run.positive?
+              earlier = merged.pop(run).flat_map { |previous| block_list(previous["content"]?) }
+              merged << message.merge({"content" => JSON::Any.new(block_list(message["content"]?) + earlier)})
+            else
+              merged << message
+            end
+          end
+          merged
+        end
+
+        def user_run(merged : Array(Payload)) : Int32
+          merged.reverse_each.take_while { |previous| previous["role"]?.try(&.as_s?) == "user" }.size
+        end
+
+        def late_result?(message : Payload) : Bool
+          message["role"]?.try(&.as_s?) == "user" && tool_results?(message)
+        end
+
+        def tool_results?(message : Payload) : Bool
+          block_list(message["content"]?).any? { |block| block_type(block) == "tool_result" }
         end
 
         def add_optional_fields(payload : Payload, *, system_content : Array(JSON::Any), tools : ToolSet,
@@ -301,7 +393,8 @@ module CrystalLLM
 
         def parse_completion_body(data : JSON::Any, *, raw : Message::Raw?) : Message?
           fields = data.as_h? || Payload.new
-          content_blocks = fields["content"]?.try(&.as_a?) || [] of JSON::Any
+          content_blocks = without_unenforced_calls(fields["content"]?.try(&.as_a?) || [] of JSON::Any,
+            Support::JSONValue.string?(fields["stop_reason"]?))
 
           text_content, citations = parse_text_and_citations(content_blocks)
           thinking_content = parse_thinking_content(content_blocks)
@@ -312,13 +405,51 @@ module CrystalLLM
           build_message(fields, content: text_content, citations: citations, thinking: thinking_content,
             thinking_signature: thinking_signature, tool_use_blocks: tool_use_blocks,
             server_tool_calls: server_tool_calls,
-            raw_content: server_tool_calls.empty? ? nil : JSON::Any.new(content_blocks), raw: raw)
+            raw_content: keep_raw_content(content_blocks, fields["container"]?), raw: raw)
         end
 
-        # Any block that is not text, thinking, or a function tool_use is a
-        # provider-executed tool step. Matching by shape rather than by an
-        # allowlist keeps tools Anthropic ships later flowing through.
+        # A response that never matched its schema can keep the strict tool
+        # calls made before the one that failed, and Claude says to run none.
+        def without_unenforced_calls(blocks : Array(JSON::Any), stop_reason : String?) : Array(JSON::Any)
+          return blocks unless stop_reason == SCHEMA_ENFORCEMENT_FAILED
+
+          blocks.reject { |block| block_type(block) == "tool_use" }
+        end
+
+        def keep_raw_content(blocks : Array(JSON::Any), container : JSON::Any?) : JSON::Any?
+          JSON::Any.new(with_container(blocks, container)) if @continuing_turn || native_order?(blocks)
+        end
+
+        def native_order?(blocks : Array(JSON::Any)) : Bool
+          blocks.any? { |block| native_block?(block) } || interleaved_thinking?(blocks)
+        end
+
+        # Claude takes a thinking block back only in the position it wrote it
+        # in, and a progress update sits between the tool calls of one turn.
+        def interleaved_thinking?(blocks : Array(JSON::Any)) : Bool
+          blocks.skip_while { |block| thinking_block?(block) }.any? { |block| thinking_block?(block) }
+        end
+
+        def thinking_block?(block : JSON::Any) : Bool
+          type = block_type(block)
+          !type.nil? && THINKING_BLOCK_TYPES.includes?(type)
+        end
+
+        # The API requires every block that is not text, thinking, or a
+        # function tool_use back as it sent it, such as the tool list it
+        # recorded for an MCP server, including types it ships later.
+        def native_block?(block : JSON::Any) : Bool
+          type = block_type(block)
+          (!type.nil? && !PLAIN_BLOCK_TYPES.includes?(type)) || Tools.programmatic_tool_use?(block)
+        end
+
+        # Whether *block* is a step of a tool the provider ran.
         def server_tool_block?(block : Hash(String, JSON::Any)) : Bool
+          Chat.server_tool_block?(block)
+        end
+
+        # :ditto:
+        def self.server_tool_block?(block : Hash(String, JSON::Any)) : Bool
           type = Support::JSONValue.string?(block["type"]?).to_s
           type == "server_tool_use" || type == "mcp_tool_use" || type == "compaction" ||
             type.ends_with?("_tool_result")
@@ -356,6 +487,22 @@ module CrystalLLM
         # :ditto:
         def parse_web_sources(message : Message) : Array(WebSource)
           Chat.parse_web_sources(message)
+        end
+
+        # A turn that ran server tools holds its structured output in the
+        # last text block; earlier ones are what Claude wrote around a call.
+        def self.parse_answer_text(message : Message) : String?
+          blocks = message.raw_content.try(&.as_a?)
+          return unless blocks
+          return unless blocks.any? { |block| block.as_h?.try { |fields| server_tool_block?(fields) } }
+
+          text = blocks.reverse_each.find { |block| block.as_h?.try(&.["type"]?).try(&.as_s?) == "text" }
+          Support::JSONValue.string?(text.try(&.as_h["text"]?))
+        end
+
+        # :ditto:
+        def parse_answer_text(message : Message) : String?
+          Chat.parse_answer_text(message)
         end
 
         def parse_text_and_citations(blocks : Array(JSON::Any)) : {String, Array(Citation)}
@@ -491,22 +638,24 @@ module CrystalLLM
           blocks = message.raw_content.try(&.as_a?)
           return unless blocks && blocks.any? { |block| Tools.tool_search_block?(block) }
 
-          kept = blocks.reject { |block| THINKING_BLOCK_TYPES.includes?(block_type(block)) }
+          kept = blocks.reject { |block| own_block?(block) }
           portable = kept.all? do |block|
             PORTABLE_BLOCK_TYPES.includes?(block_type(block)) || Tools.tool_search_block?(block)
           end
           JSON::Any.new(kept) if portable
         end
 
-        # Turns that used server tools replay their provider-shaped blocks
-        # verbatim: the API requires the tool_use/result blocks and their
-        # citations back exactly as returned.
+        # Turns that used server tools, or whose thinking sits between other
+        # blocks, replay their provider-shaped blocks verbatim: the API
+        # requires the tool_use/result blocks, their citations, and each
+        # thinking block's position back exactly as returned.
         def render_raw_assistant_message(msg : Message, *, caching : Caching = nil) : Payload
           raw_content = msg.raw_content
           list = raw_content.try(&.as_a?)
           return json(role: "assistant", content: raw_content) unless list
 
-          blocks = Protocol::ReplayedArguments.blank(list.dup, msg, id: "id", arguments: "input",
+          blocks = list.reject { |block| container_block?(block) }
+          blocks = Protocol::ReplayedArguments.blank(blocks, msg, id: "id", arguments: "input",
             empty: JSON::Any.new({} of String => JSON::Any))
           inject_cache_control(blocks, caching: caching, ttl: msg.cache_ttl) if cache_boundary?(msg, caching: caching)
 
@@ -578,7 +727,12 @@ module CrystalLLM
 
         def append_formatted_content(content_blocks : Array(JSON::Any), msg : Message, *,
                                      citations : Bool = false) : Array(JSON::Any)
-          content_blocks.concat(Media.render_content(msg.content, msg.attachments, citations: citations))
+          content_blocks.concat(Media.render_content(replayed_text(msg), msg.attachments, citations: citations))
+        end
+
+        # A turn can hold blank text, which Claude writes but refuses to take back.
+        def replayed_text(msg : Message) : String?
+          msg.content unless msg.content.to_s.strip.empty? && msg.role == "assistant"
         end
 
         def cache_boundary?(message : Message, *, caching : Caching = nil) : Bool
@@ -586,14 +740,16 @@ module CrystalLLM
         end
 
         # Marks the last of *blocks* as a cache boundary, in place, unless it
-        # already is one.
+        # already is one. A thinking block takes no cache marker and is
+        # cached with the content before the next one.
         def inject_cache_control(blocks : Array(JSON::Any), *, caching : Caching = nil,
                                  ttl : Message::CacheTTL? = nil) : Array(JSON::Any)
-          last = blocks.last?.try(&.as_h?)
-          return blocks unless last
+          index = blocks.rindex { |block| !thinking_block?(block) }
+          last = blocks[index].as_h? if index
+          return blocks unless index && last
           return blocks if truthy_value(last["cache_control"]?)
 
-          blocks[-1] = JSON::Any.new(last.merge({"cache_control" => JSON::Any.new(prompt_cache_control(caching, ttl: ttl))}))
+          blocks[index] = JSON::Any.new(last.merge({"cache_control" => JSON::Any.new(prompt_cache_control(caching, ttl: ttl))}))
           blocks
         end
 

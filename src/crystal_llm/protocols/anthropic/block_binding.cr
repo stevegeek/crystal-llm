@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/anthropic/block_binding.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/anthropic/block_binding.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -11,7 +11,7 @@ module CrystalLLM
       # :nodoc:
       module BlockBinding
         BETA              = "thinking-binding-controls-2026-08-01"
-        MODELS            = /claude-(?:(?:opus|sonnet|haiku)-5-5|fable-5-1)/
+        MODELS            = /claude-(?:(?:opus|sonnet)-5-[56]|haiku-5-5|(?:fable|mythos)-5-[12])/
         DROP_STALE_BLOCKS = {"prefix_mismatch_behavior" => JSON::Any.new("drop_block")}
 
         def self.binds?(model_id : String?) : Bool

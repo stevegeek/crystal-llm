@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/bedrock/event_stream.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/bedrock/event_stream.rb @ ruby_llm 2.3.0
 require "base64"
 require "json"
 require "./event_stream_decoder"
@@ -15,7 +15,10 @@ module CrystalLLM
       #   the aws-eventstream gem, so streaming needs nothing else installed.
       # - The bytes of a failed response accumulate in a buffer this method
       #   keeps per attempt, where ruby_llm keeps it in
-      #   `env[:streaming_state]`.
+      #   `env[:streaming_state]`. The status is always known when the
+      #   bytes arrive, so ruby_llm's Faraday 1 handling of a JSON body
+      #   (`receive_stream_chunk`, `json_error_body?`, and
+      #   `event_stream_failure`) has nothing to do here.
       # - An event is a `Hash(String, JSON::Any)`, and an error event is
       #   raised by `raise_stream_error(event)`, an overload of the base's
       #   `raise_stream_error(raw_data, parsed_data, env)`.
@@ -42,12 +45,7 @@ module CrystalLLM
             if status && !(200..299).includes?(status)
               handle_failed_stream(chunk, failed, env)
             else
-              parse_stream_chunk(decoder, chunk, progress) do |event|
-                handler.call(event)
-              rescue error
-                progress.callback_error = error
-                raise error
-              end
+              parse_stream_chunk(decoder, chunk, progress) { |event| handler.call(event) }
             end
             nil
           end
@@ -86,8 +84,7 @@ module CrystalLLM
           decode_events(decoder, raw_chunk).each do |event|
             raise_stream_error(event) if stream_error_event?(event)
 
-            progress.started = true
-            yield event
+            deliver_stream_data(event, progress) { |data| yield data }
           end
         end
 
@@ -141,7 +138,11 @@ module CrystalLLM
 
           events
         rescue EventStream::Decoder::PreludeChecksumError
-          raise_streaming_chunk_error(String.new(raw_chunk).scrub)
+          raise_unreadable_stream(String.new(raw_chunk).scrub)
+        end
+
+        private def raise_unreadable_stream(raw : String) : NoReturn
+          raise_streaming_chunk_error(raw)
           raise Error.new("Bedrock returned an unreadable event stream")
         end
 

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/converse/media.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/converse/media.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -16,12 +16,14 @@ module CrystalLLM
         SUPPORTED_AUDIO_FORMATS    = %w[mp3 opus wav aac flac mp4 ogg mkv mka x-aac m4a mpeg mpga pcm webm]
         SUPPORTED_VIDEO_FORMATS    = %w[mkv mov mp4 webm flv mpeg mpg wmv three_gp]
         AUDIO_FORMAT_ALIASES       = {
-          "x-flac" => "flac",
-          "x-m4a"  => "m4a",
+          "x-flac"     => "flac",
+          "x-m4a"      => "m4a",
+          "x-matroska" => "mka",
         }
         VIDEO_FORMAT_ALIASES = {
           "quicktime"  => "mov",
           "x-matroska" => "mkv",
+          "x-flv"      => "flv",
           "x-ms-wmv"   => "wmv",
           "3gp"        => "three_gp",
           "3gpp"       => "three_gp",

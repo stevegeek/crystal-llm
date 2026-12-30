@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/bedrock/mantle/voxtral.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/bedrock/mantle/voxtral.rb @ ruby_llm 2.3.0
 require "json"
 require "./chat_completions"
 
@@ -51,10 +51,7 @@ module CrystalLLM
 
               block.call(CrystalLLM::TranscriptionChunk.new(type: CrystalLLM::TranscriptionChunk::DELTA, delta: chunk.content))
             end
-            unless message.finish_reason == "stop"
-              raise Error.new("Bedrock Voxtral did not complete the transcript",
-                response: message.raw.as?(Transport::Response))
-            end
+            raise_incomplete_transcript(message.raw.as?(Transport::Response)) unless message.finish_reason == "stop"
 
             result = CrystalLLM::Transcription.new(text: message.content.to_s, model: message.model || model)
             block.call(CrystalLLM::TranscriptionChunk.new(type: CrystalLLM::TranscriptionChunk::DONE, text: result.text))
@@ -71,8 +68,17 @@ module CrystalLLM
             raise Error.new("Bedrock returned no transcript", response: response) unless text
 
             usage = Support::JSONValue.dig?(data, "usage").try(&.as_h?) || {} of String => JSON::Any
-            CrystalLLM::Transcription.new(**transcription_tokens(usage), text: text,
+            result = CrystalLLM::Transcription.new(**transcription_tokens(usage), text: text,
               model: Support::JSONValue.string?(Support::JSONValue.dig?(data, "model")) || model)
+            finish_reason = Support::JSONValue.dig?(data, "choices", 0, "finish_reason")
+            return result if finish_reason.nil? || finish_reason.raw.nil? || finish_reason.as_s? == "stop"
+
+            @usage_tracker.try(&.observe_tokens(result.tokens))
+            raise_incomplete_transcript(response)
+          end
+
+          private def raise_incomplete_transcript(response : Transport::Response?) : NoReturn
+            raise Error.new("Bedrock Voxtral did not complete the transcript", response: response)
           end
 
           private def validate_transcription_options(*, format : String?, speaker_names : Array(String)?,

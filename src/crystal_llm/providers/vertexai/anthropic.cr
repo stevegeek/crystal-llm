@@ -1,12 +1,15 @@
-# ported from lib/ruby_llm/providers/vertexai/anthropic.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/vertexai/anthropic.rb @ ruby_llm 2.3.0
 require "json"
 require "../../protocols/anthropic"
 
 module CrystalLLM
   module Providers
     class VertexAI < Provider
-      # The Anthropic protocol over Vertex AI rawPredict endpoints.
+      # The Anthropic protocol over Vertex AI rawPredict endpoints. Vertex AI
+      # can't fetch URLs, so remote images and documents travel inline.
       class Anthropic < Protocols::Anthropic
+        include Protocols::Anthropic::InlineSources
+
         ANTHROPIC_VERSION = "vertex-2023-10-16"
 
         def completion_url : String
@@ -21,7 +24,7 @@ module CrystalLLM
                            stream : Bool = false, max_output_tokens : Int64? = nil, schema : Payload? = nil,
                            thinking : Thinking::Config? = nil, citations : Bool = false, caching : Caching = nil,
                            tool_prefs : Payload? = nil) : Payload
-          payload = super
+          payload = inline_payload_sources(super)
           payload.delete("model")
           payload.merge({"anthropic_version" => JSON::Any.new(ANTHROPIC_VERSION)})
         end
@@ -30,10 +33,6 @@ module CrystalLLM
                          thinking : Thinking::Config? = nil, schema : Payload? = nil, citations : Bool = false,
                          caching : Caching = nil) : Int64
           raise CrystalLLM::Error.new("#{@provider.name} doesn't support token counting for Claude models")
-        end
-
-        def thinking_block_binding? : Bool
-          false
         end
 
         private def provider_file_references? : Bool

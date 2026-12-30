@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/bedrock/mantle.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/bedrock/mantle.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -11,9 +11,8 @@ module CrystalLLM
       # bedrock-mantle service.
       #
       # Divergence: ruby_llm encodes a streamed payload as JSON before it
-      # hands it on, which then reaches the Anthropic protocol's beta
-      # headers as a String; here the payload is handed on as it is and
-      # encoded once by the transport, which signs the bytes it sends.
+      # hands it on; here the payload is handed on as it is and encoded once
+      # by the transport, which signs the bytes it sends.
       module Mantle
         SIGNING_SERVICE = "bedrock-mantle"
 
@@ -38,10 +37,9 @@ module CrystalLLM
           end
         end
 
-        def stream_response(payload : Hash(String, JSON::Any),
-                            additional_headers : Hash(String, String) = {} of String => String,
-                            &block : Chunk ->) : Message
-          super(payload, mantle_headers.merge(additional_headers), &block)
+        def stream_events(url : String, payload, additional_headers : Hash(String, String) = {} of String => String,
+                          &handler : Hash(String, JSON::Any) ->) : Transport::Response
+          super(url, payload, mantle_headers.merge(additional_headers), &handler)
         end
 
         # OpenAI's GPT models answer only under /openai/v1, and every other

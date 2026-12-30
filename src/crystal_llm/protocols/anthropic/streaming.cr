@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/anthropic/streaming.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/anthropic/streaming.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -32,17 +32,31 @@ module CrystalLLM
         @stream_blocks : Hash(Int64?, Hash(String, JSON::Any))? = nil
         @stream_block_json : Hash(Int64?, String)? = nil
         @saw_server_block : Bool = false
+        @stream_container : JSON::Any? = nil
 
         def stream_response(payload : Hash(String, JSON::Any),
                             additional_headers : Hash(String, String) = {} of String => String,
                             &block : Chunk ->) : Message
           # Ask for an uncompressed stream: a gzip stream flushes
           # infrequently for SSE, batching chunks until each flush.
-          super(payload, additional_headers.merge({"Accept-Encoding" => "identity"}), &block)
+          message = super(payload, additional_headers.merge({"Accept-Encoding" => "identity"}), &block)
+          message.finish_reason == Chat::SCHEMA_ENFORCEMENT_FAILED ? discard_unenforced_calls(message) : message
+        end
+
+        private def discard_unenforced_calls(message : Message) : Message
+          raw_content = message.raw_content
+          if blocks = raw_content.try(&.as_a?)
+            raw_content = JSON::Any.new(without_unenforced_calls(blocks, Chat::SCHEMA_ENFORCEMENT_FAILED))
+          end
+          message.with_tool_calls({} of ToolCall::Collection::Key => ToolCall).with_raw_content(raw_content)
         end
 
         def stream_url : String
           completion_url
+        end
+
+        def stream_finished?(data : Hash(String, JSON::Any), chunk : Chunk) : Bool
+          data["type"]?.try(&.as_s?) == "message_stop" || super
         end
 
         def build_chunk(data : Hash(String, JSON::Any)) : Chunk
@@ -89,19 +103,27 @@ module CrystalLLM
           when "content_block_delta" then track_stream_block_delta(data, delta_type)
           when "content_block_stop"  then finalize_stream_block(stream_block_index(data))
           end
+          track_stream_container(data)
+        end
+
+        private def track_stream_container(data : Hash(String, JSON::Any)) : Nil
+          container = truthy_value(Support::JSONValue.dig?(data, "message", "container")) ||
+                      truthy_value(Support::JSONValue.dig?(data, "delta", "container"))
+          @stream_container = container if container
         end
 
         private def reset_stream_blocks : Nil
           @stream_blocks = {} of Int64? => Hash(String, JSON::Any)
           @stream_block_json = {} of Int64? => String
           @saw_server_block = false
+          @stream_container = nil
         end
 
         private def track_stream_block_start(data : Hash(String, JSON::Any)) : Nil
           block = Support::Utils.deep_dup(data["content_block"]?.try(&.as_h?) || {} of String => JSON::Any)
           index = stream_block_index(data)
           (@stream_blocks ||= {} of Int64? => Hash(String, JSON::Any))[index] = block
-          @saw_server_block = true if server_tool_block?(block)
+          @saw_server_block = true if native_block?(JSON::Any.new(block))
           return unless Support::JSONValue.string?(block["type"]?).to_s.ends_with?("tool_use")
 
           (@stream_block_json ||= {} of Int64? => String)[index] = ""
@@ -162,9 +184,13 @@ module CrystalLLM
           blocks = stream_block_list
           {
             server_tool_calls: parse_server_tool_calls(blocks),
-            raw_content:       @saw_server_block ? JSON::Any.new(blocks) : nil,
+            raw_content:       keep_stream_blocks?(blocks) ? JSON::Any.new(with_container(blocks, @stream_container)) : nil,
             raw_reasoning:     parse_thinking_blocks(blocks),
           }
+        end
+
+        private def keep_stream_blocks?(blocks : Array(JSON::Any)) : Bool
+          @saw_server_block || @continuing_turn || interleaved_thinking?(blocks)
         end
 
         private def stream_block_list : Array(JSON::Any)

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/converse/streaming.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/converse/streaming.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -16,7 +16,16 @@ module CrystalLLM
         @thinking_stream : ThinkingStream? = nil
         @stream_text_lengths : Hash(Int64, Int64) = Hash(Int64, Int64).new(0_i64)
         @stream_citations : Hash(Int64, Array(JSON::Any)) = {} of Int64 => Array(JSON::Any)
-        @server_tool_block_indices : Hash(Int64, Bool)? = nil
+        @server_tool_blocks : Hash(Int64, ServerToolBlock) = {} of Int64 => ServerToolBlock
+
+        # A server tool call that is still streaming its input.
+        private class ServerToolBlock
+          getter tool_use : Hash(String, JSON::Any)
+          property input : String = ""
+
+          def initialize(@tool_use : Hash(String, JSON::Any))
+          end
+        end
 
         def stream_url : String
           "/model/#{escape_model_id(request_model.id)}/converse-stream"
@@ -28,14 +37,21 @@ module CrystalLLM
           @thinking_stream = ThinkingStream.new
           @stream_text_lengths = Hash(Int64, Int64).new(0_i64)
           @stream_citations = {} of Int64 => Array(JSON::Any)
+          @server_tool_blocks = {} of Int64 => ServerToolBlock
           accumulator = Protocol::StreamAccumulator.new(log: ->(message : Proc(String)) { log_stream_debug(&message) })
+
+          @stream_finished = false
+          received = false
 
           url = stream_url
           response = stream_events(url, payload.to_json, additional_headers) do |event|
+            received = true
             chunk = build_chunk(event)
+            @stream_finished ||= stream_finished?(event, chunk)
             accumulator.add(chunk)
             block.call(chunk)
           end
+          require_finished_stream(response, received)
 
           message = accumulator.to_message(response)
           log_body_debug { "Stream completed: #{message.content}" }
@@ -215,7 +231,7 @@ module CrystalLLM
           return nil unless tool_use
 
           if Chat.server_tool_use?(tool_use)
-            remember_server_tool_block(event)
+            remember_server_tool_block(event, tool_use)
             return nil
           end
 
@@ -230,21 +246,24 @@ module CrystalLLM
         end
 
         private def parse_tool_call_delta(event : Hash(String, JSON::Any)) : Hash(ToolCall::Collection::Key, ToolCall)?
-          return nil if server_tool_block_event?(event)
-
           input = Support::JSONValue.dig?(normalized_delta(event), "toolUse", "input")
           return nil unless input && Support::JSONValue.truthy?(input)
+
+          if block = event_block_index(event).try { |index| @server_tool_blocks[index]? }
+            block.input += input.as_s? || input.to_json
+            return nil
+          end
 
           arguments = input.as_s? || input
           {event_block_index(event).as(ToolCall::Collection::Key) => ToolCall.new(name: nil, arguments: arguments)}
         end
 
         # Server-executed tool steps stream as typed toolUse and toolResult
-        # block starts. Their input deltas are not function-call arguments,
-        # so the block index is remembered and its deltas skipped.
+        # block starts. Their input deltas are not function-call arguments, so
+        # they collect apart and complete the call when its block stops.
         private def parse_server_tool_call_events(event : Hash(String, JSON::Any)) : Array(ServerToolCall)
           start = (Support::JSONValue.dig?(event, "contentBlockStart", "start") || event["start"]?).try(&.as_h?)
-          return [] of ServerToolCall unless start
+          return finished_server_tool_calls(event) unless start
 
           tool_use = start["toolUse"]?.try(&.as_h?)
           tool_result = start["toolResult"]?.try(&.as_h?)
@@ -260,16 +279,21 @@ module CrystalLLM
           end
         end
 
-        private def remember_server_tool_block(event : Hash(String, JSON::Any)) : Nil
+        private def remember_server_tool_block(event : Hash(String, JSON::Any),
+                                               tool_use : Hash(String, JSON::Any)) : Nil
           index = event_block_index(event)
           return if index.nil?
 
-          (@server_tool_block_indices ||= {} of Int64 => Bool)[index] = true
+          @server_tool_blocks[index] = ServerToolBlock.new(tool_use)
         end
 
-        private def server_tool_block_event?(event : Hash(String, JSON::Any)) : Bool
-          index = event_block_index(event)
-          !index.nil? && (@server_tool_block_indices.try(&.has_key?(index)) || false)
+        private def finished_server_tool_calls(event : Hash(String, JSON::Any)) : Array(ServerToolCall)
+          blocks = finished_citation_blocks(event).compact_map { |index| @server_tool_blocks.delete(index) }
+          finished = blocks.reject(&.input.empty?).map do |block|
+            arguments = ToolCall.parse_arguments(block.input)[:arguments]
+            json_value({"toolUse" => block.tool_use.merge({"input" => JSON::Any.new(arguments)})})
+          end
+          parse_server_tool_calls(finished)
         end
 
         private def event_block_index(event : Hash(String, JSON::Any)) : Int64?
