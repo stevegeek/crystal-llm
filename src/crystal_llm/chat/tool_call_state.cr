@@ -86,6 +86,15 @@ module CrystalLLM
         @notes[tool_call.id] = note
       end
 
+      # Returns *arguments* as the JSON object *call* runs with, raising
+      # ArgumentError for a call the provider runs, whose arguments no
+      # approval can change.
+      def self.approved_arguments(call : ToolCall, arguments : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
+        raise ArgumentError.new("#{call.name} runs on the provider, so its arguments cannot change") if call.remote?
+
+        JSON.parse(arguments.to_json).as_h
+      end
+
       def denied?(tool_call : ToolCall) : Bool
         decision(tool_call) == false
       end
@@ -124,6 +133,10 @@ module CrystalLLM
       def claim(requested : Array(String?), *, executing : Array(String?) = [] of String?,
                 & : -> Hash(ToolCall, Int32 | Float64)) : Array(String?)
         requested
+      end
+
+      def concurrent? : Bool
+        true
       end
 
       # Frees the claims on *ids* once their round ends, whether it ended

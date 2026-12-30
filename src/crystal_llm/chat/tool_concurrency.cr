@@ -63,6 +63,32 @@ module CrystalLLM
           on_result: on_result, config: config, &execute)
       end
 
+      # Yields a Proc that starts one call at once, beside those already
+      # running, for calls that arrive one by one: it takes the call and the
+      # Proc that runs it. Each finished call goes to *done* as a Result, in
+      # the fiber that ran it. Returns once every call started has finished.
+      def self.open(mode : String | Symbol, *, done : Proc(Result(T), Nil), config : Configuration? = nil,
+                    & : Proc(ToolCall, Proc(ToolCall, T), Nil) ->) : Nil forall T
+        storage = Support::FiberStorage.snapshot
+        workflow_context = Support::Instrumentation.current_workflow
+        instrumentation_context = Support::Instrumentation.capture_context(config: config)
+        running = WaitGroup.new
+        start = Proc(ToolCall, Proc(ToolCall, T), Nil).new do |tool_call, execute|
+          running.add
+          spawn do
+            done.call(capture_result(0, tool_call, storage, workflow_context, instrumentation_context, execute))
+          ensure
+            running.done
+          end
+          nil
+        end
+        begin
+          yield start
+        ensure
+          running.wait
+        end
+      end
+
       # Groups the calls in the order the model gave them, so an exclusive
       # call waits for the calls before it and the calls after it wait for
       # it, as with a fair read-write lock.

@@ -949,6 +949,18 @@ module CrystalLLM
       self.class.approval_resolver
     end
 
+    # Returns whether every call to this tool runs without approval. A tool
+    # that overrides `requires_approval?` may decide from a call's arguments,
+    # so only a call can say.
+    #
+    # :nodoc:
+    def approval_free? : Bool
+      {% begin %}
+        {% owner = ([@type] + @type.ancestors).find(&.methods.any? { |method| method.name == "requires_approval?" }) %}
+        {{ owner.stringify == "CrystalLLM::Tool" || owner.stringify == "CrystalLLM::MCP::Tool" }} && !requires_approval?
+      {% end %}
+    end
+
     # Returns whether this tool runs by itself in a concurrent round of tool
     # calls: whether its class was declared with `Tool.exclusive`.
     def exclusive? : Bool
@@ -1010,6 +1022,10 @@ module CrystalLLM
 
       def requires_approval?(tool_call : ToolCall? = nil) : Bool
         @tool.requires_approval?(tool_call)
+      end
+
+      def approval_free? : Bool
+        @tool.approval_free?
       end
 
       def defer : self

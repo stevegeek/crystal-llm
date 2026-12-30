@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/sandbox.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/sandbox.rb @ ruby_llm 2.3.0
 
 module CrystalLLM
   # A sandbox runs commands CrystalLLM did not write, such as the code a

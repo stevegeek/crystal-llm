@@ -40,9 +40,9 @@ module CrystalLLM
 
       private def request_tools : Hash(String, Tool)
         deferred = deferred_tool_names
-        return searched_request_tools(deferred) if searching_tools_here?(deferred)
+        return without_program_tools(searched_request_tools(deferred)) if searching_tools_here?(deferred)
 
-        tools.to_h { |name, tool| {name, deferred.includes?(name) ? Tool::Deferred.new(tool).as(Tool) : tool} }
+        without_program_tools(tools).to_h { |name, tool| {name, deferred.includes?(name) ? Tool::Deferred.new(tool).as(Tool) : tool} }
       end
 
       private def searched_request_tools(deferred : Array(String)) : Hash(String, Tool)

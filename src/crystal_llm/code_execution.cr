@@ -1,6 +1,8 @@
-# ported from lib/ruby_llm/code_execution.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/code_execution.rb @ ruby_llm 2.3.0
 require "json"
 require "weak_ref"
+require "./code_execution/description"
+require "./code_execution/tool_calling"
 
 module CrystalLLM
   # CodeExecution is the `run_code` tool `Chat#with_code_execution` gives the
@@ -35,11 +37,15 @@ module CrystalLLM
   #   values (`max_output`, `max_files`, `max_model_text`); the constants
   #   keep upstream's values.
   class CodeExecution < Tool
+    include Description
+    include ToolCalling
+
     # The languages code execution can run.
     LANGUAGES = %w[ruby python javascript shell]
 
     # The options `Chat#with_code_execution` accepts.
-    OPTIONS = %w[sandbox escalate_to languages gems python npm gem_home virtualenv node_modules mounts]
+    OPTIONS = %w[sandbox escalate_to languages gems python npm gem_home virtualenv node_modules mounts tools
+      native]
 
     # Characters of standard output and of standard error kept per run.
     MAX_OUTPUT = 20_000
@@ -59,9 +65,12 @@ module CrystalLLM
     USAGE_PROVIDER = "sandbox"
     # :nodoc:
     USAGE_COUNTER = "code_execution_seconds"
+    # :nodoc:
+    TIMEOUT_ERROR = "The code ran past its time limit and was stopped"
 
     private ESCALATION_NAME = /\A[a-z][a-z0-9_]*\z/
     private PROGRESS_LINE   =  200
+    private MAX_SKIPPED     =   50
     private MAX_CHECK_ERROR = 2000
     private LIMIT_ERRORS    = {
       "cpu_time"  => "The code used up its CPU time and was stopped",
@@ -268,6 +277,23 @@ module CrystalLLM
       path
     end
 
+    # Returns *mounts* keyed by their paths inside the run directory, each
+    # checked by `mount_name`. Raises ArgumentError when two of them are the
+    # same path or one is inside the other.
+    #
+    # :nodoc:
+    def self.mount_paths(mounts : Mounts) : Mounts
+      entries = mounts.map { |name, directory| {mount_name(name), directory} }
+      entries.map(&.[0]).each_combination(2) do |(path, other)|
+        next unless path == other || path.starts_with?("#{other}/") || other.starts_with?("#{path}/")
+
+        raise ArgumentError.new("mounts #{path.inspect} and #{other.inspect} overlap")
+      end
+      paths = Mounts.new
+      entries.each { |(path, directory)| paths[path] = directory }
+      paths
+    end
+
     private def self.failure(sandbox : Sandbox::Runner, language : Language, *, env : Hash(String, String),
                              readable : Array(String), denied : Array(String)) : String?
       reason = nil
@@ -374,6 +400,8 @@ module CrystalLLM
     @skills : Proc(Mounts)
     @mounts : MountsSetting
     @approval : Proc(ToolCall, Bool)
+    @gated : Proc(Bool)
+    @code_tools : Proc(Hash(String, Tool))
     @chat : Chat?
     @requested_languages : Array(String)
     @languages = [] of {CheckKey, Array(String)}
@@ -393,8 +421,11 @@ module CrystalLLM
     # directory to directories mounted there read-only, or a Proc called
     # before each run that returns one. *approval* is called with the
     # ToolCall of each escalated run right before it runs, and the run goes
-    # ahead only when it returns true. *chat* and *config* describe where
-    # the instrumentation events go. Without *sandbox*, runs use
+    # ahead only when it returns true. *code_tools* returns the tools the
+    # code may call, keyed by the names it uses for them. *gated* returns
+    # whether every run waits for approval, as once the model has read a
+    # skill an MCP server serves. *chat* and *config* describe where the
+    # instrumentation events go. Without *sandbox*, runs use
     # `Configuration#sandbox` from *config*. A Proc may return a new sandbox
     # instance each call: it stands for one sandbox, checked once. Raises
     # ConfigurationError without a sandbox.
@@ -409,7 +440,9 @@ module CrystalLLM
                    mounts : MountsSetting = Mounts.new,
                    approval : Proc(ToolCall, Bool) = Proc(ToolCall, Bool).new { |_tool_call| false },
                    chat : Chat? = nil, config : Configuration | Proc(Configuration) | Nil = nil,
-                   package_cache_dir : String? = nil, languages : Array(String) = %w[ruby shell],
+                   package_cache_dir : String? = nil, gated : Proc(Bool) = Proc(Bool).new { false },
+                   code_tools : Proc(Hash(String, Tool)) = Proc(Hash(String, Tool)).new { {} of String => Tool },
+                   languages : Array(String) = %w[ruby shell],
                    gems : Array(String) = [] of String, python : Array(String) = [] of String,
                    npm : Array(String) = [] of String, gem_home : String? = nil, virtualenv : String? = nil,
                    node_modules : String? = nil)
@@ -423,6 +456,8 @@ module CrystalLLM
       @skills = skills
       @mounts = mounts
       @approval = approval
+      @gated = gated
+      @code_tools = code_tools
       @chat = chat
       @requested_languages = languages
       node = languages.includes?("javascript") ? NodeInstallation.current : nil
@@ -464,18 +499,19 @@ module CrystalLLM
     def mounts : Mounts
       setting = @mounts
       mounts = setting.is_a?(Proc) ? setting.call : setting
-      mounts.to_h do |name, directory|
+      self.class.mount_paths(mounts).transform_values do |directory|
         directory = File.expand_path(directory)
         raise ArgumentError.new("#{directory} is not a directory") unless File.directory?(directory)
 
-        {self.class.mount_name(name), File.realpath(directory)}
+        File.realpath(directory)
       end
     end
 
-    # Returns whether *tool_call* asks for a sandbox wider than the default:
-    # such a call waits for `Chat#approve`, every time.
+    # Returns whether *tool_call* waits for `Chat#approve`: every call that
+    # asks for a sandbox wider than the default, and every call once the
+    # model has read a skill an MCP server serves.
     def requires_approval?(tool_call : ToolCall? = nil) : Bool
-      !escalation_for(tool_call).nil?
+      !escalation_for(tool_call).nil? || @gated.call
     end
 
     # Returns the languages the model may use: those requested that the
@@ -508,25 +544,27 @@ module CrystalLLM
       ([
         "Runs #{language_list} code in a sandbox and returns its exit code, output, and the files it writes.",
       ] + files_note + [
-        mounts_note, packages_note, directory_note(default), describe_sandbox(default, directory: false),
+        mounts_note, packages_note, tools_note, directory_note(default), describe_sandbox(default, directory: false),
         escalations_note,
       ]).compact.join(' ')
     end
 
-    # Returns the JSON Schema of the arguments: `language` and `code`,
+    # Returns the JSON Schema of the arguments: `code`, `language` when the
+    # model may use more than one,
     # `files` when runs copy in the chat's files, and `sandbox` and `reason`
     # when the model may ask for another sandbox.
     def parameters_schema : Hash(String, JSON::Any)?
-      properties = {
-        "language" => JSON::Any.new({
+      properties = {} of String => JSON::Any
+      if languages.size > 1
+        properties["language"] = JSON::Any.new({
           "type"        => JSON::Any.new("string"),
           "enum"        => JSON::Any.new(languages.map { |name| JSON::Any.new(name) }),
           "description" => JSON::Any.new("The language the code is written in"),
-        }),
-        "code" => JSON::Any.new({
-          "type" => JSON::Any.new("string"), "description" => JSON::Any.new("The complete program to run"),
-        }),
-      }
+        })
+      end
+      properties["code"] = JSON::Any.new({
+        "type" => JSON::Any.new("string"), "description" => JSON::Any.new("The complete program to run"),
+      })
       properties["files"] = JSON::Any.new(FILES_PROPERTY) if copies_files?
       properties.merge!(escalation_properties) if escalations.any?
       {
@@ -538,30 +576,32 @@ module CrystalLLM
       }
     end
 
-    # Runs *code* written in *language* and returns its report, followed by
-    # the files it wrote as Attachments. *files* names the chat's files to
+    # Runs *code* written in *language*, or in the one language allowed when
+    # there is one, and returns its report, followed by the files it wrote
+    # as Attachments. *files* names the chat's files to
     # copy into the run directory, for a store without a folder. With
     # *sandbox*, runs in that sandbox only when the chat recorded an
     # approval for *tool_call*.
-    def execute(language : String, code : String, sandbox name : String? = nil, reason : String? = nil,
+    def execute(code : String, language : String? = nil, sandbox name : String? = nil, reason : String? = nil,
                 files : Array(String)? = nil, tool_call : ToolCall? = nil) : ToolResult
-      language = language.downcase
-      unless languages.includes?(language)
-        return error("Unsupported language #{language}. Use one of: #{languages.join(", ")}")
-      end
+      language, failure = language_for(language)
+      return error(failure.to_s) if failure || language.nil?
 
-      runner, failure = runner_for(name, code, tool_call)
+      paused = Tool::ASKING.get.try(&.input)
+      runner, failure = runner_for(name, code, tool_call, resumed: !paused.nil?)
       return error(failure.to_s) if failure || runner.nil?
 
       store = @file_store.call
       root = store.try(&.local_root)
       Workspace.open(attachments: root.nil?) do |workspace|
-        if root && store
-          run_in_place(Language[language], code, workspace, root: root, runner: runner, name: name,
-            tool_call: tool_call, store: store)
-        else
-          run(Language[language], code, workspace, runner: runner, name: name, tool_call: tool_call, store: store,
-            names: files)
+        with_program(Language[language], tool_call, paused) do |program|
+          if root && store
+            run_in_place(Language[language], code, workspace, root: root, runner: runner, name: name,
+              tool_call: tool_call, store: store, program: program)
+          else
+            run(Language[language], code, workspace, runner: runner, name: name, tool_call: tool_call, store: store,
+              names: files, program: program)
+          end
         end
       end
     rescue unavailable : Workspace::Unavailable
@@ -572,12 +612,23 @@ module CrystalLLM
       Tool.result({"error" => message})
     end
 
-    private def runner_for(name : String?, code : String, tool_call : ToolCall?) : {Sandbox::Runner?, String?}
+    private def language_for(name : String?) : {String?, String?}
+      name ||= languages.first if languages.size == 1
+      return {nil, "Say which language the code is in: #{languages.join(", ")}"} if name.nil?
+
+      language = name.downcase
+      return {language, nil} if languages.includes?(language)
+
+      {nil, "Unsupported language #{language}. Use one of: #{languages.join(", ")}"}
+    end
+
+    private def runner_for(name : String?, code : String, tool_call : ToolCall?, *,
+                           resumed : Bool = false) : {Sandbox::Runner?, String?}
       return {sandbox, nil} if name.nil?
 
       escalation = escalation_sandboxes[name]?
       return {nil, "Unknown sandbox #{name}. Use one of: #{escalations.join(", ")}"} unless escalation
-      return {nil, "Running in the #{name} sandbox was not approved."} unless approved?(tool_call, name, code)
+      return {nil, "Running in the #{name} sandbox was not approved."} unless resumed || approved?(tool_call, name, code)
 
       {resolve(escalation), nil}
     end
@@ -664,22 +715,24 @@ module CrystalLLM
     end
 
     private def run(language : Language, code : String, workspace : Workspace, *, runner : Sandbox::Runner,
-                    name : String?, tool_call : ToolCall?, store : FileStore?, names : Array(String)?) : ToolResult
+                    name : String?, tool_call : ToolCall?, store : FileStore?, names : Array(String)?,
+                    program : Program?) : ToolResult
       all_mounts = mounts.merge(@skills.call)
       copied = store ? copy_from_store(workspace, store, names, all_mounts.keys) : workspace.copy_in(@attachments.call)
       mounted = workspace.mount(all_mounts)
       script = prepare(workspace, language, code)
       instrument(language, runner, name, tool_call) do |event|
-        result = run_in_sandbox(runner, language.command(script), workspace, readable: mounted)
+        result = run_code(runner, language, script, workspace, program: program, readable: mounted)
         files, skipped = workspace.outputs(max_files: self.class.max_files,
           max_size: configuration.code_execution_max_file_size, unchanged: copied)
         record(event, result, files.map(&.filename.to_s))
+        notes = program_notes(program, result)
         if store
-          save(store, result, files, skipped)
+          save(store, result, files, skipped, notes)
         elsif files.empty?
-          Tool.result(report(result, files.map(&.filename.to_s), skipped))
+          Tool.result(report(result, files.map(&.filename.to_s), skipped, notes))
         else
-          parts = [JSON::Any.new(report(result, files.map(&.filename.to_s), skipped))] of Attachment | JSON::Any
+          parts = [JSON::Any.new(report(result, files.map(&.filename.to_s), skipped, notes))] of Attachment | JSON::Any
           workspace.keep(files).each { |file| parts << file }
           Tool.result(parts)
         end
@@ -690,23 +743,28 @@ module CrystalLLM
     # place, and each file it creates or changes is passed to *written*.
     private def run_in_place(language : Language, code : String, workspace : Workspace, *, root : String,
                              runner : Sandbox::Runner, name : String?, tool_call : ToolCall?,
-                             store : FileStore) : ToolResult
+                             store : FileStore, program : Program?) : ToolResult
       @attached_files.call
       mounted = workspace.mount(mounts.merge(@skills.call), into: root)
       script = prepare(workspace, language, code)
       before = snapshot(store)
       instrument(language, runner, name, tool_call) do |event|
-        result = run_in_sandbox(runner, language.command(script), workspace, readable: mounted, directory: root)
-        changed = store.list.reject { |file| before[file.path]? == {file.byte_size, file.updated_at} }
-        changed, unnamed = changed.partition(&.path.valid_encoding?)
-        changed.each { |file| @written.call(file) }
+        finished = false
+        begin
+          result = run_code(runner, language, script, workspace, program: program, readable: mounted, directory: root)
+          finished = true
+        ensure
+          changed, unnamed = Support::Cancellation.uninterrupted do
+            Workspace.changes(store, before, !finished, @written)
+          end
+        end
         record(event, result, changed.map(&.path))
         unmounted = workspace.unmounted
         skipped = unnamed.map { |file| Workspace.invalid_name(file.path) }
         notes = {} of String => JSON::Any
         notes["unmounted"] = JSON::Any.new(unmounted_note(unmounted)) if unmounted.any?
         read_again_note(store, changed).try { |note| notes["read_again"] = JSON::Any.new(note) }
-        Tool.result(report(result, changed.map(&.path), skipped, notes))
+        Tool.result(report(result, changed.map(&.path), skipped, notes.merge(program_notes(program, result))))
       end
     end
 
@@ -760,7 +818,7 @@ module CrystalLLM
     # name it refuses, is left out, and the report names it with the
     # store's reason, so the model reads why instead of the reply failing.
     private def save(store : FileStore, result : Sandbox::Result, files : Array(Attachment),
-                     skipped : Array(String)) : ToolResult
+                     skipped : Array(String), program_notes : Hash(String, JSON::Any)) : ToolResult
       saved = [] of StoredFile
       unsaved = [] of String
       reason = nil
@@ -777,7 +835,7 @@ module CrystalLLM
       notes["unsaved_files"] = JSON::Any.new(unsaved.map { |path| JSON::Any.new(path) }) if unsaved.any?
       reason.try { |text| notes["files_error"] = JSON::Any.new(text) }
       read_again_note(store, saved).try { |note| notes["read_again"] = JSON::Any.new(note) }
-      Tool.result(report(result, saved.map(&.path), skipped, notes))
+      Tool.result(report(result, saved.map(&.path), skipped, notes.merge(program_notes)))
     end
 
     # Names the files this run changed after the model read them, since
@@ -795,16 +853,19 @@ module CrystalLLM
     end
 
     private def run_in_sandbox(runner : Sandbox::Runner, command : Array(String), workspace : Workspace, *,
-                               readable : Array(String), directory : String = workspace.directory) : Sandbox::Result
+                               readable : Array(String), output : Proc(String, Nil)?,
+                               directory : String = workspace.directory,
+                               writable : Array(String) = [] of String,
+                               env : Hash(String, String) = {} of String => String) : Sandbox::Result
       sandbox = @packages.with_libraries(runner)
       sandbox.run(command,
         readable: @packages.readable + @packages.resolver_config(runner.network) + readable +
                   [workspace.source, workspace.inputs],
         denied: @packages.denied,
-        writable: [directory, workspace.home, workspace.tmp],
+        writable: [directory, workspace.home, workspace.tmp] + writable,
         timeout: timeout_for(runner), directory: (directory unless runner.directory),
-        env: @packages.env(workspace.home, workspace.tmp).merge({RUN_DIR => directory}),
-        network: nil, on_line: progress_listener)
+        env: @packages.env(workspace.home, workspace.tmp).merge({RUN_DIR => directory}).merge(env),
+        network: nil, on_line: output)
     end
 
     # Reports each line as progress to the listener of the fiber the run
@@ -840,6 +901,9 @@ module CrystalLLM
         value = block.call(event)
         status = "succeeded"
         value
+      rescue question : InputRequiredError
+        status = "succeeded"
+        raise question
       rescue cancelled : CancelledError
         status = "cancelled"
         raise cancelled
@@ -905,8 +969,13 @@ module CrystalLLM
       blocked = result.blocked
       report["blocked_hosts"] = Support::JSONValue.any(blocked) if blocked.any?
       report["files"] = Support::JSONValue.any(files) if files.any?
-      report["skipped_files"] = Support::JSONValue.any(skipped) if skipped.any?
+      report["skipped_files"] = Support::JSONValue.any(shortened(skipped)) if skipped.any?
       report.merge(notes).to_json
+    end
+
+    private def shortened(skipped : Array(String)) : Array(String)
+      rest = skipped.size - MAX_SKIPPED
+      rest.positive? ? skipped.first(MAX_SKIPPED) + ["#{rest} more files"] : skipped
     end
 
     private def unmounted_note(paths : Array(String)) : String
@@ -915,7 +984,7 @@ module CrystalLLM
     end
 
     private def run_error(result : Sandbox::Result) : String?
-      return "The code ran past its time limit and was stopped" if result.timed_out?
+      return TIMEOUT_ERROR if result.timed_out?
 
       result.limit_exceeded.try { |limit| LIMIT_ERRORS[limit]? }
     end
@@ -928,104 +997,6 @@ module CrystalLLM
       half = maximum // 2
       "#{text[0, half]}\n[#{text.size - maximum} characters omitted]\n#{text[-half..]}"
     end
-
-    private def language_list : String
-      labels = languages.map { |name| Language[name].label }
-      labels.size > 1 ? "#{labels[0..-2].join(", ")} or #{labels.last}" : labels.first
-    end
-
-    private def files_note : Array(String?)
-      store = @file_store.call
-      if store && store.local_root
-        ["Code runs in the folder that holds this chat's files, the ones list_files shows, and reads them " \
-         "there by their paths, files attached to the conversation included.",
-         "What it writes, changes, or deletes there changes the chat's files at once, for read_file and later runs."] of String?
-      elsif store
-        ["Each call gets a new run directory. Files attached to the conversation are in ./attachments (read-only), " \
-         "at the paths list_files shows.",
-         "To change one of this chat's files, or use one that is not in ./attachments, name it in files and it is " \
-         "copied in at the same path; a folder copies everything in it.",
-         "Files the code writes or changes in the run directory are saved to the chat's files when it ends, where " \
-         "read_file and later runs find them. Deleting a file there does not delete it from the chat's files."] of String?
-      else
-        ["Each call gets a new empty run directory, and nothing carries over between calls.",
-         "Files attached to the conversation, and files earlier calls returned, are in ./#{Workspace::ATTACHMENTS} " \
-         "(read-only). Write files to the run directory to return them to the user."] of String?
-      end
-    end
-
-    private def mounts_note : String?
-      names = mounts.keys
-      "These folders are available read-only: #{names.map { |name| "./#{name}" }.join(", ")}." if names.any?
-    end
-
-    private def packages_note : String?
-      notes = [] of String
-      gems = @packages.gem_names
-      python = @packages.python_names
-      npm = @packages.npm_names
-      notes << "Ruby #{@packages.installation.version} has these gems: #{gems.join(", ")}." if gems.any?
-      notes << "Python has these packages: #{python.join(", ")}." if python.any?
-      notes << "JavaScript has these npm packages: #{npm.join(", ")}." if npm.any?
-      notes.join(' ') unless notes.empty?
-    end
-
-    private def directory_note(runner : Sandbox::Runner) : String?
-      directory = runner.directory
-      return unless directory
-
-      "Code starts in #{File.expand_path(directory)}, not in the run directory: read the conversation's files " \
-      "and write files to return under $#{RUN_DIR}."
-    end
-
-    private def escalations_note : String?
-      return if escalations.empty?
-
-      sandboxes = escalation_sandboxes.map do |name, sandbox|
-        runner = runner_of(sandbox)
-        "#{name}: #{[directory_note(runner), describe_sandbox(runner, directory: false)].compact.join(' ')}"
-      end
-      "When the code needs more than this sandbox allows, set sandbox to one of these and explain why in reason. " \
-      "The user approves each such call, and the next call runs in the default sandbox again. " \
-      "#{sandboxes.join(' ')}"
-    end
-
-    private def describe_sandbox(runner : Sandbox::Runner, *, directory : Bool = true) : String
-      [(directory_sentence(runner) if directory), paths_sentence("Can read", runner.readable),
-       paths_sentence("Can change", runner.writable), network_sentence(runner.network),
-       limits_sentence(runner.limits), "Stops after #{seconds(timeout_for(runner))} seconds."].compact.join(' ')
-    end
-
-    private def directory_sentence(runner : Sandbox::Runner) : String?
-      runner.directory.try { |directory| "Starts in #{File.expand_path(directory)}." }
-    end
-
-    private def paths_sentence(label : String, paths : Array(String)?) : String?
-      paths = (paths || [] of String).map { |path| File.expand_path(path) }
-      "#{label} #{paths.join(", ")}." if paths.any?
-    end
-
-    private def limits_sentence(limits : Hash(String, CrystalLLM::MXC::Sandbox::Limit)) : String?
-      seconds = limits["cpu_time"]?.try(&.to_f.ceil.to_i)
-      memory = limits["memory"]?.try { |bytes| (bytes.to_i64 / (1024.0 ** 2)).ceil.to_i64 }
-      parts = [("#{seconds} #{seconds == 1 ? "second" : "seconds"} of CPU time" if seconds),
-               ("#{memory} MB of memory" if memory),
-               ("#{limits["processes"]} processes at once" if limits["processes"]?)].compact
-      "Each process may use #{parts.join(" and ")}." if parts.any?
-    end
-
-    private def network_sentence(network : Sandbox::Network?) : String
-      case network
-      when true       then "Can reach the network."
-      when NamedTuple then "Can reach only #{network[:allow].join(", ")}."
-      else                 "No network access."
-      end
-    end
-
-    # Seconds as ruby_llm prints them: a whole number without a fraction.
-    private def seconds(value : Float64) : String
-      value == value.trunc ? value.to_i64.to_s : value.to_s
-    end
   end
 end
 
@@ -1036,3 +1007,7 @@ require "./code_execution/node_installation"
 require "./code_execution/ruby_installation"
 require "./code_execution/packages"
 require "./code_execution/options"
+require "./code_execution/bridge"
+require "./code_execution/client"
+require "./code_execution/program_call"
+require "./code_execution/program"

@@ -1,7 +1,9 @@
 # Crystal-only: the counterpart of lib/mxc/native.rb in the mxc gem 0.4.1,
 # with what its native extension and the MXC SDK do to run one request on
 # Linux: pick the backend, start the command, stream and collect its output,
-# and stop it at its timeout.
+# and stop it at its timeout. A run also stops at the cancellation checkpoint
+# of its fiber (`Support::Cancellation`), where the gem's run ends when Ruby
+# raises in, or kills, the thread it runs in.
 require "file_utils"
 require "./bubblewrap"
 require "./egress_proxy"
@@ -21,6 +23,9 @@ module CrystalLLM
       # How long a finished command's output streams may stay open, held by
       # what it left running, before they are closed.
       DRAIN = 1.second
+
+      # How often a run checks whether it was cancelled.
+      CANCELLATION_INTERVAL = Support::Cancellation::CHECK_INTERVAL.seconds
 
       # How long bwrap gets to exit on its own once its network setup has
       # failed, and how much of its standard error is read for the reason.
@@ -257,11 +262,14 @@ module CrystalLLM
         finished = false # ameba:disable Lint/UselessAssign
         begin
           while status.nil? || open_streams > 0
+            Support::Cancellation.check unless status
             remaining = if status
                           DRAIN
                         elsif deadline
                           {deadline - Time.instant, Time::Span.zero}.max
                         end
+            wait = remaining || CANCELLATION_INTERVAL
+            wait = {wait, CANCELLATION_INTERVAL}.min unless status
             select
             when chunk = chunks.receive
               if chunk
@@ -275,10 +283,10 @@ module CrystalLLM
               status = exited
               # What the command left running in its group goes with it.
               kill_group(process)
-            when timeout(remaining || 365.days)
+            when timeout(wait)
               if status
                 break
-              else
+              elsif remaining && remaining <= wait
                 timed_out = true
                 kill_group(process)
                 status = exits.receive
@@ -287,7 +295,12 @@ module CrystalLLM
           end
           finished = true
         ensure
-          kill_group(process) unless finished
+          unless finished
+            kill_group(process)
+            # The caller removes the run's files next, so nothing may still
+            # be writing them.
+            exits.receive unless status
+          end
           chunks.close
           stdout_r.close
           stderr_r.close

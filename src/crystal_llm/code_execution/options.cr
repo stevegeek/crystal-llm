@@ -1,5 +1,5 @@
 # Crystal-only: the options Hash `CodeExecution.options` returns in
-# lib/ruby_llm/code_execution.rb @ ruby_llm 2.2.3.
+# lib/ruby_llm/code_execution.rb @ ruby_llm 2.3.0.
 module CrystalLLM
   class CodeExecution < Tool
     # The options `Chat#with_code_execution` was given, checked, with the
@@ -10,6 +10,9 @@ module CrystalLLM
     #     chat.with_code_execution(gems: %w[prawn]).code_execution.as(CrystalLLM::CodeExecution::Options).languages
     #     # => ["ruby", "shell"]
     class Options
+      # A tool code may call, as `tools:` names it.
+      alias CodeTool = Tool | Tool.class | String
+
       getter sandbox : SandboxSetting = nil
       getter escalate_to : Escalations? = nil
       getter languages = [] of String
@@ -20,6 +23,14 @@ module CrystalLLM
       getter virtualenv : String? = nil
       getter node_modules : String? = nil
       getter mounts : MountsSetting? = nil
+
+      # The tools code may call: true for every one that needs no approval,
+      # or those chosen, each a Tool, its class, or its name. An Agent class
+      # is kept as the Tool it becomes.
+      getter tools : Bool | Array(CodeTool) | Nil = nil
+
+      # Whether the code that calls `tools` runs on the provider's servers.
+      getter native : Bool? = nil
       getter keys : Array(String)
 
       @given_languages : Array(String)? = nil
@@ -29,8 +40,9 @@ module CrystalLLM
       # Checks the options in *sources*, NamedTuples or Hashes, and returns
       # them. Raises ArgumentError for an unknown option, a nil value, a
       # package option given with its prebuilt counterpart, a sandbox name
-      # the model cannot use, mounts that are not a Hash or a Proc, or a
-      # language code execution does not run.
+      # the model cannot use, mounts that are not a Hash or a Proc or that
+      # overlap, a language code execution does not run, `tools` that name no
+      # tools, or `native` without them.
       #
       # :nodoc:
       def self.build(*sources) : Options
@@ -55,6 +67,7 @@ module CrystalLLM
         end
         options = new(keys.uniq)
         sources.each { |source| source.each { |name, value| options.assign(name.to_s, value) } }
+        options.check_native
         options.fill_languages
         options
       end
@@ -64,7 +77,8 @@ module CrystalLLM
       end
 
       # Returns the options as JSON: those that are data. `sandbox`,
-      # `escalate_to`, and a `mounts` Proc are objects and are left out.
+      # `escalate_to`, and a `mounts` Proc are objects and are left out, and
+      # `tools` lists names.
       def to_h : Hash(String, JSON::Any)
         hash = {} of String => JSON::Any
         keys.each do |key|
@@ -79,6 +93,12 @@ module CrystalLLM
           when "mounts"
             value = mounts
             hash[key] = Support::JSONValue.any(value) if value.is_a?(Mounts)
+          when "native" then native.try { |value| hash[key] = JSON::Any.new(value) }
+          when "tools"
+            case value = tools
+            when Bool  then hash[key] = JSON::Any.new(value)
+            when Array then hash[key] = Support::JSONValue.any(value.map { |tool| Options.tool_name(tool) })
+            end
           end
         end
         hash
@@ -93,7 +113,7 @@ module CrystalLLM
         keys == other.keys && sandbox == other.sandbox && escalate_to == other.escalate_to &&
           languages == other.languages && gems == other.gems && python == other.python && npm == other.npm &&
           gem_home == other.gem_home && virtualenv == other.virtualenv && node_modules == other.node_modules &&
-          mounts == other.mounts
+          mounts == other.mounts && tools == other.tools && native == other.native
       end
 
       # :nodoc:
@@ -109,7 +129,16 @@ module CrystalLLM
         when "virtualenv"   then @virtualenv = Options.path(value, name)
         when "node_modules" then @node_modules = Options.path(value, name)
         when "mounts"       then @mounts = Options.mounts(value)
+        when "tools"        then @tools = Options.code_tools(value)
+        when "native"       then @native = Options.native(value)
         end
+      end
+
+      # :nodoc:
+      protected def check_native : Nil
+        return if !native || tools
+
+        raise ArgumentError.new("native: says where code that calls tools runs, so pass tools: with it")
       end
 
       # :nodoc:
@@ -197,7 +226,7 @@ module CrystalLLM
       # :ditto:
       def self.mounts(value : Hash | NamedTuple) : MountsSetting
         mounts = mounts_hash(value)
-        mounts.each_key { |name| CodeExecution.mount_name(name) }
+        CodeExecution.mount_paths(mounts)
         mounts
       end
 
@@ -216,6 +245,57 @@ module CrystalLLM
       # :ditto:
       def self.mounts_hash(value) : Mounts
         raise ArgumentError.new("mounts: takes a Hash or a Proc that returns one")
+      end
+
+      # :nodoc:
+      def self.native(value : Bool) : Bool
+        value
+      end
+
+      # :ditto:
+      def self.native(value) : Bool
+        raise ArgumentError.new("native: takes true or false")
+      end
+
+      # :nodoc:
+      def self.code_tools(value : Bool) : Bool | Array(CodeTool)
+        value
+      end
+
+      # :ditto:
+      def self.code_tools(value : Array | Tuple) : Bool | Array(CodeTool)
+        chosen = [] of CodeTool
+        value.each { |tool| chosen << code_tool(tool) }
+        chosen
+      end
+
+      # :ditto:
+      def self.code_tools(value) : Bool | Array(CodeTool)
+        raise ArgumentError.new("tools: takes true, false, or an Array of tools and tool names")
+      end
+
+      # The name of *tool*, as `to_h` gives it.
+      #
+      # :nodoc:
+      def self.tool_name(tool : CodeTool) : String
+        case tool
+        in String     then tool
+        in Tool       then tool.qualified_name
+        in Tool.class then [tool.namespace, tool.tool_name].compact.join('_')
+        end
+      end
+
+      private def self.code_tool(tool) : CodeTool
+        case tool
+        when Tool, Tool.class then tool
+        when String, Symbol   then tool.to_s
+        else
+          if tool.responds_to?(:to_tool)
+            tool.to_tool
+          else
+            raise ArgumentError.new("tools: takes true, false, or an Array of tools and tool names")
+          end
+        end
       end
 
       private def self.mount_directory(value : String | Path) : String

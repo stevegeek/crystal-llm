@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/sandbox/mxc.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/sandbox/mxc.rb @ ruby_llm 2.3.0
 module CrystalLLM
   module Sandbox
     # Runs commands with an `MXC::Sandbox` class or instance: Bubblewrap on
