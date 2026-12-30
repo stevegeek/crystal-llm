@@ -12,7 +12,7 @@ module CrystalLLM
       include Support::Inspectable
 
       # What a criterion's value can be: a verdict (true, false, or nil when
-      # the evaluator abstained), a native decision, or a refusal to make one.
+      # the evaluator abstained) or a native decision.
       alias Value = Bool | Probability | Score | Choice | Refusal | Nil
 
       # Returns the criterion name.
@@ -40,7 +40,7 @@ module CrystalLLM
       # :nodoc:
       def initialize(*, name : String | Symbol, value : Value = nil, @reason : String? = nil, minimum : Number? = nil,
                      @error : Exception? = nil, @model : String? = nil, @evidence : JSON::Any? = nil)
-        if !minimum.nil? && !value.is_a?(Probability | Score | Refusal)
+        if !minimum.nil? && !value.is_a?(Probability) && !value.is_a?(Score) && !value.is_a?(Refusal)
           raise ArgumentError.new("Minimum applies only to a probability or score")
         end
 

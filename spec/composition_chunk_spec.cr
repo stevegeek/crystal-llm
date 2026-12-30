@@ -1,5 +1,4 @@
 # ported from spec/ruby_llm/composition_chunk_spec.rb @ ruby_llm 2.3.0
-
 require "./spec_helper"
 
 describe CrystalLLM::CompositionChunk do

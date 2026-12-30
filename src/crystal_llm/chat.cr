@@ -2031,7 +2031,7 @@ module CrystalLLM
     end
 
     # :ditto:
-    def add_completion(response : Message, *, record_usage : Bool = false, & : -> _) : Message
+    def add_completion(response : Message, *, record_usage : Bool = false, & : ->) : Message
       owned do
         if response.crystal_llm_usage_entries.empty?
           record_out_of_band_usage(response)
