@@ -52,6 +52,11 @@ describe CrystalLLM::Transport::EnvironmentProxy do
       proxy_for("http://10.0.0.1", {"http_proxy" => PROXY}).should eq(PROXY)
     end
 
+    it "never proxies a link-local address, where cloud credentials are handed out" do
+      proxy_for("http://169.254.169.254/latest", {"http_proxy" => PROXY}).should be_nil
+      proxy_for("http://169.254.170.2", {"http_proxy" => PROXY}).should be_nil
+    end
+
     it "reads the value as http_proxy of the configuration is read" do
       EnvironmentProxy.for(URI.parse("http://api.invalid"), env: {"http_proxy" => "http://user:p%40ss@proxy.test:3128"})
         .not_nil!.authorization.should eq("Basic #{Base64.strict_encode("user:p@ss")}")

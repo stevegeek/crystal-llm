@@ -25,6 +25,9 @@ module CrystalLLM
     #   the two can be told apart, and `CGI_HTTP_PROXY` stands in.
     #
     # Divergences:
+    # - A link-local address (`169.254.*`) is never proxied. The metadata
+    #   servers that hand out cloud credentials answer there, over plain
+    #   HTTP, and only to the machine itself.
     # - The environment is read for every request. Faraday reads it when a
     #   connection is made for a path relative to the connection's URL.
     # - A port in `no_proxy` is compared with the URL's own. Faraday drops
@@ -50,7 +53,7 @@ module CrystalLLM
         return unless value
 
         address = address_of(host, timeout)
-        return if address && (address.starts_with?("127.") || address == "::1")
+        return if address && (address.starts_with?("127.") || address.starts_with?("169.254.") || address == "::1")
 
         port = url.port || URI.default_port(scheme)
         no_proxy = env["no_proxy"]? || env["NO_PROXY"]?
