@@ -11,7 +11,7 @@ require "file_utils"
 module ChatSkillsSandboxSpec
   FIXTURES = File.expand_path("fixtures/skills", __DIR__)
 
-  def self.with_chat(& : CrystalLLM::Chat ->) : Nil
+  def self.with_chat(&) : Nil
     SandboxBackend.require!
     cache_dir = File.tempname("crystal_llm-packages-spec")
     Dir.mkdir(cache_dir)

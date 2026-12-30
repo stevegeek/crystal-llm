@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/gemini_judgments_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/providers/gemini_judgments_spec.rb @ ruby_llm 2.3.0.
 # The requests ruby_llm stubs are answered by a local server the Gemini
 # provider is pointed at. A question is its definition until `Judge` is
 # ported, so the judgments go through `Judgment.judge`.

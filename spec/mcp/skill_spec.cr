@@ -206,14 +206,14 @@ module MCPSkillSpec
   end
 
   # A server whose PDF skill a chat has.
-  def self.chatting(& : Docs, CrystalLLM::Chat ->) : Nil
+  def self.chatting(&) : Nil
     docs do |docs|
       docs.chat.with_skills(docs.skill)
       yield docs, docs.chat
     end
   end
 
-  def self.coding(& : Docs, CrystalLLM::Chat ->) : Nil
+  def self.coding(&) : Nil
     chatting do |docs, chat|
       chat.with_code_execution
       yield docs, chat
@@ -637,8 +637,6 @@ describe CrystalLLM::MCP::Skill do
         end
       end
 
-      # These need the budget that reserves room for the header, of the
-      # chat's own port.
       it "counts the header of a loaded skill in the budget for its result" do
         MCPSkillSpec.coding do |docs, chat|
           chat.with_context_budget(window: 1000, per_result: 0.5)
@@ -660,7 +658,6 @@ describe CrystalLLM::MCP::Skill do
         end
       end
 
-      # These need the approval gate of `CodeExecution`'s own port.
       it "waits for approval of every run once the model loaded the skill" do
         MCPSkillSpec.coding do |docs, chat|
           docs.waits_for_approval?.should be_false

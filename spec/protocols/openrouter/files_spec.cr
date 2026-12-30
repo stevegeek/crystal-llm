@@ -1,5 +1,5 @@
 # ported from the OpenRouter examples of spec/ruby_llm/protocols/files_spec.rb and
-# spec/ruby_llm/protocols/files_provider_options_spec.rb @ ruby_llm 2.2.3.
+# spec/ruby_llm/protocols/files_provider_options_spec.rb @ ruby_llm 2.3.0.
 
 require "../../spec_helper"
 require "../../support/openrouter_provider"

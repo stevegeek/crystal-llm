@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/version.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/version.rb @ ruby_llm 2.3.0
 module CrystalLLM
-  VERSION = "2.2.3"
+  VERSION = "2.3.0"
 end

@@ -86,14 +86,14 @@ module ChatNativeFileEditingSpec
 
   # Runs a chat whose first response holds *patches* and whose second one
   # finishes.
-  def self.patching(store : CrystalLLM::FileStore, *patches : String, & : CrystalLLM::Chat, Array(TransportSpec::Request) ->) : Nil
+  def self.patching(store : CrystalLLM::FileStore, *patches : String, &) : Nil
     serve([response("[#{patches.join(", ")}]"), response(FINISH)]) do |base, requests|
       yield openai_chat(base, store), requests
     end
   end
 
   # The same chat, streaming one response made of *events*.
-  def self.streaming(store : CrystalLLM::FileStore, *events : String, & : CrystalLLM::Chat ->) : Nil
+  def self.streaming(store : CrystalLLM::FileStore, *events : String, &) : Nil
     body = events.join do |event|
       data = j(event)
       "event: #{data["type"].as_s}\ndata: #{data.to_json}\n\n"
@@ -122,7 +122,7 @@ module ChatNativeFileEditingSpec
      usage: {input_tokens: 10, output_tokens: 2}}.to_json
   end
 
-  def self.editing(store : CrystalLLM::FileStore, *bodies : String, & : CrystalLLM::Chat, Array(TransportSpec::Request) ->) : Nil
+  def self.editing(store : CrystalLLM::FileStore, *bodies : String, &) : Nil
     serve(bodies.to_a + [DONE]) do |base, requests|
       CrystalLLM::Provider.register(:anthropic, CrystalLLM::Providers::Anthropic)
       CrystalLLM.config.anthropic_api_key = "test-key"

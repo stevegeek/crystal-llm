@@ -31,7 +31,7 @@ module ChatFileStoreSandboxSpec
     end.chat(model: "scripted-1").with_file_store.with_code_execution
   end
 
-  def self.with_chat(& : CrystalLLM::Chat ->) : Nil
+  def self.with_chat(&) : Nil
     SandboxBackend.require!
     cache_dir = tempdir("crystal_llm-packages-spec")
     begin
@@ -41,7 +41,7 @@ module ChatFileStoreSandboxSpec
     end
   end
 
-  def self.with_folder_chat(& : CrystalLLM::Chat, String ->) : Nil
+  def self.with_folder_chat(&) : Nil
     with_chat do |chat|
       root = tempdir("crystal_llm-store")
       begin

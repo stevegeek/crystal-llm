@@ -505,7 +505,7 @@ end
 
 describe CrystalLLM::MCP::InputRequest do
   # ported from "keeps a server question as the same object, under its old
-  # names" of spec/ruby_llm/tool_ask_spec.rb @ ruby_llm 2.2.3.
+  # names" of spec/ruby_llm/tool_ask_spec.rb @ ruby_llm 2.3.0.
   it "keeps a server question as the same object, under its old names" do
     CrystalLLM::MCP::InputRequest.should eq(CrystalLLM::Question)
     (CrystalLLM::MCP::InputRequiredError < CrystalLLM::InputRequiredError).should be_true

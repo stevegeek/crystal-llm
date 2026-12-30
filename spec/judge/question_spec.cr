@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/judge/question_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/judge/question_spec.rb @ ruby_llm 2.3.0
 require "../spec_helper"
 
 private def scope : CrystalLLM::Judge

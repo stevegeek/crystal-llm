@@ -405,7 +405,7 @@ private def tool_call(name : String = "lookup") : CrystalLLM::ToolCall
   CrystalLLM::ToolCall.new(id: "call_1", name: name, provider_call_id: "provider_call_1")
 end
 
-# Ports spec/ruby_llm/provider_spec.rb @ ruby_llm 2.2.3.
+# Ports spec/ruby_llm/provider_spec.rb @ ruby_llm 2.3.0.
 #
 # The upstream examples that use a shipped provider as the vehicle for
 # base-class behaviour run here against `FakeLLM::Provider` and the
@@ -1792,7 +1792,7 @@ describe CrystalLLM::Provider do
     end
   end
 
-  # Ports spec/ruby_llm/provider_capability_augmenters_spec.rb @ ruby_llm 2.2.3
+  # Ports spec/ruby_llm/provider_capability_augmenters_spec.rb @ ruby_llm 2.3.0
   # as far as the base goes: every upstream example there tests the augmenter
   # of a shipped provider.
   describe ".capabilities" do

@@ -26,7 +26,7 @@ private ENTRIES = <<-JSON
    "text", null]
   JSON
 
-# ruby_llm 2.2.3 has no spec for Protocol::ReplayedArguments: these follow
+# ruby_llm 2.3.0 has no spec for Protocol::ReplayedArguments: these follow
 # lib/ruby_llm/protocol/replayed_arguments.rb.
 describe CrystalLLM::Protocol::ReplayedArguments do
   describe ".malformed_call_ids" do

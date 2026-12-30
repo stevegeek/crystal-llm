@@ -6,7 +6,7 @@ require "./support/fake_operations"
 # ruby_llm's embedding specs run against live providers. Here the same
 # behaviour is driven through the fake operations provider.
 #
-# "#vector" ports spec/ruby_llm/embedding_vector_spec.rb @ ruby_llm 2.2.3.
+# "#vector" ports spec/ruby_llm/embedding_vector_spec.rb @ ruby_llm 2.3.0.
 # An encoded or empty row is read with `#raw_vector`, which is what
 # ruby_llm's `#vector` returns.
 describe CrystalLLM::Embedding do

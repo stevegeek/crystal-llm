@@ -67,7 +67,7 @@ private EXPECTED = <<-JSON
   JSON
 
 # The reader that stands in for the avro gem ruby_llm's Cohere datasets use
-# (lib/ruby_llm/protocols/cohere/datasets.rb @ ruby_llm 2.2.3).
+# (lib/ruby_llm/protocols/cohere/datasets.rb @ ruby_llm 2.3.0).
 describe CrystalLLM::Protocols::Cohere::Avro do
   it "reads the records of a container file" do
     read(AvroSpec.text_file("first", "second")).should eq([JSON.parse(%({"text": "first"})),

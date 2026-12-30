@@ -103,7 +103,7 @@ module ChatToolSearchSpec
   end
 
   def self.with_chat(replies : Array(FakeLLM::Reply),
-                     & : CrystalLLM::Chat, Array(TransportSpec::Request) ->) : Nil
+                     &) : Nil
     OpenAISpec.with_base(replies) do |base, requests|
       CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
       CrystalLLM.config.openai_api_key = "test-key"
@@ -131,7 +131,7 @@ module ChatToolSearchSpec
   # A chat on *provider* whose requests the responses recorded for
   # *example* answer.
   def self.with_recorded(provider : String, example : String,
-                         & : CrystalLLM::Chat, Array(TransportSpec::Request) ->) : Nil
+                         &) : Nil
     RecordedChat.with_provider(provider, "chat_deferred_tools_with_#{provider}_claude-haiku-4-5_#{example}") do |requests|
       chat = CrystalLLM.chat(model: "claude-haiku-4-5", provider: provider)
         .with_tools(WeatherLookup, StockPrice, defer: true)

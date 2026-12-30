@@ -137,7 +137,7 @@ module ChatProgrammaticToolCallingSpec
   # Answers each request with the next of *replies*, a message or the text
   # of an event stream, and yields a chat on *provider* and the requests.
   def self.with_turns(provider : String, *replies : JSON::Any | String,
-                      & : CrystalLLM::Chat, Array(TransportSpec::Request) ->) : Nil
+                      &) : Nil
     CodeToolsSpec.needs!(provider)
     handler = ->(context : HTTP::Server::Context, count : Int32) do
       case reply = replies[count - 1]?

@@ -1,5 +1,5 @@
 # Crystal-only: the in-tree counterpart of the mxc gem 0.4.1 (lib/mxc.rb and
-# lib/mxc/*.rb) that ruby_llm 2.2.3's Sandbox runs commands with, and of the
+# lib/mxc/*.rb) that ruby_llm 2.3.0's Sandbox runs commands with, and of the
 # Linux backends of the MXC SDK it binds (Bubblewrap and Landlock).
 require "./mxc/error"
 require "./mxc/configuration"

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/ollama_cloud/models.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/ollama_cloud/models.rb @ ruby_llm 2.3.0
 module CrystalLLM
   module Providers
     class OllamaCloud < Provider

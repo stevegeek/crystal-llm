@@ -10,10 +10,10 @@ Crystal code differs from upstream and why.
 
 ## Upstream reference and versioning
 
-- **Upstream reference: ruby_llm v2.2.3.** Every ported file says so in its
+- **Upstream reference: ruby_llm v2.3.0.** Every ported file says so in its
   header (see "Header convention" below).
 - **The version tracks upstream.** CrystalLLM `X.Y.Z` has the public surface of
-  ruby_llm `X.Y.Z`; the current version is **2.2.3** (`shard.yml` and
+  ruby_llm `X.Y.Z`; the current version is **2.3.0** (`shard.yml` and
   `CrystalLLM::VERSION` in `src/crystal_llm/version.cr`). The version moves only
   when the port of the matching upstream release is complete.
 - Everything in upstream's `lib/` is ported except the Rails layer
@@ -125,7 +125,7 @@ Ruby library (`support/fiber_local.cr`, `support/json_value.cr`,
 ## Porting the next upstream release
 
 1. **Diff the tags.** In a clone of ruby_llm,
-   `git diff v2.2.3..<new-tag> --stat -- lib spec` lists what changed. The 1:1
+   `git diff v2.3.0..<new-tag> --stat -- lib spec` lists what changed. The 1:1
    layout keeps the rest mechanical: each changed `lib/ruby_llm/<x>.rb` maps to
    `src/crystal_llm/<x>.cr`, each changed `spec/ruby_llm/<x>_spec.rb` to
    `spec/<x>_spec.cr`.
@@ -300,6 +300,21 @@ code.
   method of another name (`ask_later_body(message, attachments)`) that both
   the parent's `ask_later` and the wrapper call, or wrap the body where it
   is defined.
+
+- **A class that has subclasses, as the type of a block's argument.** With
+  `def with_chat(& : Chat ->)` and `yield Chat.new`, a call on the argument
+  that takes a block, inside a block of a method that rescues
+  (`expect_raises`), crashes codegen: "BUG: trying to downcast Chat+ <-
+  Chat". Leave the block unrestricted (`&`), or yield the parent
+  (`provider.as(CrystalLLM::Provider)`). The spec helpers do.
+- **The first subclass of a class in `Instrumentation::Value`.** The union
+  names a class differently once it has a subclass, so a first subclass
+  declared after the union was resolved is a compile error in `Hash`
+  (`@entries` again). `Chat`, which applications subclass, therefore has an
+  unused subclass in `chat.cr`.
+- **Calling `new` through a variable that can hold any Error class.** The
+  call is checked against every subclass, and `MCP::TaskError.new` needs a
+  task. Loop over such a list with a macro.
 
 ## Area reference
 
@@ -2231,5 +2246,6 @@ llm_requests.last.options["schema"]
   `protocols/`, and `transport/`, so the port was redone file by file against
   the v2.2.3 tag rather than patched forward. Neither `crest` nor
   `awscr-signer` is a dependency any more: the transport runs on the standard
-  library and SigV4 is upstream's own implementation. Every ported file now
-  carries `@ ruby_llm 2.3.0`.
+  library and SigV4 is upstream's own implementation.
+- **2.3.0.** Patched forward from 2.2.3, file by file from the diff of the two
+  tags. Every ported file now carries `@ ruby_llm 2.3.0`.

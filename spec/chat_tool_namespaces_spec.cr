@@ -167,7 +167,7 @@ module ChatToolNamespacesSpec
   # Runs a server that answers the nth Messages request with a message
   # holding the nth of *contents*, the JSON of its blocks, and yields a chat
   # on Anthropic pointed at it and the requests received so far.
-  def self.stub_turns(*contents : String, & : CrystalLLM::Chat, Array(TransportSpec::Request) ->) : Nil
+  def self.stub_turns(*contents : String, &) : Nil
     turns = contents.to_a
     handler = ->(context : HTTP::Server::Context, count : Int32) do
       if blocks = turns[count - 1]?
@@ -189,7 +189,7 @@ module ChatToolNamespacesSpec
   # Runs a server that answers every request with *body*, and yields a chat
   # on Anthropic pointed at it and the requests received so far.
   def self.with_server(body : String, content_type : String = "application/json",
-                       & : CrystalLLM::Chat, Array(TransportSpec::Request) ->) : Nil
+                       &) : Nil
     handler = ->(context : HTTP::Server::Context, _count : Int32) do
       context.response.content_type = content_type
       context.response.print(body)

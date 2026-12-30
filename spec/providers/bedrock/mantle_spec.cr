@@ -28,7 +28,7 @@ end
 private FILE_DOCUMENT = %({"type": "document", "source": {"type": "file", "file_id": "file_1"}})
 
 # A chat with Claude on a mantle endpoint that answers *reply*.
-private def with_mantle_chat(reply : String, & : CrystalLLM::Chat, Array(TransportSpec::Request) ->) : Nil
+private def with_mantle_chat(reply : String, &) : Nil
   BedrockSpec.with_server(BedrockSpec.json_handler(reply)) do |base, requests|
     BedrockSpec.register
     CrystalLLM.config.bedrock_region = "us-east-1"

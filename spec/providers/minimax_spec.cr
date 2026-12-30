@@ -81,7 +81,7 @@ end
 # Yields a chat on *id* against a server that answers *first*, when given, then
 # empty Responses replies, and returns the requests it received.
 private def with_chat(id : String, protocol : String? = nil, first : FakeLLM::Reply? = nil,
-                      & : CrystalLLM::Chat ->) : Array(TransportSpec::Request)
+                      &) : Array(TransportSpec::Request)
   received = [] of TransportSpec::Request
   OpenAISpec.with_base([first, responses_reply].compact) do |base, requests|
     CrystalLLM::Provider.register(:minimax, CrystalLLM::Providers::MiniMax)

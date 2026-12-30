@@ -878,7 +878,7 @@ describe CrystalLLM::Protocol do
   end
 end
 
-# Ports spec/ruby_llm/protocol_contract_spec.rb @ ruby_llm 2.2.3.
+# Ports spec/ruby_llm/protocol_contract_spec.rb @ ruby_llm 2.3.0.
 #
 # Each provider operation is served by a trio of wire seams the Protocol base
 # leaves abstract: render_* serializes the request, *_url names the endpoint,

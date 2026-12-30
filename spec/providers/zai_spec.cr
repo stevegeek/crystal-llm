@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/zai_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/providers/zai_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm drives these through Chat; here they go through the provider and
 # its protocol, against a local server. ruby_llm has no offline examples for

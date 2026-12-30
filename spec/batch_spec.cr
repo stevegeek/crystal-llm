@@ -719,7 +719,7 @@ describe CrystalLLM::Batch do
       end
     end
 
-    # ported from spec/ruby_llm/active_record/acts_as_batch_spec.rb @ ruby_llm 2.2.3
+    # ported from spec/ruby_llm/active_record/acts_as_batch_spec.rb @ ruby_llm 2.3.0
     describe "with a chat deleted before collection" do
       it "keeps answers aligned" do
         FakeOps.with_server(results(answer(0, "First answer"), answer(1, "Second answer"))) do |_requests|
@@ -1003,7 +1003,7 @@ describe CrystalLLM::Batch do
       end
     end
 
-    # ported from spec/ruby_llm/batch_owner_spec.rb @ ruby_llm 2.2.3
+    # ported from spec/ruby_llm/batch_owner_spec.rb @ ruby_llm 2.3.0
     it "attributes each answer to the owner of its chat, and runs its callbacks under that owner" do
       FakeOps.with_server(results(answer(0), answer(1))) do |_requests|
         alice = BatchSpecOwner.new("alice")

@@ -1,5 +1,5 @@
 # ported from the Mistral examples of spec/ruby_llm/protocols/files_spec.rb,
-# files_provider_options_spec.rb and rejected_options_spec.rb @ ruby_llm 2.2.3.
+# files_provider_options_spec.rb and rejected_options_spec.rb @ ruby_llm 2.3.0.
 
 require "../../spec_helper"
 require "../../support/mistral_provider"

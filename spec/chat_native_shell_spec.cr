@@ -116,7 +116,7 @@ module ChatNativeShellSpec
 
   # Runs a chat with the local shell whose nth response holds the nth of
   # *outputs*.
-  def self.openai_turns(*outputs : String, & : CrystalLLM::Chat, Array(TransportSpec::Request) ->) : Nil
+  def self.openai_turns(*outputs : String, &) : Nil
     serve(outputs.to_a.map { |output| response(output) }) { |base, requests| yield openai_chat(base), requests }
   end
 
@@ -154,7 +154,7 @@ module ChatNativeShellSpec
        "usage": {"input_tokens": 10, "output_tokens": 2}})
   end
 
-  def self.anthropic_turns(*bodies : String, & : CrystalLLM::Chat, Array(TransportSpec::Request) ->) : Nil
+  def self.anthropic_turns(*bodies : String, &) : Nil
     serve(bodies.to_a) do |base, requests|
       CrystalLLM::Provider.register(:anthropic, CrystalLLM::Providers::Anthropic)
       CrystalLLM.config.anthropic_api_key = "test-key"

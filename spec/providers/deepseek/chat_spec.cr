@@ -139,7 +139,7 @@ describe CrystalLLM::Providers::DeepSeek::Chat do
 end
 
 # The DeepSeek examples of spec/ruby_llm/protocols/chat_completions/chat_spec.rb
-# and request_shapes_spec.rb @ ruby_llm 2.2.3.
+# and request_shapes_spec.rb @ ruby_llm 2.3.0.
 private SECRET_IMAGE = Path[CompatSpec::FIXTURES, "ruby.png"]
 private SECRET_DATA  = Base64.strict_encode(File.read(SECRET_IMAGE))[0, 32]
 

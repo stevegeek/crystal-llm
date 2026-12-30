@@ -2,7 +2,7 @@
 
 **A Crystal port of [ruby_llm](https://github.com/crmne/ruby_llm) by Carmine Paolino.**
 
-One API for chat, tools, agents, and every other model operation, across 23
+One API for chat, tools, agents, and every other model operation, across 28
 providers. CrystalLLM follows ruby_llm's public API and version numbers, so the
 [ruby_llm guides](https://rubyllm.com) apply after swapping `RubyLLM` for
 `CrystalLLM` and adding the types Crystal asks for.
@@ -16,7 +16,7 @@ chat.with_model("claude-sonnet-5").ask "Now say it as a haiku"
 CrystalLLM.paint("a sunset over mountains in watercolor").save("sunset.png")
 ```
 
-> **Status:** this README describes the port of ruby_llm **2.2.3**.
+> **Status:** this README describes the port of ruby_llm **2.3.0**.
 > [`PORTING.md`](PORTING.md) records what is ported and every place the
 > Crystal API differs.
 
@@ -57,6 +57,16 @@ image.save "sunset.png"
 # Generate videos
 video = CrystalLLM.animate "a paper boat sailing down a rainy gutter"
 video.save "paper_boat.mp4"
+
+# Compose music and sound effects
+CrystalLLM.compose("An upbeat surf rock instrumental").save("surf.mp3")
+```
+
+```crystal
+# Search the web and read pages, without a chat
+search = CrystalLLM.search("Crystal 1.21 release notes", provider: :perplexity, limit: 5)
+page = CrystalLLM.fetch(search.results.first.url, provider: :deepseek)
+puts page.markdown
 ```
 
 ```crystal
@@ -163,11 +173,12 @@ WeatherAssistant.new.ask "What's the weather in Berlin?"
 - **Chat:** conversations with `CrystalLLM.chat`, `ask`, and `say`
 - **Streaming:** a block on `ask` receives each chunk as it arrives
 - **Attachments:** images, video, audio, PDFs, and other documents with `with:`
-- **Structured output:** a `CrystalLLM::Schema` or a `JSON::Serializable` type with `with_schema`; read the answer with `parsed` or `ask_as`
+- **Structured output:** a `CrystalLLM::Schema` or a `JSON::Serializable` type with `with_schema`; read the answer with `parsed` or `ask_as`, also while it streams
+- **Validated answers:** check an answer with your own rules and let the model retry, with `with_schema(schema, validate:, retries:)`
 - **Extended thinking:** `with_thinking`, and the model's reasoning on `Message#thinking`
 - **Citations:** source citations from documents, search, and grounding with `with_citations`
 - **Prompt caching:** `with_caching` and `cache_until_here`
-- **Compaction:** let the provider condense long conversations with `with_compaction`
+- **Compaction:** condense long conversations with `with_compaction`, on every provider
 - **Token counting:** count a request before you send it with `count_tokens`
 - **Fallbacks and cancellation:** retry on backup models with `with_fallbacks`, stop a run with `cancel`
 - **Message queueing:** add messages while a chat runs with `queue`
@@ -176,6 +187,8 @@ WeatherAssistant.new.ask "What's the weather in Berlin?"
 
 - **Tools:** let the model call your Crystal methods
 - **Questions and approval:** a tool can `ask` the person running the chat, and `requires_approval` parks a call until someone approves it
+- **Background tools:** let the model keep working while a slow call runs, with `background`
+- **Limits:** a deadline for each call with `timeout`, and a budget for each turn with `with_tool_options(cost:)`
 - **Provider tools:** web search, code execution, and MCP connectors run by the provider, with `with_provider_tools`
 - **MCP:** connect to MCP servers over Streamable HTTP or stdio, with per-user inputs, tool filtering, tasks, and OAuth, with `CrystalLLM::MCP`
 - **File stores:** keep attachments and long tool results out of the conversation with `with_file_store`
@@ -184,7 +197,7 @@ WeatherAssistant.new.ask "What's the weather in Berlin?"
 - **Prompt templates:** ECR templates in `app/prompts`, rendered with `CrystalLLM.render_prompt`
 - **Workflows:** correlate multi-step runs in your telemetry with `CrystalLLM.workflow`
 - **Judgments:** probabilities, choices, and scores with `CrystalLLM::Judge` and `CrystalLLM.judge`
-- **Code execution:** let the model run code in a sandbox on your own machine with `with_code_execution`
+- **Code execution:** let the model run code in a sandbox on your own machine with `with_code_execution`, and call your tools from it with `tools: true`
 - **Skills:** folders of instructions and scripts in the Agent Skills format, with `with_skills`
 - **Evaluations:** datasets, criteria, and assertions with `CrystalLLM::Evaluation`
 
@@ -193,6 +206,9 @@ WeatherAssistant.new.ask "What's the weather in Berlin?"
 - **Image generation:** `CrystalLLM.paint`
 - **Video generation:** `CrystalLLM.animate`
 - **Audio:** transcribe with `CrystalLLM.transcribe`, generate speech with `CrystalLLM.speak`
+- **Music and sound:** songs, instrumentals, and sound effects with `CrystalLLM.compose`
+- **Web search and fetch:** ranked results and pages as Markdown with `CrystalLLM.search` and `CrystalLLM.fetch`
+- **Voices and vector stores:** manage a provider's with `CrystalLLM::Voice` and `CrystalLLM::VectorStore`
 - **OCR:** documents to markdown with `CrystalLLM.ocr`
 - **Embeddings:** `CrystalLLM.embed`
 - **Reranking:** order retrieval candidates by relevance with `CrystalLLM.rerank`
@@ -206,6 +222,7 @@ WeatherAssistant.new.ask "What's the weather in Berlin?"
 - **Observability:** instrumentation events and OpenTelemetry tracing
 - **Concurrency:** parallel tool calls on fibers
 - **Model registry:** capabilities, limits, and pricing for every model, bundled and refreshable
+- **JavaScript front ends:** stream a chat to the AI SDK's `useChat` or an AG-UI client with `CrystalLLM::UIStream`
 - **Sandboxes:** Bubblewrap and Landlock on Linux, with no external sandbox library
 - **Testing:** script what every chat replies in your specs, with no provider
 
@@ -426,35 +443,40 @@ end
 
 ## Providers
 
-23 providers, plus any OpenAI-compatible API through a provider's
-`*_api_base`. The table follows ruby_llm's provider coverage audit for 2.2:
+28 providers, plus any OpenAI-compatible API through a provider's
+`*_api_base`. The table follows ruby_llm's provider coverage audit:
 ✓ is built in, ◐ partial. Each operation works only on models that offer it.
 
-| Provider | Chat | Streaming | Tools | Structured output | Images in | Thinking | Embeddings | Image gen | Video gen | Speech | Transcription | Moderation | OCR | Rerank | Judgments | Files | Batches |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| OpenAI (`:openai`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ | ✓ | ✓ | | | ✓ | ✓ | ✓ |
-| Anthropic (`:anthropic`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | | | | | | | | ✓ | ✓ |
-| Gemini (`:gemini`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | | ✓ | ✓ | ✓ |
-| Vertex AI (`:vertexai`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ | ✓ | | ✓ | ✓ |
-| Amazon Bedrock (`:bedrock`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ | ✓ | | ✓ | | ✓ | ✓ |
-| Azure OpenAI / Foundry (`:azure`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ | ✓ | ✓ | ✓ | ✓ |
-| xAI (`:xai`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ | ✓ | ✓ | ✓ | | | | | ✓ | ✓ |
-| DeepSeek (`:deepseek`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | | | | | | | | ✓ | |
-| Cohere (`:cohere`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | | ✓ | | ✓ | ✓ | | ✓ | ✓ |
-| Mistral (`:mistral`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ | ✓ | ✓ | ✓ | | | ✓ | ✓ |
-| OpenRouter (`:openrouter`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | ✓ | ✓ | ✓ | ✓ |
-| Perplexity (`:perplexity`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | | | | | | | ✓ | ✓ |
-| Deepgram (`:deepgram`) | ✓ | ✓ | ✓ | | | | | | | ✓ | ✓ | | | | | | |
-| ElevenLabs (`:elevenlabs`) | | | | | | | | ✓ | ✓ | ✓ | ✓ | | | | | ✓ | |
-| Ollama (`:ollama`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | ✓ | ✓ | | | | ✓ | | |
-| Ollama Cloud (`:ollama_cloud`) | ✓ | ✓ | ✓ | | ✓ | ✓ | | | | | | | | | ✓ | | |
-| GPUStack (`:gpustack`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | ✓ | | | |
-| Hetzner (`:hetzner`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | | | | | | | | | |
-| Meta (`:meta`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ | | | ✓ | | | | | ✓ | |
-| MiniMax (`:minimax`) | ✓ | ✓ | ✓ | | ✓ | ✓ | | ✓ | ✓ | ✓ | ✓ | | | | | ✓ | |
-| Moonshot AI (`:moonshot`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | | | | | ✓ | | | ✓ | ✓ |
-| TypeSafe (`:typesafe`) | | | | | | | | | | | | | | | ✓ | | |
-| Z.ai (`:zai`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ | ✓ | | ✓ | | ✓ | | | ✓ | |
+| Provider | Chat | Streaming | Tools | Structured output | Images in | Thinking | Embeddings | Image gen | Video gen | Speech | Music | Transcription | Moderation | OCR | Rerank | Judgments | Web search | Web fetch | Files | Batches |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| OpenAI (`:openai`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ | | ✓ | ✓ | | | ✓ | | | ✓ | ✓ |
+| Anthropic (`:anthropic`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | | | | | | | | | | | ✓ | ✓ |
+| Gemini (`:gemini`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | | | | | ✓ | ✓ |
+| Vertex AI (`:vertexai`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ | ✓ | | | | ✓ | ✓ |
+| Amazon Bedrock (`:bedrock`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | ✓ | ✓ | | ✓ | | | | ✓ | ✓ |
+| Azure OpenAI / Foundry (`:azure`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ | | ✓ | ✓ | ✓ | | | ✓ | ✓ |
+| xAI (`:xai`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ | ✓ | ✓ | | ✓ | | | | | | | ✓ | ✓ |
+| DeepSeek (`:deepseek`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | | | | | | | | | ✓ | ✓ | ✓ | |
+| Antigravity (`:antigravity`) | ✓ | ✓ | | | | | | | | | | | | | | | | | | |
+| Claude Code (`:claude_code`) | ✓ | ✓ | ✓ | | | | | | | | | | | | | | | | | |
+| Codex (`:codex`) | ✓ | ✓ | ✓ | | | | | | | | | | | | | | | | | |
+| ChatGPT (`:chatgpt`) | ✓ | ✓ | ✓ | | | | | | | | | | | | | | | | | |
+| GitHub Copilot (`:copilot`) | ✓ | ✓ | ✓ | | | | | | | | | | | | | | | | | |
+| Cohere (`:cohere`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | | | ✓ | | ✓ | ✓ | | | | ✓ | ✓ |
+| Mistral (`:mistral`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ | | ✓ | ✓ | ✓ | | | | | ✓ | ✓ |
+| OpenRouter (`:openrouter`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ | | | ✓ | ✓ | | | ✓ | ✓ |
+| Perplexity (`:perplexity`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | | | | | | | ✓ | ✓ | | ✓ | ✓ |
+| Deepgram (`:deepgram`) | ✓ | ✓ | ✓ | | | | | | | ✓ | | ✓ | | | | | | | | |
+| ElevenLabs (`:elevenlabs`) | | | | | | | | ✓ | ✓ | ✓ | ✓ | ✓ | | | | | | | ✓ | |
+| Ollama (`:ollama`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | ✓ | | ✓ | | | | ✓ | | | | |
+| Ollama Cloud (`:ollama_cloud`) | ✓ | ✓ | ✓ | | ✓ | ✓ | | | | | | | | | | ✓ | ✓ | ✓ | | |
+| GPUStack (`:gpustack`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ | | | ✓ | | | | | |
+| Hetzner (`:hetzner`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | | | | | | | | | | | |
+| Meta (`:meta`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ | | | | ✓ | | | | | | | ✓ | |
+| MiniMax (`:minimax`) | ✓ | ✓ | ✓ | | ✓ | ✓ | | ✓ | ✓ | ✓ | | ✓ | | | | | | | ✓ | |
+| Moonshot AI (`:moonshot`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | | | | | | ✓ | | | ✓ | ✓ | ✓ | ✓ |
+| TypeSafe (`:typesafe`) | | | | | | | | | | | | | | | | ✓ | | | | |
+| Z.ai (`:zai`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ | ✓ | | | ✓ | | ✓ | | | ✓ | ✓ | ✓ | |
 
 Restrictions per model and endpoint, partial paths, and the remaining gaps are
 in ruby_llm's [Provider API Coverage](https://rubyllm.com/provider-coverage/)
@@ -537,7 +559,7 @@ ruby_llm's documentation describes the same API:
 [Guides](https://rubyllm.com/getting-started/) ·
 [Models](https://rubyllm.com/available-models/) ·
 [Providers](https://rubyllm.com/configuration-providers/) ·
-[What's new in 2.2](https://rubyllm.com/whats-new-in-2-2/).
+[What's new in 2.3](https://rubyllm.com/whats-new-in-2-3/).
 Read it with the table above in mind, and [`PORTING.md`](PORTING.md) for the
 details of each part.
 
@@ -567,7 +589,7 @@ contributors'. This shard ports them to Crystal.
 
 - Original project: https://github.com/crmne/ruby_llm
 - Original documentation: https://rubyllm.com
-- Ported from: ruby_llm 2.2.3
+- Ported from: ruby_llm 2.3.0
 
 ## License
 

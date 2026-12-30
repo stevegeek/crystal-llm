@@ -603,7 +603,6 @@ describe CrystalLLM::Chat do
     end
   end
 
-  # These need the tool timeouts of the chat's own port.
   it "stops a server tool past its timeout and tells the server" do
     ChatWithMCPSpec.using(ChatWithMCPSpec::Files.new, ChatWithMCPSpec.tool_call("wait"),
       ChatWithMCPSpec.answer) do |chat, files|
@@ -964,7 +963,6 @@ describe CrystalLLM::Chat do
       end
     end
 
-    # Needs the notes the chat's own port keeps with a paused call.
     it "gives the model the note on a declined question of a task that then failed" do
       ChatWithMCPSpec.using(ChatWithMCPSpec::TaskFiles.new, ChatWithMCPSpec.tool_call("approve_report"),
         ChatWithMCPSpec.answer) do |chat, files|

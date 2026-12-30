@@ -1,6 +1,6 @@
 # ported from the Mistral examples of spec/ruby_llm/provider_spec.rb,
 # provider_api_base_spec.rb, provider_account_identity_spec.rb and
-# protocol_supported_attachment_spec.rb @ ruby_llm 2.2.3.
+# protocol_supported_attachment_spec.rb @ ruby_llm 2.3.0.
 
 require "../spec_helper"
 require "../support/mistral_provider"

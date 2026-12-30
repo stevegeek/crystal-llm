@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/moonshot_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/providers/moonshot_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm drives these through Chat; here they go through the provider and
 # its protocols, against a local server.

@@ -47,7 +47,7 @@ end
 
 private alias StoredUploads = CrystalLLM::Protocol::StoredUploads
 
-# ruby_llm 2.2.3 specifies Protocol::StoredUploads through
+# ruby_llm 2.3.0 specifies Protocol::StoredUploads through
 # protocol_file_preprocessing_spec.rb; these follow
 # lib/ruby_llm/protocol/stored_uploads.rb directly.
 describe CrystalLLM::Protocol::StoredUploads do

@@ -1,5 +1,5 @@
 # ported from the Anthropic examples of spec/ruby_llm/protocols/files_spec.rb,
-# files_provider_options_spec.rb, and rejected_options_spec.rb @ ruby_llm 2.2.3
+# files_provider_options_spec.rb, and rejected_options_spec.rb @ ruby_llm 2.3.0
 #
 # Where ruby_llm stubs HTTP, the requests here go to a server on 127.0.0.1.
 require "../anthropic_helper"

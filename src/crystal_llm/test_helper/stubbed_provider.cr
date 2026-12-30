@@ -181,8 +181,9 @@ module CrystalLLM
       previous_def(method, url, &block)
     end
 
-    def self.basic(config : Configuration = CrystalLLM.config, & : Client::Builder ->) : Client
-      previous_def(config) do |faraday|
+    def self.basic(config : Configuration = CrystalLLM.config, *, read_timeout : Int32 | Float64 | Nil = nil,
+                   & : Client::Builder ->) : Client
+      previous_def(config, read_timeout: read_timeout) do |faraday|
         faraday.use TestHelper::StrayMiddleware
         yield faraday
       end

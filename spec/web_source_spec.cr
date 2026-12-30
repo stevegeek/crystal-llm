@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/web_source_spec.rb @ ruby_llm 2.2.3. The examples that read each
+# ported from spec/ruby_llm/web_source_spec.rb @ ruby_llm 2.3.0. The examples that read each
 # provider's payloads return with the protocols; a spec provider stands in.
 
 require "./spec_helper"

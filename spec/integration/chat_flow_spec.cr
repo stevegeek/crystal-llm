@@ -37,7 +37,7 @@ module ChatFlowSpec
 
   # Runs a server answering with *replies* and yields a chat on gpt-4o over
   # Chat Completions, configured for it.
-  def self.with_chat(*replies : FakeLLM::Reply, & : CrystalLLM::Chat, Array(TransportSpec::Request) ->) : Nil
+  def self.with_chat(*replies : FakeLLM::Reply, &) : Nil
     OpenAISpec.with_base(replies.to_a) do |base, requests|
       CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
       context = CrystalLLM::Context.new(OpenAISpec.config("#{base}/v1"))

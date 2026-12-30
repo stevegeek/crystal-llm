@@ -173,21 +173,23 @@ describe CrystalLLM::Error do
   end
 
   describe "default messages" do
-    {
-      CrystalLLM::BadRequestError            => "Invalid request - please check your input",
-      CrystalLLM::ForbiddenError             => "Forbidden - you do not have permission to access this resource",
-      CrystalLLM::ContextLengthExceededError => "Context length exceeded",
-      CrystalLLM::OverloadedError            => "Service overloaded - please try again later",
-      CrystalLLM::PaymentRequiredError       => "Payment required - please top up your account",
-      CrystalLLM::RateLimitError             => "Rate limit exceeded - please wait a moment",
-      CrystalLLM::ServerError                => "API server error - please try again",
-      CrystalLLM::ServiceUnavailableError    => "API server unavailable - please try again later",
-      CrystalLLM::UnauthorizedError          => "Invalid API key - check your credentials",
-    }.each do |error_class, message|
-      it "explains #{error_class} when the provider says nothing" do
-        error_class.default_message.should eq(message)
-        error_class.new.message.should eq(message)
+    # A macro loop: a variable that holds these classes could hold any
+    # Error class, and `MCP::TaskError.new` needs a task.
+    {% for error_class, message in {
+                                     CrystalLLM::BadRequestError            => "Invalid request - please check your input",
+                                     CrystalLLM::ForbiddenError             => "Forbidden - you do not have permission to access this resource",
+                                     CrystalLLM::ContextLengthExceededError => "Context length exceeded",
+                                     CrystalLLM::OverloadedError            => "Service overloaded - please try again later",
+                                     CrystalLLM::PaymentRequiredError       => "Payment required - please top up your account",
+                                     CrystalLLM::RateLimitError             => "Rate limit exceeded - please wait a moment",
+                                     CrystalLLM::ServerError                => "API server error - please try again",
+                                     CrystalLLM::ServiceUnavailableError    => "API server unavailable - please try again later",
+                                     CrystalLLM::UnauthorizedError          => "Invalid API key - check your credentials",
+                                   } %}
+      it "explains {{ error_class }} when the provider says nothing" do
+        {{ error_class }}.default_message.should eq({{ message }})
+        {{ error_class }}.new.message.should eq({{ message }})
       end
-    end
+    {% end %}
   end
 end

@@ -1,5 +1,5 @@
 # ported from the Gemini examples of spec/ruby_llm/protocols/files_spec.rb and
-# spec/ruby_llm/protocols/files_provider_options_spec.rb @ ruby_llm 2.2.3.
+# spec/ruby_llm/protocols/files_provider_options_spec.rb @ ruby_llm 2.3.0.
 #
 # The requests ruby_llm stubs go to a local server, and the private seams it
 # calls with `send` are read through a subclass. The examples about waiting

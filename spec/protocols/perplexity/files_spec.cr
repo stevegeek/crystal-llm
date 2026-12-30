@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/perplexity/files_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/perplexity/files_spec.rb @ ruby_llm 2.3.0
 #
 # Where ruby_llm stubs the connection, a local server answers it.
 require "../../providers/perplexity_helper"

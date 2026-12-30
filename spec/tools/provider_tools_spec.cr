@@ -20,7 +20,7 @@ private def aliases : ProviderTools::Aliases
 end
 
 describe CrystalLLM::Tools::ProviderTools do
-  # Ports spec/ruby_llm/tools/provider_tools_spec.rb @ ruby_llm 2.2.3.
+  # Ports spec/ruby_llm/tools/provider_tools_spec.rb @ ruby_llm 2.3.0.
   it "passes raw tool hashes through unchanged" do
     raw_tool = json_hash(%({"type": "custom", "name": "mixed_keys"}))
 

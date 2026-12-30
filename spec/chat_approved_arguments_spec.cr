@@ -143,7 +143,7 @@ module ChatApprovedArgumentsSpec
     approved_with(tool, amount) { }
   end
 
-  def self.approved_with(tool : CrystalLLM::Tool.class, amount : Int32 = 50, & : CrystalLLM::Chat ->) : CrystalLLM::Message
+  def self.approved_with(tool : CrystalLLM::Tool.class, amount : Int32 = 50, &) : CrystalLLM::Message
     chat = stubbed_chat(calls("call_1"), tool: tool)
     id = pending_id(chat)
     yield chat

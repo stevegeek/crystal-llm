@@ -273,7 +273,7 @@ module AnthropicSpec
   # The same server, with the global configuration pointing the Anthropic
   # provider at it and a chat with *model*.
   def self.with_chat(*replies : FakeLLM::Reply, model : String = "claude-haiku-4-5",
-                     & : CrystalLLM::Chat, Array(TransportSpec::Request) ->) : Nil
+                     &) : Nil
     with_server(replies.to_a) do |provider, requests|
       CrystalLLM::Provider.register(:anthropic, CrystalLLM::Providers::Anthropic)
       CrystalLLM.config.anthropic_api_key = "test-key"

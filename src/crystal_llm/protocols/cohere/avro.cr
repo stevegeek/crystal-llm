@@ -1,6 +1,6 @@
 # Crystal-only: reads the Avro object container files Cohere stores batch
 # results and processed datasets in. ruby_llm reads them with the optional
-# avro gem (lib/ruby_llm/protocols/cohere/datasets.rb @ ruby_llm 2.2.3);
+# avro gem (lib/ruby_llm/protocols/cohere/datasets.rb @ ruby_llm 2.3.0);
 # there is no Avro shard to depend on, so the reader lives here.
 require "compress/deflate"
 require "json"
