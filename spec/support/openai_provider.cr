@@ -120,14 +120,18 @@ module OpenAISpec
   # Runs a server on 127.0.0.1 that answers the nth request with the nth of
   # *replies* (the last one again once they run out), and yields a provider
   # configured for it and the requests received so far.
+  #
+  # The provider is yielded as a `Provider`: typed as `Providers::OpenAI`,
+  # which `vector_store_spec` subclasses, Crystal 1.21 crashes in codegen
+  # ("trying to downcast ... OpenAI+") when both specs are compiled together.
   def self.with_server(replies : Array(FakeLLM::Reply),
-                       & : CrystalLLM::Providers::OpenAI, Array(TransportSpec::Request) ->) : Nil
-    with_base(replies) { |base, requests| yield provider(config("#{base}/v1")), requests }
+                       & : CrystalLLM::Provider, Array(TransportSpec::Request) ->) : Nil
+    with_base(replies) { |base, requests| yield provider(config("#{base}/v1")).as(CrystalLLM::Provider), requests }
   end
 
   # :ditto:
   def self.with_server(*replies : FakeLLM::Reply,
-                       & : CrystalLLM::Providers::OpenAI, Array(TransportSpec::Request) ->) : Nil
+                       & : CrystalLLM::Provider, Array(TransportSpec::Request) ->) : Nil
     with_server(replies.to_a) { |provider, requests| yield provider, requests }
   end
 
