@@ -274,7 +274,7 @@ module CrystalLLM
 
       # :nodoc:
       def self.model_required?(*, operation : String) : Bool
-        operation != "moderate"
+        operation != "moderate" && super
       end
 
       # :nodoc:

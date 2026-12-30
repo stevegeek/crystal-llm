@@ -1,0 +1,103 @@
+[
+  {
+    "method": "post",
+    "uri": "https://generativelanguage.googleapis.com/v1beta/fileSearchStores",
+    "status": 200,
+    "content_type": "application/json; charset=UTF-8",
+    "body": "{\n  \"name\": \"fileSearchStores/rubyllm-vector-store-integr-t6pjr6zyb7b4\",\n  \"displayName\": \"RubyLLM vector store integration test\",\n  \"createTime\": \"2026-12-23T13:00:18.985922Z\",\n  \"updateTime\": \"2026-12-23T13:00:18.985922Z\",\n  \"embeddingModel\": \"models/gemini-embedding-001\"\n}\n"
+  },
+  {
+    "method": "post",
+    "uri": "https://generativelanguage.googleapis.com/upload/v1beta/files",
+    "status": 200,
+    "content_type": "text/plain; charset=utf-8",
+    "headers": {
+      "x-goog-upload-url": "https://generativelanguage.googleapis.com/upload/v1beta/files?upload_id=AEM5jnFxeoulDuxvOfwHaoy6EjGt__ZEh3tJTXd4pOyv_s47LRfqFNyO3HUJoWcKnvt_XYGo3jhJ_MxgrUiV9uvNsm9EhL24s_Qg7GMdqk5ywg&upload_protocol=resumable"
+    },
+    "body": ""
+  },
+  {
+    "method": "post",
+    "uri": "https://generativelanguage.googleapis.com/upload/v1beta/files?upload_id=AEM5jnFxeoulDuxvOfwHaoy6EjGt__ZEh3tJTXd4pOyv_s47LRfqFNyO3HUJoWcKnvt_XYGo3jhJ_MxgrUiV9uvNsm9EhL24s_Qg7GMdqk5ywg&upload_protocol=resumable",
+    "status": 200,
+    "content_type": "application/json; charset=UTF-8",
+    "body": "{\n  \"file\": {\n    \"name\": \"files/mr45a6vn80wa\",\n    \"displayName\": \"facts.txt\",\n    \"mimeType\": \"text/plain\",\n    \"sizeBytes\": \"75\",\n    \"createTime\": \"2026-12-23T13:00:21.671432Z\",\n    \"updateTime\": \"2026-12-23T13:00:21.671432Z\",\n    \"expirationTime\": \"2026-12-25T13:00:21.073822591Z\",\n    \"sha256Hash\": \"OTlkMzRmMTcxN2E0MzVjZTEyYmNjNGJkNzIwM2IwYWIzY2UzMTk5M2QyNDQwYzA5ZDFiNGI0YmE1MWUyOWM2OQ==\",\n    \"uri\": \"https://generativelanguage.googleapis.com/v1beta/files/mr45a6vn80wa\",\n    \"state\": \"ACTIVE\",\n    \"source\": \"UPLOADED\"\n  }\n}\n"
+  },
+  {
+    "method": "post",
+    "uri": "https://generativelanguage.googleapis.com/v1beta/fileSearchStores/rubyllm-vector-store-integr-t6pjr6zyb7b4:importFile",
+    "status": 200,
+    "content_type": "application/json; charset=UTF-8",
+    "body": "{\n  \"name\": \"fileSearchStores/rubyllm-vector-store-integr-t6pjr6zyb7b4/operations/mr45a6vn80wa-vu4vtj8809aa\",\n  \"response\": {\n    \"@type\": \"type.googleapis.com/google.ai.generativelanguage.v1main.ImportFileResponse\"\n  }\n}\n"
+  },
+  {
+    "method": "get",
+    "uri": "https://generativelanguage.googleapis.com/v1beta/fileSearchStores/rubyllm-vector-store-integr-t6pjr6zyb7b4/operations/mr45a6vn80wa-vu4vtj8809aa",
+    "status": 200,
+    "content_type": "application/json; charset=UTF-8",
+    "body": "{\n  \"name\": \"fileSearchStores/rubyllm-vector-store-integr-t6pjr6zyb7b4/operations/mr45a6vn80wa-vu4vtj8809aa\",\n  \"done\": true,\n  \"response\": {\n    \"@type\": \"type.googleapis.com/google.ai.generativelanguage.v1main.ImportFileResponse\",\n    \"parent\": \"rubyllm-vector-store-integr-t6pjr6zyb7b4\",\n    \"documentName\": \"mr45a6vn80wa-vu4vtj8809aa\"\n  }\n}\n"
+  },
+  {
+    "method": "delete",
+    "uri": "https://generativelanguage.googleapis.com/v1beta/files/mr45a6vn80wa",
+    "status": 200,
+    "content_type": "application/json; charset=UTF-8",
+    "body": "{}\n"
+  },
+  {
+    "method": "get",
+    "uri": "https://generativelanguage.googleapis.com/v1beta/fileSearchStores/rubyllm-vector-store-integr-t6pjr6zyb7b4/documents/mr45a6vn80wa-vu4vtj8809aa",
+    "status": 200,
+    "content_type": "application/json; charset=UTF-8",
+    "body": "{\n  \"name\": \"fileSearchStores/rubyllm-vector-store-integr-t6pjr6zyb7b4/documents/mr45a6vn80wa-vu4vtj8809aa\",\n  \"displayName\": \"mr45a6vn80wa\",\n  \"customMetadata\": [\n    {\n      \"key\": \"project\",\n      \"stringValue\": \"saffron\"\n    }\n  ],\n  \"updateTime\": \"2026-12-23T13:00:24.657782Z\",\n  \"createTime\": \"2026-12-23T13:00:23.031847Z\",\n  \"state\": \"STATE_ACTIVE\",\n  \"sizeBytes\": \"75\",\n  \"mimeType\": \"text/plain\"\n}\n"
+  },
+  {
+    "method": "get",
+    "uri": "https://generativelanguage.googleapis.com/v1beta/fileSearchStores/rubyllm-vector-store-integr-t6pjr6zyb7b4/documents?pageSize=20",
+    "status": 200,
+    "content_type": "application/json; charset=UTF-8",
+    "body": "{\n  \"documents\": [\n    {\n      \"name\": \"fileSearchStores/rubyllm-vector-store-integr-t6pjr6zyb7b4/documents/mr45a6vn80wa-vu4vtj8809aa\",\n      \"displayName\": \"mr45a6vn80wa\",\n      \"customMetadata\": [\n        {\n          \"key\": \"project\",\n          \"stringValue\": \"saffron\"\n        }\n      ],\n      \"updateTime\": \"2026-12-23T13:00:24.657782Z\",\n      \"createTime\": \"2026-12-23T13:00:23.031847Z\",\n      \"state\": \"STATE_ACTIVE\",\n      \"sizeBytes\": \"75\",\n      \"mimeType\": \"text/plain\"\n    }\n  ]\n}\n"
+  },
+  {
+    "method": "get",
+    "uri": "https://generativelanguage.googleapis.com/v1beta/fileSearchStores/rubyllm-vector-store-integr-t6pjr6zyb7b4",
+    "status": 200,
+    "content_type": "application/json; charset=UTF-8",
+    "body": "{\n  \"name\": \"fileSearchStores/rubyllm-vector-store-integr-t6pjr6zyb7b4\",\n  \"displayName\": \"RubyLLM vector store integration test\",\n  \"createTime\": \"2026-12-23T13:00:18.985922Z\",\n  \"updateTime\": \"2026-12-23T13:00:18.985922Z\",\n  \"activeDocumentsCount\": \"1\",\n  \"sizeBytes\": \"75\",\n  \"embeddingModel\": \"models/gemini-embedding-001\"\n}\n"
+  },
+  {
+    "method": "get",
+    "uri": "https://generativelanguage.googleapis.com/v1beta/fileSearchStores/rubyllm-vector-store-integr-t6pjr6zyb7b4/documents?pageSize=20",
+    "status": 200,
+    "content_type": "application/json; charset=UTF-8",
+    "body": "{\n  \"documents\": [\n    {\n      \"name\": \"fileSearchStores/rubyllm-vector-store-integr-t6pjr6zyb7b4/documents/mr45a6vn80wa-vu4vtj8809aa\",\n      \"displayName\": \"mr45a6vn80wa\",\n      \"customMetadata\": [\n        {\n          \"key\": \"project\",\n          \"stringValue\": \"saffron\"\n        }\n      ],\n      \"updateTime\": \"2026-12-23T13:00:24.657782Z\",\n      \"createTime\": \"2026-12-23T13:00:23.031847Z\",\n      \"state\": \"STATE_ACTIVE\",\n      \"sizeBytes\": \"75\",\n      \"mimeType\": \"text/plain\"\n    }\n  ]\n}\n"
+  },
+  {
+    "method": "get",
+    "uri": "https://generativelanguage.googleapis.com/v1beta/fileSearchStores/rubyllm-vector-store-integr-t6pjr6zyb7b4",
+    "status": 200,
+    "content_type": "application/json; charset=UTF-8",
+    "body": "{\n  \"name\": \"fileSearchStores/rubyllm-vector-store-integr-t6pjr6zyb7b4\",\n  \"displayName\": \"RubyLLM vector store integration test\",\n  \"createTime\": \"2026-12-23T13:00:18.985922Z\",\n  \"updateTime\": \"2026-12-23T13:00:18.985922Z\",\n  \"activeDocumentsCount\": \"1\",\n  \"sizeBytes\": \"75\",\n  \"embeddingModel\": \"models/gemini-embedding-001\"\n}\n"
+  },
+  {
+    "method": "post",
+    "uri": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent",
+    "status": 200,
+    "content_type": "application/json; charset=UTF-8",
+    "body": "{\n  \"candidates\": [\n    {\n      \"content\": {\n        \"parts\": [\n          {\n            \"text\": \"Based on the documents, the fictional project codename is **saffron**, and it has **seven** paper robots.\",\n            \"thoughtSignature\": \"EoQECoEEAVjVB3s3p+pbYbg3U08ta6zzEGZI+uVaS29oT40N3HZX+E/etNzI04yaBCwGMzalHl0PD8rfhm3CMmOdrMPlP5oMBXk17wVQluWKZvbDHlF+hFHTRTeMDEH16bbrHBZfyCrRbnJFLapxfE7RdPd2ohEGQeqMD8GjRGpZq69WiYYS7nxS1Q5GymGcxEREQ34aTxjTMUvt9qzcSLEY6OkD0tdrPqoRpDAWF+eF5CuawoU0sZeYgdcFv0fzFxkja6bKKwsdmyLGqFXdpITOFVxsIEVl5pWtctI8PUrxdzzn/PzJfAf9DOSB3YyF+YWfMcDmm5f9gIwy6AYFESxwY1HZf9gkQ9duCR5KJTZ7MhD854urlB2ooPpSnjebgIFLkZnaDDMpzvbkcMKEs+s3RfYaSFga9XNnGK8LZQGiCFP1oCTSyuxYLrlgNGn40uPC4OO65WESuq2ryBUxO8wOe0qBOcLKh0hHTqv8yF7Cd5U35QuOwyqu/Rir9R26YgZJdh2iewFscJEppK8FaQ40rE1niWWzqMpQJ8ZAaCcad8J4nMNjcckLISoDrOqT3RUPNfNnKUAlmHHTuzpzE2md5glY1nk8PYM6dySRAKrdvSVDDbpGmlrxDMQcDVjuHM1GcEDqeajEeCvtm/pTkkIdzM4S+eGNU7r6YbO9ZKk+eiaV9P12\"\n          }\n        ],\n        \"role\": \"model\"\n      },\n      \"finishReason\": \"STOP\",\n      \"index\": 0,\n      \"groundingMetadata\": {\n        \"groundingChunks\": [\n          {\n            \"retrievedContext\": {\n              \"title\": \"mr45a6vn80wa\",\n              \"text\": \"The fictional test project is codenamed saffron and has seven paper robots.\",\n              \"fileSearchStore\": \"fileSearchStores/rubyllm-vector-store-integr-t6pjr6zyb7b4\",\n              \"customMetadata\": [\n                {\n                  \"key\": \"project\",\n                  \"stringValue\": \"saffron\"\n                }\n              ]\n            }\n          }\n        ],\n        \"groundingSupports\": [\n          {\n            \"segment\": {\n              \"endIndex\": 104,\n              \"text\": \"Based on the documents, the fictional project codename is **saffron**, and it has **seven** paper robots\"\n            },\n            \"groundingChunkIndices\": [\n              0\n            ]\n          }\n        ]\n      }\n    }\n  ],\n  \"usageMetadata\": {\n    \"promptTokenCount\": 134,\n    \"candidatesTokenCount\": 49,\n    \"totalTokenCount\": 900,\n    \"promptTokensDetails\": [\n      {\n        \"modality\": \"TEXT\",\n        \"tokenCount\": 134\n      }\n    ],\n    \"toolUsePromptTokenCount\": 519,\n    \"toolUsePromptTokensDetails\": [\n      {\n        \"modality\": \"TEXT\",\n        \"tokenCount\": 519\n      }\n    ],\n    \"thoughtsTokenCount\": 198,\n    \"serviceTier\": \"standard\"\n  },\n  \"modelVersion\": \"gemini-3.6-flash\",\n  \"responseId\": \"8MUra4H7EoWekdUPgbPFyAk\"\n}\n"
+  },
+  {
+    "method": "delete",
+    "uri": "https://generativelanguage.googleapis.com/v1beta/fileSearchStores/rubyllm-vector-store-integr-t6pjr6zyb7b4/documents/mr45a6vn80wa-vu4vtj8809aa?force=true",
+    "status": 200,
+    "content_type": "application/json; charset=UTF-8",
+    "body": "{}\n"
+  },
+  {
+    "method": "delete",
+    "uri": "https://generativelanguage.googleapis.com/v1beta/fileSearchStores/rubyllm-vector-store-integr-t6pjr6zyb7b4?force=true",
+    "status": 200,
+    "content_type": "application/json; charset=UTF-8",
+    "body": "{}\n"
+  }
+]

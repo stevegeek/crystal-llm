@@ -1,0 +1,205 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.openai.com/v1/vector_stores",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n  \"object\": \"vector_store\",\n  \"created_at\": 1798030697,\n  \"name\": \"RubyLLM vector store integration test\",\n  \"description\": null,\n  \"usage_bytes\": 0,\n  \"file_counts\": {\n    \"in_progress\": 0,\n    \"completed\": 0,\n    \"failed\": 0,\n    \"cancelled\": 0,\n    \"total\": 0\n  },\n  \"status\": \"completed\",\n  \"expires_after\": null,\n  \"expires_at\": null,\n  \"last_active_at\": 1798030697,\n  \"metadata\": {}\n}"
+  },
+  {
+    "method": "post",
+    "uri": "https://api.openai.com/v1/files",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"file\",\n  \"id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"purpose\": \"assistants\",\n  \"filename\": \"facts.txt\",\n  \"bytes\": 75,\n  \"created_at\": 1798030700,\n  \"expires_at\": null,\n  \"status\": \"processed\",\n  \"status_details\": null\n}\n"
+  },
+  {
+    "method": "post",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0/files",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"object\": \"vector_store.file\",\n  \"usage_bytes\": 0,\n  \"created_at\": 1798030701,\n  \"vector_store_id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n  \"status\": \"in_progress\",\n  \"last_error\": null,\n  \"chunking_strategy\": {\n    \"type\": \"static\",\n    \"static\": {\n      \"max_chunk_size_tokens\": 800,\n      \"chunk_overlap_tokens\": 400\n    }\n  },\n  \"attributes\": {\n    \"project\": \"saffron\"\n  }\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0/files?limit=100",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"list\",\n  \"data\": [\n    {\n      \"id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n      \"object\": \"vector_store.file\",\n      \"usage_bytes\": 0,\n      \"created_at\": 1798030701,\n      \"vector_store_id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n      \"status\": \"in_progress\",\n      \"last_error\": null,\n      \"chunking_strategy\": {\n        \"type\": \"static\",\n        \"static\": {\n          \"max_chunk_size_tokens\": 800,\n          \"chunk_overlap_tokens\": 400\n        }\n      },\n      \"attributes\": {}\n    }\n  ],\n  \"first_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"last_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"has_more\": false\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0/files?limit=100",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"list\",\n  \"data\": [\n    {\n      \"id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n      \"object\": \"vector_store.file\",\n      \"usage_bytes\": 0,\n      \"created_at\": 1798030701,\n      \"vector_store_id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n      \"status\": \"in_progress\",\n      \"last_error\": null,\n      \"chunking_strategy\": {\n        \"type\": \"static\",\n        \"static\": {\n          \"max_chunk_size_tokens\": 800,\n          \"chunk_overlap_tokens\": 400\n        }\n      },\n      \"attributes\": {}\n    }\n  ],\n  \"first_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"last_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"has_more\": false\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0/files?limit=100",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"list\",\n  \"data\": [\n    {\n      \"id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n      \"object\": \"vector_store.file\",\n      \"usage_bytes\": 0,\n      \"created_at\": 1798030701,\n      \"vector_store_id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n      \"status\": \"in_progress\",\n      \"last_error\": null,\n      \"chunking_strategy\": {\n        \"type\": \"static\",\n        \"static\": {\n          \"max_chunk_size_tokens\": 800,\n          \"chunk_overlap_tokens\": 400\n        }\n      },\n      \"attributes\": {}\n    }\n  ],\n  \"first_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"last_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"has_more\": false\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0/files?limit=100",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"list\",\n  \"data\": [\n    {\n      \"id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n      \"object\": \"vector_store.file\",\n      \"usage_bytes\": 0,\n      \"created_at\": 1798030701,\n      \"vector_store_id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n      \"status\": \"in_progress\",\n      \"last_error\": null,\n      \"chunking_strategy\": {\n        \"type\": \"static\",\n        \"static\": {\n          \"max_chunk_size_tokens\": 800,\n          \"chunk_overlap_tokens\": 400\n        }\n      },\n      \"attributes\": {}\n    }\n  ],\n  \"first_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"last_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"has_more\": false\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0/files?limit=100",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"list\",\n  \"data\": [\n    {\n      \"id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n      \"object\": \"vector_store.file\",\n      \"usage_bytes\": 0,\n      \"created_at\": 1798030701,\n      \"vector_store_id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n      \"status\": \"in_progress\",\n      \"last_error\": null,\n      \"chunking_strategy\": {\n        \"type\": \"static\",\n        \"static\": {\n          \"max_chunk_size_tokens\": 800,\n          \"chunk_overlap_tokens\": 400\n        }\n      },\n      \"attributes\": {}\n    }\n  ],\n  \"first_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"last_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"has_more\": false\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0/files?limit=100",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"list\",\n  \"data\": [\n    {\n      \"id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n      \"object\": \"vector_store.file\",\n      \"usage_bytes\": 0,\n      \"created_at\": 1798030701,\n      \"vector_store_id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n      \"status\": \"in_progress\",\n      \"last_error\": null,\n      \"chunking_strategy\": {\n        \"type\": \"static\",\n        \"static\": {\n          \"max_chunk_size_tokens\": 800,\n          \"chunk_overlap_tokens\": 400\n        }\n      },\n      \"attributes\": {}\n    }\n  ],\n  \"first_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"last_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"has_more\": false\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0/files?limit=100",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"list\",\n  \"data\": [\n    {\n      \"id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n      \"object\": \"vector_store.file\",\n      \"usage_bytes\": 0,\n      \"created_at\": 1798030701,\n      \"vector_store_id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n      \"status\": \"in_progress\",\n      \"last_error\": null,\n      \"chunking_strategy\": {\n        \"type\": \"static\",\n        \"static\": {\n          \"max_chunk_size_tokens\": 800,\n          \"chunk_overlap_tokens\": 400\n        }\n      },\n      \"attributes\": {}\n    }\n  ],\n  \"first_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"last_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"has_more\": false\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0/files?limit=100",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"list\",\n  \"data\": [\n    {\n      \"id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n      \"object\": \"vector_store.file\",\n      \"usage_bytes\": 0,\n      \"created_at\": 1798030701,\n      \"vector_store_id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n      \"status\": \"in_progress\",\n      \"last_error\": null,\n      \"chunking_strategy\": {\n        \"type\": \"static\",\n        \"static\": {\n          \"max_chunk_size_tokens\": 800,\n          \"chunk_overlap_tokens\": 400\n        }\n      },\n      \"attributes\": {}\n    }\n  ],\n  \"first_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"last_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"has_more\": false\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0/files?limit=100",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"list\",\n  \"data\": [\n    {\n      \"id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n      \"object\": \"vector_store.file\",\n      \"usage_bytes\": 0,\n      \"created_at\": 1798030701,\n      \"vector_store_id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n      \"status\": \"in_progress\",\n      \"last_error\": null,\n      \"chunking_strategy\": {\n        \"type\": \"static\",\n        \"static\": {\n          \"max_chunk_size_tokens\": 800,\n          \"chunk_overlap_tokens\": 400\n        }\n      },\n      \"attributes\": {}\n    }\n  ],\n  \"first_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"last_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"has_more\": false\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0/files?limit=100",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"list\",\n  \"data\": [\n    {\n      \"id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n      \"object\": \"vector_store.file\",\n      \"usage_bytes\": 0,\n      \"created_at\": 1798030701,\n      \"vector_store_id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n      \"status\": \"in_progress\",\n      \"last_error\": null,\n      \"chunking_strategy\": {\n        \"type\": \"static\",\n        \"static\": {\n          \"max_chunk_size_tokens\": 800,\n          \"chunk_overlap_tokens\": 400\n        }\n      },\n      \"attributes\": {}\n    }\n  ],\n  \"first_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"last_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"has_more\": false\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0/files?limit=100",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"list\",\n  \"data\": [\n    {\n      \"id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n      \"object\": \"vector_store.file\",\n      \"usage_bytes\": 0,\n      \"created_at\": 1798030701,\n      \"vector_store_id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n      \"status\": \"in_progress\",\n      \"last_error\": null,\n      \"chunking_strategy\": {\n        \"type\": \"static\",\n        \"static\": {\n          \"max_chunk_size_tokens\": 800,\n          \"chunk_overlap_tokens\": 400\n        }\n      },\n      \"attributes\": {}\n    }\n  ],\n  \"first_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"last_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"has_more\": false\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0/files?limit=100",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"list\",\n  \"data\": [\n    {\n      \"id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n      \"object\": \"vector_store.file\",\n      \"usage_bytes\": 0,\n      \"created_at\": 1798030701,\n      \"vector_store_id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n      \"status\": \"in_progress\",\n      \"last_error\": null,\n      \"chunking_strategy\": {\n        \"type\": \"static\",\n        \"static\": {\n          \"max_chunk_size_tokens\": 800,\n          \"chunk_overlap_tokens\": 400\n        }\n      },\n      \"attributes\": {}\n    }\n  ],\n  \"first_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"last_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"has_more\": false\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0/files?limit=100",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"list\",\n  \"data\": [\n    {\n      \"id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n      \"object\": \"vector_store.file\",\n      \"usage_bytes\": 0,\n      \"created_at\": 1798030701,\n      \"vector_store_id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n      \"status\": \"in_progress\",\n      \"last_error\": null,\n      \"chunking_strategy\": {\n        \"type\": \"static\",\n        \"static\": {\n          \"max_chunk_size_tokens\": 800,\n          \"chunk_overlap_tokens\": 400\n        }\n      },\n      \"attributes\": {}\n    }\n  ],\n  \"first_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"last_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"has_more\": false\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0/files?limit=100",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"list\",\n  \"data\": [\n    {\n      \"id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n      \"object\": \"vector_store.file\",\n      \"usage_bytes\": 0,\n      \"created_at\": 1798030701,\n      \"vector_store_id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n      \"status\": \"in_progress\",\n      \"last_error\": null,\n      \"chunking_strategy\": {\n        \"type\": \"static\",\n        \"static\": {\n          \"max_chunk_size_tokens\": 800,\n          \"chunk_overlap_tokens\": 400\n        }\n      },\n      \"attributes\": {}\n    }\n  ],\n  \"first_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"last_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"has_more\": false\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0/files?limit=100",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"list\",\n  \"data\": [\n    {\n      \"id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n      \"object\": \"vector_store.file\",\n      \"usage_bytes\": 0,\n      \"created_at\": 1798030701,\n      \"vector_store_id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n      \"status\": \"in_progress\",\n      \"last_error\": null,\n      \"chunking_strategy\": {\n        \"type\": \"static\",\n        \"static\": {\n          \"max_chunk_size_tokens\": 800,\n          \"chunk_overlap_tokens\": 400\n        }\n      },\n      \"attributes\": {}\n    }\n  ],\n  \"first_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"last_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"has_more\": false\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0/files?limit=100",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"list\",\n  \"data\": [\n    {\n      \"id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n      \"object\": \"vector_store.file\",\n      \"usage_bytes\": 0,\n      \"created_at\": 1798030701,\n      \"vector_store_id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n      \"status\": \"in_progress\",\n      \"last_error\": null,\n      \"chunking_strategy\": {\n        \"type\": \"static\",\n        \"static\": {\n          \"max_chunk_size_tokens\": 800,\n          \"chunk_overlap_tokens\": 400\n        }\n      },\n      \"attributes\": {}\n    }\n  ],\n  \"first_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"last_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"has_more\": false\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0/files?limit=100",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"list\",\n  \"data\": [\n    {\n      \"id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n      \"object\": \"vector_store.file\",\n      \"usage_bytes\": 0,\n      \"created_at\": 1798030701,\n      \"vector_store_id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n      \"status\": \"in_progress\",\n      \"last_error\": null,\n      \"chunking_strategy\": {\n        \"type\": \"static\",\n        \"static\": {\n          \"max_chunk_size_tokens\": 800,\n          \"chunk_overlap_tokens\": 400\n        }\n      },\n      \"attributes\": {}\n    }\n  ],\n  \"first_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"last_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"has_more\": false\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0/files?limit=100",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"list\",\n  \"data\": [\n    {\n      \"id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n      \"object\": \"vector_store.file\",\n      \"usage_bytes\": 75,\n      \"created_at\": 1798030701,\n      \"vector_store_id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n      \"status\": \"completed\",\n      \"last_error\": null,\n      \"chunking_strategy\": {\n        \"type\": \"static\",\n        \"static\": {\n          \"max_chunk_size_tokens\": 800,\n          \"chunk_overlap_tokens\": 400\n        }\n      },\n      \"attributes\": {\n        \"project\": \"saffron\"\n      }\n    }\n  ],\n  \"first_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"last_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"has_more\": false\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n  \"object\": \"vector_store\",\n  \"created_at\": 1798030697,\n  \"name\": \"RubyLLM vector store integration test\",\n  \"description\": null,\n  \"usage_bytes\": 75,\n  \"file_counts\": {\n    \"in_progress\": 0,\n    \"completed\": 1,\n    \"failed\": 0,\n    \"cancelled\": 0,\n    \"total\": 1\n  },\n  \"status\": \"completed\",\n  \"expires_after\": null,\n  \"expires_at\": null,\n  \"last_active_at\": 1798030701,\n  \"metadata\": {}\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0/files?limit=100",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"list\",\n  \"data\": [\n    {\n      \"id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n      \"object\": \"vector_store.file\",\n      \"usage_bytes\": 75,\n      \"created_at\": 1798030701,\n      \"vector_store_id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n      \"status\": \"completed\",\n      \"last_error\": null,\n      \"chunking_strategy\": {\n        \"type\": \"static\",\n        \"static\": {\n          \"max_chunk_size_tokens\": 800,\n          \"chunk_overlap_tokens\": 400\n        }\n      },\n      \"attributes\": {\n        \"project\": \"saffron\"\n      }\n    }\n  ],\n  \"first_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"last_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"has_more\": false\n}"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n  \"object\": \"vector_store\",\n  \"created_at\": 1798030697,\n  \"name\": \"RubyLLM vector store integration test\",\n  \"description\": null,\n  \"usage_bytes\": 75,\n  \"file_counts\": {\n    \"in_progress\": 0,\n    \"completed\": 1,\n    \"failed\": 0,\n    \"cancelled\": 0,\n    \"total\": 1\n  },\n  \"status\": \"completed\",\n  \"expires_after\": null,\n  \"expires_at\": null,\n  \"last_active_at\": 1798030701,\n  \"metadata\": {}\n}"
+  },
+  {
+    "method": "post",
+    "uri": "https://api.openai.com/v1/responses",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"id\": \"resp_081316570dd9f859016b2bc5c8625c87d29a59696b3101ae96\",\n  \"object\": \"response\",\n  \"created_at\": 1798030792,\n  \"status\": \"completed\",\n  \"access_programs\": null,\n  \"background\": false,\n  \"billing\": {\n    \"payer\": \"developer\"\n  },\n  \"completed_at\": 1798030796,\n  \"error\": null,\n  \"frequency_penalty\": 0.0,\n  \"image\": {\n    \"context_compression\": \"disabled\"\n  },\n  \"incomplete_details\": null,\n  \"input_transformations\": [],\n  \"instructions\": null,\n  \"max_output_tokens\": null,\n  \"max_tool_calls\": null,\n  \"model\": \"gpt-5.6-luna\",\n  \"moderation\": null,\n  \"output\": [\n    {\n      \"id\": \"fs_081316570dd9f859016b2bc5c93f0087d287f265d1e85b40dc\",\n      \"type\": \"file_search_call\",\n      \"status\": \"completed\",\n      \"queries\": [\n        \"What is the fictional project codename and how many paper robots does it have?\",\n        \"fictional project codename paper robots number\",\n        \"project codename paper robots\"\n      ],\n      \"results\": null\n    },\n    {\n      \"id\": \"msg_081316570dd9f859016b2bc5cc71a887d2a331eac8a75463fe\",\n      \"type\": \"message\",\n      \"status\": \"completed\",\n      \"content\": [\n        {\n          \"type\": \"output_text\",\n          \"annotations\": [\n            {\n              \"type\": \"file_citation\",\n              \"file_id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n              \"filename\": \"facts.txt\",\n              \"index\": 83\n            }\n          ],\n          \"logprobs\": [],\n          \"text\": \"The fictional project is codenamed **Saffron**, and it has **seven paper robots**. \"\n        }\n      ],\n      \"phase\": \"final_answer\",\n      \"role\": \"assistant\"\n    }\n  ],\n  \"parallel_tool_calls\": true,\n  \"presence_penalty\": 0.0,\n  \"previous_response_id\": null,\n  \"prompt_cache_key\": null,\n  \"prompt_cache_retention\": \"24h\",\n  \"reasoning\": {\n    \"context\": \"all_turns\",\n    \"effort\": \"medium\",\n    \"mode\": \"standard\",\n    \"summary\": null\n  },\n  \"safety_identifier\": null,\n  \"service_tier\": \"default\",\n  \"store\": false,\n  \"temperature\": 1.0,\n  \"text\": {\n    \"format\": {\n      \"type\": \"text\"\n    },\n    \"verbosity\": \"medium\"\n  },\n  \"tool_choice\": \"auto\",\n  \"tool_usage\": {\n    \"image_gen\": {\n      \"input_tokens\": 0,\n      \"input_tokens_details\": {\n        \"image_tokens\": 0,\n        \"text_tokens\": 0\n      },\n      \"output_tokens\": 0,\n      \"output_tokens_details\": {\n        \"image_tokens\": 0,\n        \"text_tokens\": 0\n      },\n      \"total_tokens\": 0\n    },\n    \"web_search\": {\n      \"num_requests\": 0\n    }\n  },\n  \"tools\": [\n    {\n      \"type\": \"file_search\",\n      \"filters\": null,\n      \"max_num_results\": 20,\n      \"ranking_options\": {\n        \"ranker\": \"auto\",\n        \"score_threshold\": 0.0\n      },\n      \"vector_store_ids\": [\n        \"vs_6b2bc568ae348191833955b4b648d4d0\"\n      ]\n    }\n  ],\n  \"top_logprobs\": 0,\n  \"top_p\": 0.98,\n  \"truncation\": \"disabled\",\n  \"usage\": {\n    \"input_tokens\": 2060,\n    \"input_tokens_details\": {\n      \"cache_write_tokens\": 1480,\n      \"cache_write_tokens_details\": {\n        \"ttl_12h_tokens\": 0,\n        \"ttl_30m_tokens\": 1480\n      },\n      \"cached_tokens\": 0\n    },\n    \"output_tokens\": 86,\n    \"output_tokens_details\": {\n      \"reasoning_tokens\": 46\n    },\n    \"total_tokens\": 2146\n  },\n  \"user\": null,\n  \"metadata\": {}\n}"
+  },
+  {
+    "method": "delete",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0/files/file-6e1LSK6hEHFazymvKQJhZF",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"id\": \"file-6e1LSK6hEHFazymvKQJhZF\",\n  \"object\": \"vector_store.file.deleted\",\n  \"deleted\": true\n}"
+  },
+  {
+    "method": "delete",
+    "uri": "https://api.openai.com/v1/files/file-6e1LSK6hEHFazymvKQJhZF",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"file\",\n  \"deleted\": true,\n  \"id\": \"file-6e1LSK6hEHFazymvKQJhZF\"\n}\n"
+  },
+  {
+    "method": "get",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0/files?limit=100",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"list\",\n  \"data\": [],\n  \"first_id\": null,\n  \"last_id\": null,\n  \"has_more\": false\n}"
+  },
+  {
+    "method": "delete",
+    "uri": "https://api.openai.com/v1/vector_stores/vs_6b2bc568ae348191833955b4b648d4d0",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"id\": \"vs_6b2bc568ae348191833955b4b648d4d0\",\n  \"object\": \"vector_store.deleted\",\n  \"deleted\": true\n}"
+  }
+]

@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.z.ai/api/paas/v4/web_search",
+    "status": 200,
+    "content_type": "application/json; charset=UTF-8",
+    "body": "{\"created\":1798031936,\"id\":\"202612232118540dc5496120c643f3\",\"request_id\":\"202612232118540dc5496120c643f3\",\"search_intent\":[{\"intent\":\"SEARCH_ALWAYS\",\"keywords\":\"Ruby programming language official website\",\"query\":\"Ruby programming language official website\"}],\"search_result\":[{\"content\":\"Guides, tutorials, and reference material to help you learn more about Ruby. Installing Ruby. Although you can easily try Ruby in your browser, ...\",\"icon\":\"\",\"link\":\"https://www.ruby-lang.org/en/documentation\",\"media\":\"\",\"publish_date\":\"\",\"refer\":\"ref_1\",\"title\":\"Documentation | Ruby\"},{\"content\":\"Ruby is a general-purpose programming language designed with an emphasis on programming productivity and simplicity. In Ruby, everything is an object, ...\",\"icon\":\"\",\"link\":\"https://en.wikipedia.org/wiki/Ruby_(programming_language)\",\"media\":\"\",\"publish_date\":\"\",\"refer\":\"ref_2\",\"title\":\"Ruby (programming language)\"},{\"content\":\"This is the home of the official Ruby programming language and its ecosystem on GitHub — including the interpreter, standard libraries, default gems, ...\",\"icon\":\"\",\"link\":\"https://github.com/ruby\",\"media\":\"\",\"publish_date\":\"\",\"refer\":\"ref_3\",\"title\":\"The Ruby Programming Language\"}]}"
+  }
+]

@@ -1,6 +1,7 @@
-# ported from lib/ruby_llm/providers/zai.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/zai.rb @ ruby_llm 2.3.0
 require "../protocols/chat_completions"
 require "../protocols/zai/files"
+require "../protocols/zai/web"
 require "./zai/chat"
 require "./zai/ocr"
 require "./zai/token_counting"
@@ -46,6 +47,7 @@ module CrystalLLM
 
       protocol :chat_completions, ZAI::ChatCompletions
       protocol :files, Protocols::ZAI::Files
+      protocol :web, Protocols::ZAI::Web
 
       def api_base : String
         configured_api_base("zai_api_base", "https://api.z.ai/api/paas/v4",
