@@ -4,18 +4,9 @@ require "../spec_helper"
 
 # Merges the segments of a turn, as `complete` does once it ends.
 private class PausedTurnsSpecProtocol < CrystalLLM::Protocols::Responses
-  include CrystalLLM::Protocol::PausedTurns
-
   def merge(*segments : CrystalLLM::Message) : CrystalLLM::Message
     merge_turn_segments(segments.to_a)
   end
-
-  # Until the Responses protocol continues paused turns itself.
-  {% unless CrystalLLM::Protocols::Responses.ancestors.includes?(CrystalLLM::Protocol::PausedTurns) %}
-    private def segment_raw_content(segment : CrystalLLM::Message) : JSON::Any
-      JSON.parse([{role: "assistant", content: [{type: "output_text", text: segment.content}]}].to_json)
-    end
-  {% end %}
 end
 
 private def merge(*segments : CrystalLLM::Message) : CrystalLLM::Message

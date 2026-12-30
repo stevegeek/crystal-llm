@@ -65,27 +65,24 @@ describe CrystalLLM::Protocol::ToolNamespaces do
     protocol.skipped_tool_call_error(call(nil)).should be_nil
   end
 
-  # Holds once the Responses protocol runs computer actions.
-  {% if CrystalLLM::Protocols::Responses.methods.any? { |method| method.name == "closes_tool_sequence?" } %}
-    it "orders computer actions on Responses and lets the closing screenshot run after a failure" do
-      openai = CrystalLLM::Configuration.new
-      openai.openai_api_key = "test"
-      protocol = CrystalLLM::Protocols::Responses.new(CrystalLLM::Providers::OpenAI.new(openai))
-      action = CrystalLLM::ToolCall.new(name: "click", namespace: "computer", provider_call_id: "call_002/0")
-      closing = CrystalLLM::ToolCall.new(name: "screenshot", namespace: "computer", provider_call_id: "call_002")
+  it "orders computer actions on Responses and lets the closing screenshot run after a failure" do
+    openai = CrystalLLM::Configuration.new
+    openai.openai_api_key = "test"
+    protocol = CrystalLLM::Protocols::Responses.new(CrystalLLM::Providers::OpenAI.new(openai))
+    action = CrystalLLM::ToolCall.new(name: "click", namespace: "computer", provider_call_id: "call_002/0")
+    closing = CrystalLLM::ToolCall.new(name: "screenshot", namespace: "computer", provider_call_id: "call_002")
 
-      protocol.skipped_tool_call_error(action)
-        .should eq("Not executed: an earlier computer action in this turn failed.")
-      native = CrystalLLM::Message.new(role: :assistant, content: "", tool_calls: [action, closing],
-        raw_content: JSON.parse(%([{"type": "computer_call", "call_id": "call_002"}])))
-      foreign = CrystalLLM::Message.new(role: :assistant, content: "", tool_calls: [action, closing])
+    protocol.skipped_tool_call_error(action)
+      .should eq("Not executed: an earlier computer action in this turn failed.")
+    native = CrystalLLM::Message.new(role: :assistant, content: "", tool_calls: [action, closing],
+      raw_content: JSON.parse(%([{"type": "computer_call", "call_id": "call_002"}])))
+    foreign = CrystalLLM::Message.new(role: :assistant, content: "", tool_calls: [action, closing])
 
-      protocol.closes_tool_sequence?(action, native).should be_false
-      protocol.closes_tool_sequence?(closing, native).should be_true
-      protocol.closes_tool_sequence?(closing, foreign).should be_false
-      FakeLLM::Chat.new(provider).closes_tool_sequence?(closing, native).should be_false
-    end
-  {% end %}
+    protocol.closes_tool_sequence?(action, native).should be_false
+    protocol.closes_tool_sequence?(closing, native).should be_true
+    protocol.closes_tool_sequence?(closing, foreign).should be_false
+    FakeLLM::Chat.new(provider).closes_tool_sequence?(closing, native).should be_false
+  end
 
   it "leaves a forced namespaced choice to a protocol that can name one" do
     protocol = ProtocolSpecNativeNamespaces.new(provider, FakeLLM.model)

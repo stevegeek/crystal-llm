@@ -112,20 +112,17 @@ describe CrystalLLM::Configuration do
       config.secret_values.should eq(["sk-secret"])
     end
 
-    # These two hold once the Vertex AI provider takes `vertexai_credentials`.
-    {% if CrystalLLM::Configuration.has_method?("vertexai_credentials=") %}
-      it "has no vertexai_service_account_key option" do
-        CrystalLLM::Configuration.options.should_not contain("vertexai_service_account_key")
-      end
+    it "has no vertexai_service_account_key option" do
+      CrystalLLM::Configuration.options.should_not contain("vertexai_service_account_key")
+    end
 
-      it "treats Vertex AI credentials JSON as a secret" do
-        config = CrystalLLM::Configuration.new
-        config.vertexai_credentials = %({"type":"authorized_user","refresh_token":"refresh-secret"})
+    it "treats Vertex AI credentials JSON as a secret" do
+      config = CrystalLLM::Configuration.new
+      config.vertexai_credentials = %({"type":"authorized_user","refresh_token":"refresh-secret"})
 
-        config.secret_values.should contain(config.vertexai_credentials)
-        config.inspect.should_not contain("refresh-secret")
-      end
-    {% end %}
+      config.secret_values.should contain(config.vertexai_credentials)
+      config.inspect.should_not contain("refresh-secret")
+    end
   end
 
   describe "#request_headers" do

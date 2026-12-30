@@ -87,22 +87,20 @@ describe CrystalLLM::Models do
     end
 
     # Their catalogs belong to the signed-in account.
-    {% if CrystalLLM::Providers.has_constant?("Copilot") && CrystalLLM::Providers.has_constant?("Codex") %}
-      it "counts providers with an account-specific catalog as empty, not failed" do
-        CrystalLLM::Provider.register(:antigravity, CrystalLLM::Providers::Antigravity)
-        CrystalLLM::Provider.register(:claude_code, CrystalLLM::Providers::ClaudeCode)
-        CrystalLLM::Provider.register(:codex, CrystalLLM::Providers::Codex)
-        CrystalLLM::Provider.register(:copilot, CrystalLLM::Providers::Copilot)
-        CrystalLLM.config.antigravity_home = CrystalLLM.config.claude_code_home = Path.home.to_s
-        CrystalLLM.config.codex_home = Path.home.to_s
-        CrystalLLM.config.copilot_token = "plan-token"
+    it "counts providers with an account-specific catalog as empty, not failed" do
+      CrystalLLM::Provider.register(:antigravity, CrystalLLM::Providers::Antigravity)
+      CrystalLLM::Provider.register(:claude_code, CrystalLLM::Providers::ClaudeCode)
+      CrystalLLM::Provider.register(:codex, CrystalLLM::Providers::Codex)
+      CrystalLLM::Provider.register(:copilot, CrystalLLM::Providers::Copilot)
+      CrystalLLM.config.antigravity_home = CrystalLLM.config.claude_code_home = Path.home.to_s
+      CrystalLLM.config.codex_home = Path.home.to_s
+      CrystalLLM.config.copilot_token = "plan-token"
 
-        result = CrystalLLM::Models.fetch_provider_models(remote_only: false)
+      result = CrystalLLM::Models.fetch_provider_models(remote_only: false)
 
-        result.failed.should be_empty
-        result.empty.map(&.slug).should eq(%w[antigravity claude_code codex copilot])
-      end
-    {% end %}
+      result.failed.should be_empty
+      result.empty.map(&.slug).should eq(%w[antigravity claude_code codex copilot])
+    end
 
     it "records a provider that fails instead of aborting the refresh" do
       CrystalLLM::Provider.register(:alpha, SpecAlphaProvider)

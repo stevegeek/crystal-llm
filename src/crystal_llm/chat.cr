@@ -2122,11 +2122,6 @@ module CrystalLLM
     end
 
     # :nodoc:
-    def program_waiting? : Bool
-      @provider.program_waiting?(messages, model: @model, protocol: @protocol)
-    end
-
-    # :nodoc:
     def add_usage_entry(entry : Accounting::Usage::Entry) : Accounting::Usage::Entry
       record_usage_entry(entry)
     end

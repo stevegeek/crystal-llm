@@ -161,24 +161,21 @@ describe CrystalLLM::Transcription do
     end
   end
 
-  # Holds once Chat Completions transcribes with models that take a list.
-  {% if CrystalLLM::Protocols::ChatCompletions::Transcription.has_constant?("LANGUAGE_LIST_MODEL") %}
-    it "sends a language hint as languages to a model that takes a list" do
-      handler = ->(context : HTTP::Server::Context, _count : Int32) do
-        TransportSpec.json(context, 200, %({"text": "Ruby is the best language."}))
-      end
-      TransportSpec.with_server(handler) do |base, requests|
-        CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
-        CrystalLLM.config.openai_api_key = "test"
-        CrystalLLM.config.openai_api_base = "#{base}/v1"
-
-        transcription = CrystalLLM.transcribe(IO::Memory.new("audio"), model: "gpt-transcribe", provider: :openai,
-          language: "en", assume_model_exists: true)
-
-        transcription.text.should eq("Ruby is the best language.")
-        requests.first.body.should match(/name="languages\[\]"\r\n(?:[^\r\n]+\r\n)*\r\nen\r\n/)
-        requests.first.body.should_not contain(%(name="language"))
-      end
+  it "sends a language hint as languages to a model that takes a list" do
+    handler = ->(context : HTTP::Server::Context, _count : Int32) do
+      TransportSpec.json(context, 200, %({"text": "Ruby is the best language."}))
     end
-  {% end %}
+    TransportSpec.with_server(handler) do |base, requests|
+      CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
+      CrystalLLM.config.openai_api_key = "test"
+      CrystalLLM.config.openai_api_base = "#{base}/v1"
+
+      transcription = CrystalLLM.transcribe(IO::Memory.new("audio"), model: "gpt-transcribe", provider: :openai,
+        language: "en", assume_model_exists: true)
+
+      transcription.text.should eq("Ruby is the best language.")
+      requests.first.body.should match(/name="languages\[\]"\r\n(?:[^\r\n]+\r\n)*\r\nen\r\n/)
+      requests.first.body.should_not contain(%(name="language"))
+    end
+  end
 end
