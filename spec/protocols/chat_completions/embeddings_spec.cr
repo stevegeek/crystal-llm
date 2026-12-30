@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/chat_completions/embeddings_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/chat_completions/embeddings_spec.rb @ ruby_llm 2.3.0.
 
 require "../../spec_helper"
 require "../../support/openai_provider"
@@ -21,6 +21,10 @@ describe CrystalLLM::Protocols::ChatCompletions::Embeddings do
       expect_raises(CrystalLLM::RateLimitError, /upstream busy/) do
         parse_body(%({"error": {"message": "upstream busy", "code": "rate_limit_exceeded"}}))
       end
+    end
+
+    it "raises an error the body reports as a String" do
+      expect_raises(CrystalLLM::ServerError, "overloaded") { parse_body(%({"error": "overloaded"})) }
     end
 
     it "raises a CrystalLLM error for a body with no embeddings" do

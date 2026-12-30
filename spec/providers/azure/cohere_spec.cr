@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/azure/cohere_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/providers/azure/cohere_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm stubs a fake Azure host; here a local server stands in for the
 # resource. Its two live examples are not ported.

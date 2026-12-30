@@ -1,7 +1,8 @@
-# ported from lib/ruby_llm/providers/openai.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/openai.rb @ ruby_llm 2.3.0
 require "json"
 require "uri"
 require "./openai/capabilities"
+require "./openai/chat_completions"
 require "./openai/models"
 require "./openai/rerank"
 require "./openai/responses"
@@ -23,7 +24,7 @@ module CrystalLLM
     # OpenAI API integration.
     class OpenAI < Provider
       protocol :responses, OpenAI::Responses, batches: Protocols::Responses::Batches
-      protocol :chat_completions, Protocols::ChatCompletions, batches: Protocols::ChatCompletions::Batches
+      protocol :chat_completions, OpenAI::ChatCompletions, batches: Protocols::ChatCompletions::Batches
       protocol :embeddings, Protocols::ChatCompletions, batches: Protocols::ChatCompletions::EmbeddingBatches
       protocol :files, Protocols::OpenAI::Files
       protocol :decisions, Protocols::OpenAI::Decisions
@@ -31,6 +32,11 @@ module CrystalLLM
 
       RATE_LIMIT_RESET_HEADERS = %w[x-ratelimit-reset-requests x-ratelimit-reset-tokens]
       RESET_DURATION_UNITS     = {"h" => 3600.0, "m" => 60.0, "s" => 1.0, "ms" => 0.001}
+
+      # :nodoc:
+      def transcription_done_event_required? : Bool
+        openai_hosted?
+      end
 
       # :nodoc:
       def original_image_detail? : Bool

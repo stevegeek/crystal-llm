@@ -46,9 +46,8 @@ module CrystalLLM
                                          temperature : Float64? = nil) : Body
           upload_form(
             provider_options,
+            **{model: model, file: file_part},
             **render_transcription_language(language, model: model),
-            model: model,
-            file: file_part,
             response_format: format || default_response_format(model),
             prompt: prompt,
             temperature: temperature,

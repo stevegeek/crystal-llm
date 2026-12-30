@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/openrouter/videos_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/providers/openrouter/videos_spec.rb @ ruby_llm 2.3.0.
 
 require "../../spec_helper"
 require "../../support/openrouter_provider"
@@ -119,6 +119,16 @@ describe CrystalLLM::Providers::OpenRouter::Videos do
 
       state.status.should eq("failed")
       state.error.should eq("provider rejected")
+    end
+
+    it "fails when the job was cancelled or expired" do
+      %w[cancelled expired].each do |status|
+        dialect = protocol
+        state = dialect.parse_video_job_status(response(%({"id": "abc123", "status": "#{status}"})), job: job(dialect))
+
+        state.status.should eq("failed")
+        state.error.should eq(status)
+      end
     end
   end
 

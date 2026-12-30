@@ -72,6 +72,9 @@ module CrystalLLM
     # :nodoc:
     TIMEOUT_ERROR = "The code ran past its time limit and was stopped"
 
+    # :nodoc:
+    TIMEOUT_ERROR = "The code ran past its time limit and was stopped"
+
     private ESCALATION_NAME = /\A[a-z][a-z0-9_]*\z/
     private PROGRESS_LINE   =  200
     private MAX_SKIPPED     =   50

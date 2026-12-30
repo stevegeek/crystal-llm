@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/chat_completions/chat_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/chat_completions/chat_spec.rb @ ruby_llm 2.3.0.
 # The examples that render through DeepSeek, OpenRouter, Perplexity, and xAI
 # belong with those providers.
 
@@ -716,11 +716,11 @@ describe CrystalLLM::Protocols::ChatCompletions::Chat do
   end
 
   describe "#parse_unsupported_parameter" do
-    it "names the setting a rejected wire parameter carries" do
+    it "names the rejected wire parameter, which Protocol maps to the setting it carries" do
       response = OpenAISpec.response({error: {message: "Unsupported value", param: "max_completion_tokens",
                                               code: "unsupported_value"}}, status: 400)
 
-      protocol.parse_unsupported_parameter(response).should eq("max_output_tokens")
+      protocol.parse_unsupported_parameter(response).should eq("max_completion_tokens")
     end
 
     it "reads a body that arrives unparsed, and a parameter it has no setting for" do

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/perplexity/agent.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/perplexity/agent.rb @ ruby_llm 2.3.0
 require "json"
 require "../responses"
 require "../anthropic"
@@ -51,7 +51,8 @@ module CrystalLLM
           payload.merge({"preset" => JSON::Any.new(model.id)})
         end
 
-        def parse_citations(data : JSON::Any, output : Array(JSON::Any), content : String?) : Array(Citation)
+        def parse_citations(data : JSON::Any, output : Array(JSON::Any), content : String? = nil, *,
+                            streamed_parts : StreamedParts = StreamedParts.new) : Array(Citation)
           citations = super
           return citations unless citations.empty?
 

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/perplexity/embeddings_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/providers/perplexity/embeddings_spec.rb @ ruby_llm 2.3.0
 require "base64"
 require "../perplexity_helper"
 

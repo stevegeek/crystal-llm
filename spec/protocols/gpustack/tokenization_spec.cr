@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/gpustack/tokenization_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/gpustack/tokenization_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm counts a conversation's tokens through `Chat#count_tokens`; here
 # the provider's `count_tokens` takes the messages a chat would send.

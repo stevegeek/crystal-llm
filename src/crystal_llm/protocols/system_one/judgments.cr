@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/system_one/judgments.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/system_one/judgments.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -30,6 +30,17 @@ module CrystalLLM
             state: input,
             questions: questions.transform_values { |question| render_question(question) }
           ).merge(provider_options)
+        end
+
+        private def render_judgment_state(input : JSON::Any | String | Nil,
+                                          parts : Array(JSON::Any)) : JSON::Any | String | Nil
+          return input if parts.empty?
+
+          state = input.is_a?(String) ? JSON::Any.new(input) : input
+          return JSON::Any.new(parts) if state.nil? || state.raw.nil?
+
+          list = state.as_a?
+          JSON::Any.new(list ? list + parts : [state] + parts)
         end
 
         private def render_question(question : Judge::Question) : JSON::Any

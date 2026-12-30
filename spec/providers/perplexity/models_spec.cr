@@ -1,11 +1,12 @@
-# ported from spec/ruby_llm/providers/perplexity/models_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/providers/perplexity/models_spec.rb @ ruby_llm 2.3.0
 #
 # The live listing example runs against a local server that answers as the
 # models endpoint does.
 require "../perplexity_helper"
 
 private STATIC_IDS = %w[sonar sonar-pro sonar-reasoning-pro sonar-deep-research fast low medium high xhigh
-  wide-research pplx-embed-v1-0.6b pplx-embed-v1-4b]
+  wide-research pplx-embed-v1-0.6b pplx-embed-v1-4b pplx-decider-latest pplx-decider-v1.3 pplx-decider-flash-latest
+  pplx-decider-flash-v1.3 guardian-1-decider]
 
 private def response_for(body) : CrystalLLM::Transport::Response
   CompatSpec.response(body)
@@ -80,6 +81,17 @@ describe CrystalLLM::Providers::Perplexity::Models do
         "input_per_million": 5, "output_per_million": 25,
         "cache_read_input_per_million": 0.5, "cache_write_input_per_million": 6.25
       })))
+    end
+
+    it "adds the decision models, which judge text and images, without inventing prices" do
+      models = PerplexitySpec.chat_completions.parse_list_models_response(
+        response_for({data: [] of String}), "perplexity")
+
+      decider = models.find!(&.id.==("pplx-decider-latest"))
+      decider.type.should eq("judgment")
+      decider.capabilities.should eq(%w[vision judgment])
+      decider.modalities.input.should eq(%w[text image])
+      decider.price(:input).should be_nil
     end
 
     it "keeps a listed model's static data when the endpoint prices nothing" do

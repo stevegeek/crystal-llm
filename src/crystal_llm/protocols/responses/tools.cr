@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/responses/tools.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/responses/tools.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -8,7 +8,7 @@ module CrystalLLM
       # flat rather than nested under a `function` key.
       module Tools
         NATIVE_TOOL_SEARCH  = {"type" => JSON::Any.new("tool_search")}
-        RESERVED_NAMESPACES = %w[computer browser]
+        RESERVED_NAMESPACES = %w[browser]
 
         # A web search reports the pages it found only when the request asks
         # for them, and services on this wire format that lack this include
@@ -16,7 +16,7 @@ module CrystalLLM
         WEB_SEARCH_TOOL_TYPES = %w[web_search web_search_preview]
         WEB_SEARCH_SOURCES    = "web_search_call.action.sources"
 
-        def tool_for(tool : Tool) : Hash(String, JSON::Any)
+        def tool_for(tool : Tool, *, background : Bool = false) : Hash(String, JSON::Any)
           definition = json(
             type: "function",
             name: tool.name,
@@ -25,25 +25,32 @@ module CrystalLLM
             strict: false
           )
           definition["defer_loading"] = JSON::Any.new(true) if deferred?(tool)
+          definition["async"] = JSON::Any.new(true) if background && tool.background?
 
           return definition if tool.provider_options.empty?
 
           Support::Utils.deep_merge(definition, tool.provider_options)
         end
 
-        def render_tools(tools : ToolSet) : Array(JSON::Any)
-          ordinary, namespaced = tools.values.partition { |tool| tool.namespace.nil? }
-          groups = namespaced.group_by(&.namespace).map do |namespace, members|
-            if RESERVED_NAMESPACES.includes?(namespace)
-              raise Error.new("The namespace \"#{namespace}\" is reserved by the Responses API, which drops its " \
-                              "functions; choose another namespace")
-            end
-
-            JSON::Any.new(compact(json(type: "namespace", name: namespace,
-              description: members.compact_map(&.namespace_description).first?,
-              tools: members.map { |tool| tool_for(tool) })))
+        def render_tools(tools : ToolSet, *, background : Bool = false) : Array(JSON::Any)
+          members = tools.values.reject { |tool| tool.namespace == Computer::NAMESPACE }
+          ordinary, namespaced = members.partition { |tool| tool.namespace.nil? }
+          rendered = ordinary.map { |tool| JSON::Any.new(tool_for(tool, background: background)) }
+          namespaced.group_by(&.namespace.to_s).each do |namespace, group|
+            rendered << render_namespace(namespace, group, background: background)
           end
-          ordinary.map { |tool| JSON::Any.new(tool_for(tool)) } + groups
+          rendered
+        end
+
+        def render_namespace(namespace : String, members : Array(Tool), *, background : Bool = false) : JSON::Any
+          if RESERVED_NAMESPACES.includes?(namespace)
+            raise Error.new("The namespace \"#{namespace}\" is reserved by the Responses API, which drops its " \
+                            "functions; choose another namespace")
+          end
+
+          JSON::Any.new(compact(json(type: "namespace", name: namespace,
+            description: members.compact_map(&.namespace_description).first?,
+            tools: members.map { |tool| tool_for(tool, background: background) })))
         end
 
         def deferred?(tool : Tool) : Bool

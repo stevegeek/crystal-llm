@@ -178,6 +178,7 @@ module CrystalLLM
       property approval_resolver : Proc(ToolCall, Bool?)? = nil
       property? deferred : Bool = false
       property? exclusive : Bool = false
+      property? background : Bool = false
       property max_run_time : Int32 | Float64 | Nil = nil
       property inline_limit : Int32 | Bool | Nil = nil
       property declared_parameters = {} of String => Parameter
@@ -743,6 +744,37 @@ module CrystalLLM
       declarations.deferred?
     end
 
+    # Declares that the model keeps working while a call to this tool runs.
+    # When `execute` returns a Task, the chat tells the model the call is
+    # running and goes on: the model can call other tools, answer the person,
+    # or wait. Each later round resumes the call with `resume`, and the model
+    # gets the result once it has one. On a provider that can't take a call's
+    # result later, the call pauses the chat as any Task does. A model the
+    # provider doesn't run async tools on rejects the request instead.
+    #
+    #     class RunTests < CrystalLLM::Tool
+    #       background
+    #       description "Runs the test suite"
+    #
+    #       def execute(tool_call : CrystalLLM::ToolCall)
+    #         build = CI.start(key: tool_call.id)
+    #         CrystalLLM::Task.new(status_message: "Build #{build.id} started", data: {"build_id" => build.id})
+    #       end
+    #
+    #       def resume(task, arguments)
+    #         build = CI.find(task.data["build_id"])
+    #         build.finished? ? build.summary : task
+    #       end
+    #     end
+    def self.background : Bool
+      declarations.background = true
+    end
+
+    # Returns whether this tool was declared with `background`.
+    def self.background? : Bool
+      declarations.background?
+    end
+
     # Sets how many characters this tool's results may have and still go to
     # the model whole. In a chat with a file store, a longer result is saved
     # as a file, and the model gets its start and the file's path. It
@@ -967,6 +999,12 @@ module CrystalLLM
       self.class.exclusive?
     end
 
+    # Returns whether the model keeps working while a call to this tool runs:
+    # whether its class was declared with `Tool.background`.
+    def background? : Bool
+      self.class.background?
+    end
+
     # Returns the limit declared on the class with `Tool.inline_limit`: a
     # number of characters, `false`, or nil to use the chat's.
     def inline_limit : Int32 | Bool | Nil
@@ -1017,7 +1055,7 @@ module CrystalLLM
       end
 
       delegate :name, :namespace, :namespace_description, :qualified_name, :description, :approval_resolver,
-        :exclusive?, :inline_limit, :max_run_time, :declared_parameters, :provider_options, :deferred?,
+        :exclusive?, :background?, :inline_limit, :max_run_time, :declared_parameters, :provider_options, :deferred?,
         :parameters_schema, :execute_signature, to: @tool
 
       def requires_approval?(tool_call : ToolCall? = nil) : Bool

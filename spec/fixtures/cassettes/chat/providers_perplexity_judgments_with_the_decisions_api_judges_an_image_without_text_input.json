@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.perplexity.ai/v1/decisions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"pplx-decider-latest\",\"answers\":{\"logo\":{\"type\":\"noul\",\"noul\":0.6224718816720279},\"color\":{\"type\":\"choice\",\"choice\":\"red\",\"confidence\":0.998637142777653,\"probabilities\":{\"red\":0.9990914285184355,\"blue\":0.0005984902807316139,\"green\":0.0003100812008329278}}},\"usage\":{\"input_tokens\":162,\"output_tokens\":2}}"
+  }
+]

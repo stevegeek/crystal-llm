@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/chat_completions_think_tags_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/chat_completions_think_tags_spec.rb @ ruby_llm 2.3.0.
 # The sample that is not valid UTF-8 cannot travel in a JSON body and is
 # covered by the ThinkTags spec; reading the setting from a Context waits for
 # Context.
@@ -26,7 +26,10 @@ end
 # Streams one event per delta, each the JSON text of a `delta` object,
 # through a local server.
 private def stream(deltas : Array(String), *, split : Bool) : {CrystalLLM::Message, Array(CrystalLLM::Chunk)}
-  events = deltas.map { |delta| %({"model": "qwen3", "choices": [{"delta": #{delta}}]}) }
+  events = deltas.map_with_index do |delta, index|
+    finish_reason = index == deltas.size - 1 ? "stop" : nil
+    %({"model": "qwen3", "choices": [{"delta": #{delta}, "finish_reason": #{finish_reason.to_json}}]})
+  end
   chunks = [] of CrystalLLM::Chunk
   message = nil
   OpenAISpec.with_base([FakeLLM.stream_events(events)]) do |base, _requests|

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/xai/responses.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/xai/responses.rb @ ruby_llm 2.3.0
 require "json"
 require "../../protocols/responses"
 require "../../protocols/xai/tokenization"
@@ -33,14 +33,14 @@ module CrystalLLM
         SERVER_TOOL_ALIASES = begin
           aliases = CrystalLLM::Tools::ProviderTools::Aliases.new
           {
-            "web_search"         => "web_search",
-            "x_search"           => "x_search",
-            "code_execution"     => "code_execution",
-            "code_interpreter"   => "code_interpreter",
-            "file_search"        => "file_search",
-            "collections_search" => "file_search",
-            "image_generation"   => "image_generation",
+            "web_search"       => "web_search",
+            "x_search"         => "x_search",
+            "code_execution"   => "code_execution",
+            "code_interpreter" => "code_interpreter",
+            "image_generation" => "image_generation",
           }.each { |name, type| aliases[name] = Support::JSONValue.object(tool: {type: type}) }
+          aliases["file_search"] = Protocols::Responses::SERVER_TOOL_ALIASES["file_search"]
+          aliases["collections_search"] = Protocols::Responses::SERVER_TOOL_ALIASES["file_search"]
           aliases["mcp"] = Protocols::Responses::SERVER_TOOL_ALIASES["mcp"]
           aliases
         end

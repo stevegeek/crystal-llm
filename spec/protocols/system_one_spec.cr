@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/system_one_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/system_one_spec.rb @ ruby_llm 2.3.0
 #
 # Questions are built from their definitions with `JudgeSpec.questions`.
 require "../spec_helper"
@@ -114,6 +114,14 @@ describe CrystalLLM::Protocols::SystemOne do
     protocol.models_url.should eq("v1/models")
   end
 
+  it "preserves the other answers when a provider refuses one question" do
+    result = parse(body { |data| data["answers"].as_h["team"] = JSON.parse(%({"type": "refusal"})) })
+
+    result["team"].should be_a(CrystalLLM::Refusal)
+    result["urgent"].as(CrystalLLM::Probability).probability.should eq(0.9)
+    result.tokens.input.should eq(100)
+  end
+
   it "parses all result fields" do
     response = CompatSpec.response(JSON.parse(BODY))
     result = protocol.parse_judgment_response(response, questions: JudgeSpec.questions(QUESTIONS))
@@ -132,6 +140,8 @@ describe CrystalLLM::Protocols::SystemOne do
     severity.probabilities.should eq({0 => 0.9, 1 => 0.1})
     result.tokens.input.should eq(100)
     result.tokens.output.should eq(20)
+    result.tokens.input.should eq(100)
+    result.tokens.cache_read.should be_nil
     result.tokens.reported_cost.should be_nil
   end
 

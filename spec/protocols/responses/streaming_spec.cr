@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/responses/streaming_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/responses/streaming_spec.rb @ ruby_llm 2.3.0
 #
 # Where ruby_llm stubs `stream_events`, the events here come from a server on
 # 127.0.0.1 through the real transport.
@@ -35,6 +35,8 @@ private FUNCTION_ITEM = %({"type": "function_call", "call_id": "call_1", "name":
 private def function_item(fields : String = "{}") : String
   j(FUNCTION_ITEM).as_h.merge(j(fields).as_h).to_json
 end
+
+private COMPLETED = %({"type": "response.completed"})
 
 private INCOMPLETE = %({"type": "response.incomplete", "response": {"status": "incomplete", "output": [],
   "incomplete_details": {"reason": "max_output_tokens"}}})
@@ -148,7 +150,7 @@ describe CrystalLLM::Protocols::Responses::Streaming do
   end
 
   it "starts every stream without a separator" do
-    events = [text_part_added(0), text_delta(0, "Checking."), text_part_added(1), text_delta(1, "Ruby")]
+    events = [text_part_added(0), text_delta(0, "Checking."), text_part_added(1), text_delta(1, "Ruby"), COMPLETED]
     ResponsesSpec.with_server(ResponsesSpec.sse(events), content_type: "text/event-stream") do |base, requests|
       protocol = ResponsesSpec.protocol(ResponsesSpec.openai(base))
 
@@ -200,6 +202,44 @@ describe CrystalLLM::Protocols::Responses::Streaming do
     citations.first.text.should eq("Ruby")
   end
 
+  [true, false].each do |incremental|
+    it "places final citations against emitted text with incremental annotations #{incremental}" do
+      tail = "\u{E200}cite\u{E202}turn0search0\u{E201}. Ruby"
+      raw = "Read #{tail}"
+      cited = {type: "url_citation", url: "https://ruby-lang.org", start_index: raw.index("Ruby"),
+               end_index: raw.size}
+      events = [text_part_added(1), text_delta(1, "Read "), text_delta(1, tail)]
+      if incremental
+        events << {type: "response.output_text.annotation.added", output_index: 1, annotation: cited}.to_json
+      end
+      events << %({"type": "response.output_text.done", "output_index": 1})
+      events << {type: "response.completed", response: {status: "completed", output: [
+        {type: "reasoning"},
+        {type: "message", content: [{type: "output_text", text: raw, annotations: [cited]}]},
+      ]}}.to_json
+
+      message = ResponsesSpec.stream(events).first
+
+      message.content.should eq("Read . Ruby")
+      message.citations.map { |citation| {citation.start_index, citation.end_index, citation.text} }
+        .should eq([{7, 11, "Ruby"}])
+    end
+  end
+
+  it "ignores non-message items before mapping final-only annotations" do
+    chunk = build_chunk(%({"type": "response.completed", "response": {"output": [
+      {"type": "reasoning", "summary": []},
+      {"type": "message", "content": [{"type": "output_text", "text": "Ruby", "annotations": [
+        {"type": "url_citation", "url": "https://ruby-lang.org", "start_index": 0, "end_index": 4}]}]}]}}))
+
+    chunk.citations.first.start_index.should eq(0)
+    chunk.citations.first.end_index.should eq(4)
+  end
+
+  it "raises when the stream ends before the response finishes" do
+    expect_raises(CrystalLLM::ConnectionError) { ResponsesSpec.stream([text_delta(0, "Half")]) }
+  end
+
   it "reads citations included only in the completed response" do
     chunk = build_chunk(%({"type": "response.completed", "response": {"status": "completed", "output": [
       {"type": "message", "content": [{"type": "output_text", "text": "Ruby", "annotations": [
@@ -216,6 +256,7 @@ describe CrystalLLM::Protocols::Responses::Streaming do
       %({"type": "response.output_text.annotation.added", "output_index": 1,
          "annotation": {"type": "url_citation", "url": "https://ruby-lang.org", "start_index": 0,
                         "end_index": 4}}),
+      COMPLETED,
     ]
     ResponsesSpec.with_server(ResponsesSpec.sse(events), content_type: "text/event-stream") do |base, _requests|
       protocol = ResponsesSpec.protocol(ResponsesSpec.openai(base))
@@ -234,9 +275,9 @@ describe CrystalLLM::Protocols::Responses::Streaming do
     deltas = ["Two are urgent \u{E200}ci", "te\u{E202}turn0vi", "ew0\u{E201}. Next \u{E200}cite\u{E202}tu"]
     events = deltas.map { |delta| {type: "response.output_text.delta", output_index: 0, delta: delta}.to_json }
 
-    message, chunks = ResponsesSpec.stream(events)
+    message, chunks = ResponsesSpec.stream(events + [COMPLETED])
 
-    chunks.map(&.content).should eq(["Two are urgent", nil, ". Next"])
+    chunks.map(&.content).should eq(["Two are urgent", nil, ". Next", nil])
     message.content.should eq("Two are urgent. Next")
   end
 
@@ -245,17 +286,19 @@ describe CrystalLLM::Protocols::Responses::Streaming do
       {type: "response.output_text.delta", output_index: 0, delta: "Odd \u{E200}text here"}.to_json,
       %({"type": "response.output_text.done", "output_index": 0}),
       %({"type": "response.output_text.delta", "output_index": 1, "delta": " and more"}),
+      COMPLETED,
     ]
 
     ResponsesSpec.stream(events).first.content.should eq("Odd text here and more")
   end
 
   it "sends the text still held when the stream ends as a last chunk" do
-    events = [{type: "response.output_text.delta", output_index: 0, delta: "Odd \u{E200}text"}.to_json]
+    events = [{type: "response.output_text.delta", output_index: 0, delta: "Odd \u{E200}text"}.to_json,
+              COMPLETED]
 
     message, chunks = ResponsesSpec.stream(events)
 
-    chunks.map(&.content).should eq(["Odd", " text"])
+    chunks.map(&.content).should eq(["Odd", nil, " text"])
     message.content.should eq("Odd text")
   end
 
@@ -266,6 +309,7 @@ describe CrystalLLM::Protocols::Responses::Streaming do
       %({"type": "response.output_text.annotation.added", "output_index": 0,
          "annotation": {"type": "url_citation", "url": "https://ruby-lang.org", "start_index": 24,
                         "end_index": 33}}),
+      COMPLETED,
     ]
 
     message = ResponsesSpec.stream(events).first

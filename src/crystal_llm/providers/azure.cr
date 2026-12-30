@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/azure.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/azure.rb @ ruby_llm 2.3.0
 require "json"
 require "uri"
 require "./azure/capabilities"
@@ -57,6 +57,11 @@ module CrystalLLM
       protocol :speech, Protocols::Azure::Speech
 
       @azure_base_parts : BaseParts? = nil
+
+      # :nodoc:
+      def transcription_done_event_required? : Bool
+        true
+      end
 
       # :nodoc:
       def original_image_detail? : Bool

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/openrouter/embeddings_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/providers/openrouter/embeddings_spec.rb @ ruby_llm 2.3.0.
 # The media examples use in-memory files named like ruby_llm's fixtures.
 
 require "../../spec_helper"

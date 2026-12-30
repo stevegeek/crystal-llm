@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/minimax/anthropic.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/minimax/anthropic.rb @ ruby_llm 2.3.0
 require "json"
 require "../../protocols/anthropic"
 
@@ -6,8 +6,8 @@ module CrystalLLM
   module Providers
     class MiniMax < Provider
       # MiniMax's dialect of the Anthropic Messages API. MiniMax has no
-      # Files API on this endpoint, and web search is the one server tool it
-      # runs, in Anthropic's first version.
+      # Files API on this endpoint and ignores context_management, and web
+      # search is the one server tool it runs, in Anthropic's first version.
       class Anthropic < Protocols::Anthropic
         SERVER_TOOL_ALIASES = begin
           aliases = CrystalLLM::Tools::ProviderTools::Aliases.new
@@ -41,6 +41,10 @@ module CrystalLLM
           SERVER_TOOL_ALIASES
         end
 
+        def server_compaction?(compaction : Payload) : Bool
+          false
+        end
+
         def supported_attachment?(attachment : Attachment) : Bool
           if attachment.provider_file? && attachment.video?
             source = attachment.source
@@ -68,7 +72,7 @@ module CrystalLLM
           video = msg.attachments.find(&.video?) unless msg.role == "user"
           raise UnsupportedAttachmentError.new(video.mime_type) if video
 
-          content_blocks.concat(render_content(msg.content, msg.attachments, citations: citations))
+          content_blocks.concat(render_content(replayed_text(msg), msg.attachments, citations: citations))
         end
 
         def render_video(video : Attachment) : Media::Block

@@ -1,8 +1,9 @@
-# ported from spec/ruby_llm/providers/openrouter/chat_spec.rb @ ruby_llm 2.2.3, and
+# ported from spec/ruby_llm/providers/openrouter/chat_spec.rb @ ruby_llm 2.3.0, and
 # the OpenRouter examples of spec/ruby_llm/protocols/chat_completions/chat_spec.rb.
 
 require "../../spec_helper"
 require "../../support/openrouter_provider"
+require "../../support/recorded_chat"
 
 private def protocol : OpenRouterSpec::Protocol
   OpenRouterSpec.protocol
@@ -340,22 +341,14 @@ describe CrystalLLM::Providers::OpenRouter::Chat do
   end
 
   describe "#render" do
-    it "sends the end user as user and compacts through the context-compression plugin" do
+    it "sends the end user as user, and leaves compaction to CrystalLLM" do
       payload = OpenRouterSpec.provider.render(hello, tools: OpenAISpec.tools, temperature: nil,
         model: OpenRouterSpec.model, end_user: "user-1", compaction: OpenRouterSpec.json(%({"threshold": 1000})),
         provider_options: OpenRouterSpec.json(%({"provider": {"sort": "price"}})))
 
       payload["user"].should eq("user-1")
-      payload["plugins"].should eq(JSON.parse(%([{"id": "context-compression"}])))
+      payload.has_key?("plugins").should be_false
       payload["provider"].should eq(JSON.parse(%({"sort": "price"})))
-    end
-
-    it "keeps the plugins a request already names" do
-      dialect = protocol
-      payload = dialect.apply_compaction(OpenRouterSpec.json(%({"plugins": [{"id": "web"}]})),
-        OpenRouterSpec::Payload.new)
-
-      payload["plugins"].should eq(JSON.parse(%([{"id": "web"}, {"id": "context-compression"}])))
     end
   end
 
@@ -510,6 +503,93 @@ describe CrystalLLM::Providers::OpenRouter::Chat do
           provider.complete(hello, tools: OpenAISpec.tools, temperature: nil, model: OpenRouterSpec.model)
         end
       end
+    end
+  end
+
+  it "reads content filters while streaming" do
+    built = chunk(%({"choices": [{"delta": {"content": "hi"},
+      "content_filter_results": {"hate": {"filtered": false, "severity": "safe"}}}]}))
+
+    built.content_filters.map(&.category).should eq(["hate"])
+  end
+
+  it "splits think tags out of a streamed answer" do
+    events = [%({"choices": [{"delta": {"content": "<think>h"}}]}),
+              %({"choices": [{"delta": {"content": "m</think>hi"}, "finish_reason": "stop"}]})]
+    OpenAISpec.with_base([FakeLLM.stream_events(events, done: false)]) do |base, _requests|
+      config = OpenRouterSpec.config("#{base}/api/v1")
+      config.split_think_tags = true
+
+      message = OpenRouterSpec.provider(config).complete(hello, tools: OpenAISpec.tools, temperature: nil,
+        model: OpenRouterSpec.model) { }
+
+      message.content.should eq("hi")
+      message.thinking.not_nil!.text.should eq("hm")
+    end
+  end
+
+  describe "a tool call the output limit cut off, reported as tool_calls" do
+    call = %({"index": 0, "id": "call_1", "type": "function",
+              "function": {"name": "write_note", "arguments": "{\\"text\\":\\"Dear"}})
+
+    it "raises ToolCallTruncatedError for a response" do
+      reply = FakeLLM.json(%({"choices": [{"index": 0, "finish_reason": "tool_calls", "native_finish_reason": "length",
+        "message": {"role": "assistant", "content": null, "tool_calls": [#{call}]}}]}))
+      OpenRouterSpec.with_server([reply]) do |provider, requests|
+        expect_raises(CrystalLLM::ToolCallTruncatedError) do
+          provider.complete(hello, tools: OpenAISpec.tools, temperature: nil, model: OpenRouterSpec.model)
+        end
+        requests.size.should eq(1)
+      end
+    end
+
+    it "raises ToolCallTruncatedError for a stream" do
+      events = [%({"id": "gen-1", "choices": [{"index": 0, "finish_reason": null,
+                  "delta": {"role": "assistant", "tool_calls": [#{call}]}}]}),
+                %({"id": "gen-1", "choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "tool_calls",
+                  "native_finish_reason": "length"}]})].map { |event| JSON.parse(event).to_json }
+      OpenRouterSpec.with_server([FakeLLM.stream_events(events)]) do |provider, requests|
+        expect_raises(CrystalLLM::ToolCallTruncatedError) do
+          provider.complete(hello, tools: OpenAISpec.tools, temperature: nil, model: OpenRouterSpec.model) { }
+        end
+        requests.size.should eq(1)
+      end
+    end
+
+    {"openai/gpt-4o-mini" => "openai_gpt-4o-mini", "openai/gpt-5.2" => "openai_gpt-5_2"}.each do |id, name|
+      %w[response stream].each do |kind|
+        it "raises ToolCallTruncatedError for a #{kind} #{id} really sent" do
+          cassette = "providers_openrouter_chat_a_tool_call_the_output_limit_cut_off_reported_as_tool_calls_with_" \
+                     "#{name}_raises_toolcalltruncatederror_for_a_#{kind}"
+          RecordedChat.with_server(cassette) do |base, _requests|
+            provider = OpenRouterSpec.provider(OpenRouterSpec.config("#{base}/api/v1"))
+
+            expect_raises(CrystalLLM::ToolCallTruncatedError) do
+              if kind == "stream"
+                provider.complete(hello, tools: OpenAISpec.tools, temperature: nil, model: OpenRouterSpec.model(id)) { }
+              else
+                provider.complete(hello, tools: OpenAISpec.tools, temperature: nil, model: OpenRouterSpec.model(id))
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  describe "#parse_finish_reason" do
+    it "reads the native reason only when it names the output limit" do
+      reason = ->(choice : String) { protocol.finish_reason(JSON.parse(%({"choices": [#{choice}]}))) }
+
+      reason.call(%({"finish_reason": "tool_calls", "native_finish_reason": "length"})).should eq("max_tokens")
+      reason.call(%({"finish_reason": "tool_calls", "native_finish_reason": "max_output_tokens"})).should eq("max_tokens")
+      reason.call(%({"finish_reason": "tool_calls", "native_finish_reason": "tool_use"})).should eq("tool_calls")
+      reason.call(%({"finish_reason": "stop", "native_finish_reason": "end_turn"})).should eq("stop")
+      reason.call(%({"finish_reason": "length"})).should eq("max_tokens")
+    end
+
+    it "returns nil for an event without choices" do
+      protocol.finish_reason(JSON.parse(%({"choices": []}))).should be_nil
     end
   end
 end

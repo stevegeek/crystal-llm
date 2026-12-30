@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/chat_completions/tools_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/chat_completions/tools_spec.rb @ ruby_llm 2.3.0.
 
 require "../../spec_helper"
 require "../../support/openai_provider"
@@ -23,6 +23,16 @@ describe CrystalLLM::Protocols::ChatCompletions::Tools do
       expect_raises(CrystalLLM::Error, /Duplicate tool call ID in one response/) do
         parse(calls.to_json)
       end
+    end
+
+    it "gives each call sent without an ID its own" do
+      function = %("function": {"name": "weather", "arguments": "{}"})
+      calls = parse(%([{#{function}}, {"id": null, #{function}}, {"id": "", #{function}}])).not_nil!
+
+      ids = calls.values.map(&.provider_call_id)
+
+      ids.all?(&.presence).should be_true
+      ids.uniq.size.should eq(3)
     end
 
     it "parses tool calls without thought signatures" do

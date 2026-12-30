@@ -578,7 +578,12 @@ module CrystalLLM
 
         def append_formatted_content(content_blocks : Array(JSON::Any), msg : Message, *,
                                      citations : Bool = false) : Array(JSON::Any)
-          content_blocks.concat(Media.render_content(msg.content, msg.attachments, citations: citations))
+          content_blocks.concat(Media.render_content(replayed_text(msg), msg.attachments, citations: citations))
+        end
+
+        # A turn can hold blank text, which Claude writes but refuses to take back.
+        def replayed_text(msg : Message) : String?
+          msg.content unless msg.content.to_s.strip.empty? && msg.role == "assistant"
         end
 
         def cache_boundary?(message : Message, *, caching : Caching = nil) : Bool

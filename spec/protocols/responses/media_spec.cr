@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/responses/media_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/responses/media_spec.rb @ ruby_llm 2.3.0
 #
 # The upstream examples of other providers' dialects move here with those
 # providers; `ResponsesSpec::Other` stands for a service that neither fetches

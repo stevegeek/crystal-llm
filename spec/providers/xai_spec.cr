@@ -3,7 +3,7 @@
 # spec/ruby_llm/protocols/files_spec.rb, and the ones that render through xAI in
 # spec/ruby_llm/protocols/chat_completions/{chat,media}_spec.rb,
 # spec/ruby_llm/protocols/responses/{chat,media}_spec.rb, and
-# spec/ruby_llm/providers/openai/responses_spec.rb @ ruby_llm 2.2.3, offline.
+# spec/ruby_llm/providers/openai/responses_spec.rb @ ruby_llm 2.3.0, offline.
 
 require "../spec_helper"
 require "../support/xai_provider"
@@ -25,7 +25,7 @@ describe CrystalLLM::Providers::XAI do
   end
 
   it "declares its configuration and names" do
-    CrystalLLM::Providers::XAI.configuration_options.should eq(%w[xai_api_key xai_api_base])
+    CrystalLLM::Providers::XAI.configuration_options.should eq(%w[xai_api_key xai_api_base xai_management_api_key])
     CrystalLLM::Providers::XAI.configuration_requirements.should eq(%w[xai_api_key])
     CrystalLLM::Providers::XAI.open_telemetry_name.should eq("x_ai")
     CrystalLLM::Providers::XAI.models_dev_provider_ids.should eq(%w[xai])
@@ -228,5 +228,17 @@ describe CrystalLLM::Providers::XAI do
         XAISpec.responses.count_tokens([] of CrystalLLM::Message, tools: OpenAISpec.tools)
       end
     end
+  end
+
+  it "manages collections through the Management API with a management key" do
+    config = XAISpec.config
+    expect_raises(CrystalLLM::ConfigurationError, "xAI collections require config.xai_management_api_key") do
+      XAISpec.provider(config).management_connection
+    end
+    config.xai_management_api_key = "management-key"
+    provider = XAISpec.provider(config)
+
+    provider.management_connection.should be(provider.management_connection)
+    CrystalLLM::Providers::XAI::MANAGEMENT_API_BASE.should eq("https://management-api.x.ai/v1")
   end
 end

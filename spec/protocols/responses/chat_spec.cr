@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/responses/chat_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/responses/chat_spec.rb @ ruby_llm 2.3.0
 require "../responses_helper"
 
 private def j(text : String) : JSON::Any
@@ -53,6 +53,10 @@ end
 
 describe CrystalLLM::Protocols::Responses::Chat do
   describe "#parse_completion_body" do
+    it "raises an error the body reports as a String" do
+      expect_raises(CrystalLLM::ServerError, "overloaded") { parse_body(%({"error": "overloaded"})) }
+    end
+
     it "raises the same class the stream raises for a failed response" do
       body = j(%({"status": "failed", "error": {"code": "rate_limit_exceeded", "message": "Slow down"}}))
 
@@ -88,7 +92,7 @@ describe CrystalLLM::Protocols::Responses::Chat do
     end
 
     it "runs stateless and replays encrypted reasoning" do
-      payload = render_payload([user("hi")])
+      payload = render_payload([user("hi")], protocol: ResponsesSpec.plain_protocol)
 
       payload["store"].should eq(false)
       payload["include"].should eq(j(%(["reasoning.encrypted_content"])))
@@ -97,7 +101,7 @@ describe CrystalLLM::Protocols::Responses::Chat do
 
     it "asks for encrypted reasoning whatever the model is named" do
       %w[gpt-4.1-mini grok-4-fast-reasoning deepseek-reasoner prod-reasoner].each do |id|
-        payload = render_payload([user("hi")], model: ResponsesSpec.model(id))
+        payload = render_payload([user("hi")], model: ResponsesSpec.model(id), protocol: ResponsesSpec.plain_protocol)
 
         payload["model"].should eq(id)
         payload["include"].should eq(j(%(["reasoning.encrypted_content"])))
@@ -326,7 +330,7 @@ describe CrystalLLM::Protocols::Responses::Chat do
       [true, false, nil].each do |caching|
         payload = render_payload([user("hi")], caching: caching)
 
-        payload.as_h.keys.should eq(%w[model input stream store include])
+        payload.as_h.keys.should eq(%w[model input stream store])
       end
     end
 
@@ -464,11 +468,11 @@ describe CrystalLLM::Protocols::Responses::Chat do
       parameters["temperature"].should eq("temperature")
     end
 
-    it "reports a parameter the model does not take by the setting it carries" do
+    it "reads the wire name of a parameter the model does not take, which Protocol maps to its setting" do
       body = %({"error": {"message": "Unsupported parameter: 'reasoning.effort'", "param": "reasoning.effort",
                           "code": "unsupported_parameter"}})
 
-      ResponsesSpec.protocol.parse_unsupported_parameter(http_response(400, body)).should eq("thinking")
+      ResponsesSpec.protocol.parse_unsupported_parameter(http_response(400, body)).should eq("reasoning.effort")
     end
   end
 
@@ -480,15 +484,13 @@ describe CrystalLLM::Protocols::Responses::Chat do
                              "compact_threshold": 50000}]})).as_h)
     end
 
-    it "leaves out the options OpenAI has no use for, and says so" do
-      payload = nil
-      log = capture_log do
-        payload = ResponsesSpec.protocol.apply_compaction(CrystalLLM::Protocol::Payload.new,
-          j(%({"instructions": "Keep names", "pause_after": true})).as_h)
-      end
+    it "compacts on OpenAI's side only when the threshold is the one option" do
+      protocol = ResponsesSpec.protocol
 
-      payload.should eq(j(%({"context_management": [{"type": "compaction"}]})).as_h)
-      log.should match(/OpenAI compaction takes no instructions, pause_after, dropping/)
+      protocol.server_compaction?(j(%({"at": 50000})).as_h).should be_true
+      protocol.server_compaction?(CrystalLLM::Protocol::Payload.new).should be_true
+      protocol.server_compaction?(j(%({"instructions": "Keep names"})).as_h).should be_false
+      ResponsesSpec.plain_protocol.server_compaction?(j(%({"at": 50000})).as_h).should be_false
     end
 
     it "drops the request on a service that does not serve the parameter" do
@@ -754,6 +756,30 @@ describe CrystalLLM::Protocols::Responses::Chat do
       message.stopped?.should be_false
     end
 
+    it "reports a tool-call stop when the model calls a function after a program finished" do
+      message = parse(%([{"type": "program_output", "call_id": "call_prog_123", "result": "{}", "status": "completed"},
+        {"type": "function_call", "call_id": "call_1", "name": "weather", "arguments": "{}"}]))
+
+      message.finish_reason.should eq("tool_calls")
+    end
+
+    it "stops for an approval a finished program left" do
+      message = parse(%([{"type": "program_output", "call_id": "call_prog_123", "result": "{}", "status": "completed"},
+        {"type": "mcp_approval_request", "id": "mcpr_1", "name": "roll", "server_label": "dice", "arguments": "{}"}]))
+
+      message.finish_reason.should_not eq("pause_turn")
+    end
+
+    it "tells a call a program made from a call the model made" do
+      program = %({"type": "program", "caller_id": "call_prog_123"})
+      items = j(%([{"type": "function_call", "caller": #{program}},
+        {"type": "function_call", "caller": {"type": "direct"}},
+        {"type": "function_call"},
+        {"type": "program_output", "caller": #{program}}])).as_a
+
+      items.map { |item| ResponsesSpec.protocol.program_call?(item) }.should eq([true, false, false, false])
+    end
+
     it "puts the sources a web search found in the server tool call result" do
       sources = %([{"type": "url", "url": "https://www.ruby-lang.org/en/downloads/", "title": "Downloads"},
                    {"type": "url"}])
@@ -959,7 +985,7 @@ describe CrystalLLM::Protocols::Responses::Chat do
         requests.first.resource.should eq("/v1/responses")
         requests.first.headers["Authorization"].should eq("Bearer test")
         j(requests.first.body).should eq(j(%({"model": "gpt-5.6-luna", "input": [{"role": "user",
-          "content": "hi"}], "stream": false, "store": false, "include": ["reasoning.encrypted_content"]})))
+          "content": "hi"}], "stream": false, "store": false})))
         message.content.should eq("Hello")
         message.tokens.input.should eq(5)
         message.tokens.output.should eq(2)

@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/chat_completions/media_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/chat_completions/media_spec.rb @ ruby_llm 2.3.0.
 # The examples for Azure, xAI, and OpenRouter belong with those providers.
 
 require "../../spec_helper"

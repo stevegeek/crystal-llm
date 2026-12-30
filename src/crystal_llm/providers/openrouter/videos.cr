@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/openrouter/videos.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/openrouter/videos.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -65,9 +65,9 @@ module CrystalLLM
 
         private def job_status(body : JSON::Any) : String
           case Support::JSONValue.dig?(body, "status").try(&.as_s?)
-          when "completed" then "completed"
-          when "failed"    then "failed"
-          else                  "pending"
+          when "completed"                      then "completed"
+          when "failed", "cancelled", "expired" then "failed"
+          else                                       "pending"
           end
         end
 

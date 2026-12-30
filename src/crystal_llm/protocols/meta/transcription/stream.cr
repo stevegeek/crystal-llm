@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/meta/transcription/stream.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/meta/transcription/stream.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -35,7 +35,7 @@ module CrystalLLM
           @current_turn : JSON::Any?
           @final_text : String?
 
-          def initialize(*, @model : String?, &@block : TranscriptionChunk ->)
+          def initialize(*, @model : String?, @provider : String, @config : Configuration, &@block : TranscriptionChunk ->)
           end
 
           def process(event : Hash(String, JSON::Any)) : Nil
@@ -47,13 +47,12 @@ module CrystalLLM
             when "speaker"        then current_turn.try(&.speaker=(event["label"]?))
             when "speechEnd"      then @turns[turn_id(event)]?.try(&.end_ms=(milliseconds(event["audioProcessedMs"]?)))
             when "speechComplete" then complete_turn(event)
-            when "error"
-              raise Error.new(Support::JSONValue.string?(event["message"]?) || "Meta transcription failed")
+            when "error"          then raise_transcription_error(Support::JSONValue.string?(event["message"]?))
             end
           end
 
           def finish : CrystalLLM::Transcription
-            raise Error.new("Meta transcription ended before its final transcript") unless complete?
+            raise ConnectionError.new("Meta transcription ended before its final transcript") unless complete?
 
             duration = @latest_ms / 1000.0
             text = @turns.empty? ? @final_text : @segments.join(' ') { |segment| segment["text"].as_s }
@@ -126,6 +125,12 @@ module CrystalLLM
 
           private def complete? : Bool
             @turns.each_value.all?(&.complete?) && (!@final_text.nil? || !@segments.empty?)
+          end
+
+          private def raise_transcription_error(message : String?) : NoReturn
+            raise Error.new("Meta transcription failed", provider: @provider) unless message
+
+            raise Error.new(provider_message: message, provider: @provider, redact: @config.redact_error_messages)
           end
 
           private def current_turn : Turn?

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/chat_completions/embeddings.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/chat_completions/embeddings.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -31,7 +31,7 @@ module CrystalLLM
         def parse_embedding_response(response : Transport::Response, *, model : String?,
                                      text : EmbeddingInput) : Embedding
           data = response.body
-          raise_stream_error(data.to_json, data, nil) if Support::JSONValue.dig?(data, "error", "message")
+          raise_stream_error(data.to_json, data, nil) if Support::JSONValue.truthy?(data.as_h?.try(&.["error"]?))
           rows = Support::JSONValue.dig?(data, "data").try(&.as_a?)
           raise Error.new("The provider returned no embeddings", response: response) unless rows
 

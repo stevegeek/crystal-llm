@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/responses/approvals.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/responses/approvals.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -26,7 +26,8 @@ module CrystalLLM
                                      finish_reason : String? = nil) : Hash(ToolCall::Collection::Key, ToolCall)?
           function_calls = parse_function_calls(output, response: response, finish_reason: finish_reason)
           calls = (function_calls.try(&.values) || [] of ToolCall) +
-                  parse_tool_approvals(output, response: response, finish_reason: finish_reason).values
+                  parse_tool_approvals(output, response: response, finish_reason: finish_reason).values +
+                  parse_computer_calls(output) + parse_shell_calls(output) + parse_patch_calls(output)
           ToolCall.index(calls, by: "provider_call_id") unless calls.empty?
         end
       end

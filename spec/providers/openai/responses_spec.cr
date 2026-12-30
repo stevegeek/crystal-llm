@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/openai/responses_spec.rb @ ruby_llm 2.2.3, with the
+# ported from spec/ruby_llm/providers/openai/responses_spec.rb @ ruby_llm 2.3.0, with the
 # token counting examples of spec/ruby_llm/protocols/responses/tools_tool_search_spec.rb
 #
 # Compaction has no spec of its own upstream beyond recorded live calls; the
@@ -44,6 +44,14 @@ describe CrystalLLM::Providers::OpenAI::Responses do
     ResponsesSpec.protocol.web_search_sources?.should be_true
     ResponsesSpec.plain_protocol.document_urls?.should be_false
     ResponsesSpec.plain_protocol.web_search_sources?.should be_false
+  end
+
+  it "runs stateless without the include value that some OpenAI models reject" do
+    payload = ResponsesSpec.protocol(model: ResponsesSpec.model("gpt-4o-mini")).render([user("Hello")],
+      tools: ResponsesSpec.tools, temperature: nil)
+
+    payload["store"].should eq(false)
+    payload.has_key?("include").should be_false
   end
 
   describe "token counting" do
@@ -158,7 +166,9 @@ describe CrystalLLM::Providers::OpenAI::Responses do
         message.content.should eq("")
         message.model.should eq("gpt-5.6-luna")
         message.finish_reason.should eq("stop")
-        message.raw_content.should eq(j(COMPACTION))
+        message.raw_content.should eq(JSON::Any.new(j(COMPACTION).as_h.merge(
+          {CrystalLLM::Message::COMPACTION => j("{}")})))
+        message.compaction?.should be_true
         message.raw.should be_a(CrystalLLM::Transport::Response)
         message.tokens.input.should eq(100)
         message.tokens.output.should eq(30)

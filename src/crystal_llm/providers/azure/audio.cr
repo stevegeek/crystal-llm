@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/azure/audio.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/azure/audio.rb @ ruby_llm 2.3.0
 
 module CrystalLLM
   module Providers

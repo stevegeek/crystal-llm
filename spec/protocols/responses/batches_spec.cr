@@ -1,5 +1,5 @@
 # ported from spec/ruby_llm/protocols/responses/batches_spec.rb and
-# spec/ruby_llm/protocols/openai/batches_spec.rb (the Responses examples) @ ruby_llm 2.2.3
+# spec/ruby_llm/protocols/openai/batches_spec.rb (the Responses examples) @ ruby_llm 2.3.0
 #
 # Where ruby_llm stubs the connection and the upload, a local server stands
 # for the Files and Batches endpoints.

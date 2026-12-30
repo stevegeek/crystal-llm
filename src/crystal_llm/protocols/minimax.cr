@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/minimax.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/minimax.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -29,6 +29,15 @@ module CrystalLLM
       include MiniMax::Videos
       include MiniMax::Speech
       include MiniMax::Transcription
+
+      private def stream_error?(data : JSON::Any) : Bool
+        super || !@provider.as(Providers::MiniMax).failure_status(data).nil?
+      end
+
+      private def parse_streaming_error(data : String) : {Int32?, String?}?
+        status = @provider.as(Providers::MiniMax).failure_status(JSON.parse(data))
+        status ? {status, nil} : super
+      end
 
       private def media_url(path : String) : String
         "#{@provider.as(Providers::MiniMax).media_base}/#{path}"

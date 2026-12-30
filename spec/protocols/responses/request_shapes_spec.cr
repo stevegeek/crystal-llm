@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/responses/request_shapes_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/responses/request_shapes_spec.rb @ ruby_llm 2.3.0
 #
 # The conversation ruby_llm sends through a Chat is rendered here by the
 # protocol, and refused by a local server.
@@ -57,7 +57,7 @@ describe CrystalLLM::Protocols::Responses::RequestShapes do
 
     shape.to_s.should eq(<<-SHAPE)
       openai, gpt-5.6-luna, model call 1 of the turn
-      payload keys: model, input, instructions, stream, store, include, tools
+      payload keys: model, input, instructions, stream, store, tools
       instructions: text (19 chars)
       #0 user: text (15 chars), image/png (#{File.size(SECRET_IMAGE)} bytes)
       #1 reasoning: thinking (14 chars), signed

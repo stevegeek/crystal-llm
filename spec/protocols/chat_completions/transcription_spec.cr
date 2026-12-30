@@ -1,4 +1,7 @@
-# ported from spec/ruby_llm/protocols/chat_completions/transcription_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/chat_completions/transcription_spec.rb @ ruby_llm 2.3.0.
+#
+# The example that sends several candidate languages is not ported: `language`
+# is one String here (see `CrystalLLM.transcribe`).
 
 require "../../spec_helper"
 require "../../support/openai_provider"
@@ -22,11 +25,64 @@ private def parse(body : String) : CrystalLLM::Transcription
   protocol.parse_transcription_response(OpenAISpec.response(JSON.parse(body)), model: "whisper-1")
 end
 
+# A service that sends the final event OpenAI's own API does, so a local
+# server can stand in for it.
+private class FinalEventService < OpenAISpec::Compatible
+  protocol :chat_completions, CrystalLLM::Protocols::ChatCompletions
+
+  def transcription_done_event_required? : Bool
+    true
+  end
+end
+
+# Streams a transcription that a local server ends after *event*.
+private def stream_from(kind : CrystalLLM::Provider.class, event,
+                        &block : CrystalLLM::TranscriptionChunk ->) : CrystalLLM::Transcription
+  result = nil
+  reply = FakeLLM::Reply.new(body: "data: #{event.to_json}\n\n", content_type: "text/event-stream")
+  OpenAISpec.with_base([reply]) do |base, _requests|
+    config = OpenAISpec.config
+    config.compatible_api_key = "test"
+    config.compatible_api_base = "#{base}/v1"
+    result = kind.new(config).transcribe(audio, model: OpenAISpec.model("gpt-4o-transcribe"),
+      language: nil, &block)
+  end
+  result.not_nil!
+end
+
 private def audio : CrystalLLM::Attachment
   CrystalLLM::Attachment.new(IO::Memory.new("audio bytes"), filename: "clip.wav")
 end
 
 describe CrystalLLM::Protocols::ChatCompletions::Transcription do
+  describe "stream completion" do
+    %w[delta segment].each do |kind|
+      it "rejects a hosted stream ending with a #{kind}" do
+        event = {type: "transcript.text.#{kind}", delta: "half", text: "half"}
+        chunks = [] of CrystalLLM::TranscriptionChunk
+
+        error = expect_raises(CrystalLLM::ConnectionError, /ended before completion/) do
+          stream_from(FinalEventService, event) { |chunk| chunks << chunk }
+        end
+
+        error.response.not_nil!.status.should eq(200)
+        chunks.map(&.raw).should eq([JSON.parse(event.to_json)])
+      end
+    end
+
+    it "keeps delta-only streams on compatible endpoints" do
+      stream_from(OpenAISpec::Compatible, {type: "transcript.text.delta", delta: "all"}) { }
+        .text.should eq("all")
+    end
+
+    it "requires the final event on OpenAI's own API only" do
+      OpenAISpec.provider.transcription_done_event_required?.should be_true
+      OpenAISpec.provider(OpenAISpec.config("https://transcription.example/v1"))
+        .transcription_done_event_required?.should be_false
+      OpenAISpec.compatible.transcription_done_event_required?.should be_false
+    end
+  end
+
   describe "#render_transcription_payload" do
     it "defaults diarize models to diarized_json and chooses no chunking strategy" do
       part = file_part
@@ -47,6 +103,26 @@ describe CrystalLLM::Protocols::ChatCompletions::Transcription do
 
       payload.keys.should eq(%w[model file language])
       payload["language"].should eq("en")
+    end
+
+    it "sends a language hint to gpt-transcribe as languages" do
+      %w[gpt-transcribe gpt-transcribe-2026-07-28].each do |id|
+        payload = render(model: id, language: "es")
+
+        payload.keys.should eq(%w[model file languages])
+        payload["languages"].should eq(["es"])
+      end
+    end
+
+    it "keeps language for a deployment named after gpt-transcribe" do
+      payload = render(model: "gpt-transcribe-production", language: "es")
+
+      payload.keys.should eq(%w[model file language])
+      payload["language"].should eq("es")
+    end
+
+    it "sends no language field to gpt-transcribe without a hint" do
+      render(model: "gpt-transcribe", language: nil).keys.should eq(%w[model file])
     end
 
     it "maps format to response_format" do

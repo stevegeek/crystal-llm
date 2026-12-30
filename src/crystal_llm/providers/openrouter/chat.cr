@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/openrouter/chat.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/openrouter/chat.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -15,21 +15,10 @@ module CrystalLLM
         OPENROUTER_INLINE_FILE_THRESHOLD = 50 * 1024 * 1024
         CACHE_CONTROL_TYPE               = "ephemeral"
         PROMPT_CACHE_OPTIONS             = %w[ttl]
-        COMPACTION_PLUGIN_ID             = "context-compression"
+        NATIVE_OUTPUT_LIMIT_REASONS      = %w[length max_output_tokens]
 
         def apply_end_user(payload : Protocol::Payload, identifier : String) : Protocol::Payload
           payload.merge({"user" => JSON::Any.new(identifier)})
-        end
-
-        # OpenRouter compacts through its context-compression plugin, which
-        # drops messages from the middle of the conversation once the prompt
-        # would overflow the model's context window. It summarizes nothing
-        # and takes no threshold of its own, so the portable options have
-        # nowhere to go.
-        def apply_compaction(payload : Protocol::Payload, compaction : Protocol::Payload) : Protocol::Payload
-          log_ignored_compaction_options(compaction)
-          plugins = json_list(payload["plugins"]?) + [json_value({id: COMPACTION_PLUGIN_ID})]
-          payload.merge({"plugins" => JSON::Any.new(plugins)})
         end
 
         def supported_attachment?(attachment : Attachment) : Bool
@@ -53,14 +42,6 @@ module CrystalLLM
           payload["reasoning"] = JSON::Any.new(reasoning) if reasoning
           payload["cache_control"] = JSON::Any.new(prompt_cache_control(caching)) if caching
           payload
-        end
-
-        private def log_ignored_compaction_options(compaction : Protocol::Payload) : Nil
-          return if compaction.empty?
-
-          CrystalLLM.logger.debug do
-            "#{@provider.name} compresses context at the model's own limit, dropping #{compaction.to_json}"
-          end
         end
 
         private def render_content(
@@ -176,6 +157,15 @@ module CrystalLLM
 
         private def openai_prompt_caching? : Bool
           false
+        end
+
+        # OpenRouter reports a tool call the output limit cut off as
+        # "tool_calls" for most hosts. Only the native reason names the limit.
+        private def parse_finish_reason(data : JSON::Any) : String?
+          native_reason = Support::JSONValue.dig?(data, "choices", 0, "native_finish_reason").try(&.as_s?)
+          return "max_tokens" if NATIVE_OUTPUT_LIMIT_REASONS.includes?(native_reason)
+
+          super
         end
 
         private def reported_cost(usage : Hash(String, JSON::Any)) : Float64?

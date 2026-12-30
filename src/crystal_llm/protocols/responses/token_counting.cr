@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/responses/token_counting.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/responses/token_counting.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -18,6 +18,7 @@ module CrystalLLM
                                         caching : Caching = nil) : Payload
           payload = render_payload(messages, model: model, temperature: nil, tools: tools, tool_prefs: tool_prefs,
             thinking: thinking, schema: schema, citations: citations, caching: caching)
+          payload = apply_code_tools(payload, tool_prefs.try(&.["code"]?))
           apply_tool_search(payload).select(COUNT_TOKENS_KEYS)
         end
 

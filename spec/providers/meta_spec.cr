@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/meta_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/providers/meta_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm drives the chat examples through Chat; here the provider completes
 # the messages a chat would send, with the options its `with_*` methods set.
@@ -6,7 +6,7 @@ require "../spec_helper"
 require "../support/compatible_providers"
 require "../protocols/audio_helper"
 
-private MODEL_ID      = "muse-spark-1.3-contributor"
+private MODEL_ID      = "muse-spark-1.3"
 private TRANSCRIPTION = "muse-voice-transcribe-1.0"
 private RESPONSES     = "/v1/responses"
 private TRANSCRIBE    = "/v1/asr/transcribe"
@@ -72,6 +72,11 @@ end
 private def stream_reply(*events : String) : FakeLLM::Reply
   body = events.map { |event| "event: #{JSON.parse(event)["type"]}\ndata: #{event}\n\n" }.join
   FakeLLM::Reply.new(body: body, content_type: "text/event-stream")
+end
+
+# An error event with no event name of its own.
+private def error_event(event) : FakeLLM::Reply
+  FakeLLM::Reply.new(body: "data: #{event.to_json}\n\n", content_type: "text/event-stream")
 end
 
 private def with_wav(& : String ->) : Nil
@@ -394,10 +399,27 @@ describe CrystalLLM::Providers::Meta do
       expect_raises(CrystalLLM::Error, /Transcription failed/) { stream(events) }
     end
 
+    it "redacts stream error events delivered as default SSE messages and preserves provider metadata" do
+      CrystalLLM.config.redact_error_messages = true
+      message = "Secret account or audio detail"
+
+      error = expect_raises(CrystalLLM::Error) { stream(error_event({type: "error", message: message})) }
+
+      {error.message, error.provider, error.provider_message}.should eq({"meta returned an error", "meta", message})
+    end
+
+    it "surfaces stream error text and uses the fallback when missing" do
+      error = expect_raises(CrystalLLM::Error) { stream(error_event({type: "error", message: "Bad audio"})) }
+      {error.message, error.provider, error.provider_message}.should eq({"Bad audio", "meta", "Bad audio"})
+
+      error = expect_raises(CrystalLLM::Error) { stream(error_event({type: "error"})) }
+      {error.message, error.provider, error.provider_message}.should eq({"Meta transcription failed", "meta", nil})
+    end
+
     it "raises when the stream stops with a turn unfinished" do
       events = stream_reply(%({"type": "speechStart", "turnId": 0, "audioProcessedMs": 100}))
 
-      expect_raises(CrystalLLM::Error, /before its final transcript/) { stream(events) }
+      expect_raises(CrystalLLM::ConnectionError, /before its final transcript/) { stream(events) }
     end
   end
 

@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/providers/xai/images.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/providers/xai/images.rb @ ruby_llm 2.3.0
 require "json"
 
 module CrystalLLM
@@ -70,12 +70,13 @@ module CrystalLLM
 
         private def image_references(sources : Array(Attachment)?) : Array(Protocol::Payload)
           (sources || [] of Attachment).map do |source|
+            next json(file_id: source.provider_file_id) if source.provider_file?
+
             json(type: "image_url", url: image_reference_url(source))
           end
         end
 
         private def image_reference_url(attachment : Attachment) : String?
-          return attachment.provider_file_id if attachment.provider_file?
           return attachment.source.to_s if attachment.url?
 
           raise UnsupportedAttachmentError.new(attachment.mime_type) unless attachment.image?

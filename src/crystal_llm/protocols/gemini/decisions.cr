@@ -59,7 +59,7 @@ module CrystalLLM
           # The provider billed this attempt even if its answers don't parse.
           @usage_tracker.try(&.observe_tokens(tokens))
 
-          answers = {} of String => Probability | Choice | Score
+          answers = {} of String => Judgment::Answer
           questions.each_value do |question|
             answers[question.name] = parse_answer(fetch(fetch(body, "answers"), question.name), question)
           end

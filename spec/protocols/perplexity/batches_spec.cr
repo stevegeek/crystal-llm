@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/perplexity/batches_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/perplexity/batches_spec.rb @ ruby_llm 2.3.0
 #
 # Where ruby_llm stubs the connection and the upload, a local server stands
 # for the Files and Batches endpoints.

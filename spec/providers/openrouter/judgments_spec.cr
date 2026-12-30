@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/openrouter/judgments_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/providers/openrouter/judgments_spec.rb @ ruby_llm 2.3.0.
 # The examples recorded against the live Decisions API are not ported.
 
 require "../../spec_helper"
@@ -63,6 +63,7 @@ describe CrystalLLM::Providers::OpenRouter::Judgments do
       result["urgent"].as(CrystalLLM::Probability).probability.should eq(0.9)
       result.model.should eq("typesafe/jev-1.14-20261014")
       result.tokens.input.should eq(40)
+      result.tokens.cache_read.should be_nil
       result.tokens.reported_cost.should eq(0.00001)
       result.cost.total.should eq(0.00001)
       requests.size.should eq(1)
@@ -72,6 +73,25 @@ describe CrystalLLM::Providers::OpenRouter::Judgments do
         "state": "Please help today.",
         "questions": {"urgent": {"type": "noul", "instructions": "Does this need attention today?"}}})))
     end
+  end
+
+  it "counts the input tokens served from the prompt cache as cache reads" do
+    reply = FakeLLM.json(%({"model": #{MODEL.to_json}, "answers": {"urgent": {"type": "noul", "noul": 0.9}},
+      "usage": {"input_tokens": 1000, "output_tokens": 0, "cost": 0.00005,
+                "input_tokens_details": {"cached_tokens": 800}}}))
+    recorder = FakeOps::Recorder.new
+
+    OpenAISpec.with_base([reply]) do |base, _requests|
+      config = OpenRouterSpec.config("#{base}/api/v1")
+      config.instrumenter = recorder
+
+      result = judge(OpenRouterSpec.provider(config))
+
+      {result.tokens.input, result.tokens.cache_read}.should eq({200, 800})
+      result.cost.total.should eq(0.00005)
+    end
+    tokens = FakeOps.usage(recorder).first["tokens"].as(CrystalLLM::Tokens)
+    {tokens.input, tokens.cache_read}.should eq({200, 800})
   end
 
   it "keeps the reported cost of a judgment it cannot parse" do
@@ -129,14 +149,35 @@ describe CrystalLLM::Providers::OpenRouter::Judgments do
       {type: "video_url", video_url: {url: "data:video/mp4;base64,#{Base64.strict_encode("clip.mp4 bytes")}"}}.to_json))
   end
 
+  it "puts documents in the state array as file parts" do
+    pdf = OpenRouterSpec.fixture("sample.pdf")
+    docx = media("sample.docx")
+    pdf_part = {type: "file", file: {filename: "sample.pdf", file_data: pdf.for_llm}}
+
+    render("Read", with: [pdf, docx])["state"].should eq(JSON.parse(
+      ["Read", pdf_part, {type: "file", file: {filename: "sample.docx", file_data: docx.for_llm}}].to_json))
+    render(nil, with: [pdf])["state"].should eq(JSON.parse([pdf_part].to_json))
+  end
+
+  it "sends a PDF to a judgment model" do
+    reply = FakeLLM.json(%({"model": "google/gemini-decision-1", "answers": {"urgent": {"type": "noul", "noul": 0.2}},
+      "usage": {"input_tokens": 300, "output_tokens": 0, "cost": 0.00002}}))
+
+    OpenRouterSpec.with_server([reply]) do |provider, requests|
+      result = provider.judge("Is this invoice overdue?", with: [OpenRouterSpec.fixture("sample.pdf")],
+        questions: questions, model: OpenRouterSpec.model("google/gemini-decision-1"))
+
+      result["urgent"].as(CrystalLLM::Probability).probability.should eq(0.2)
+      JSON.parse(requests.first.body)["state"][1]["file"]["file_data"].as_s
+        .should start_with("data:application/pdf;base64,")
+    end
+  end
+
   it "rejects uploaded files and attachments Decisions cannot carry" do
     uploaded = CrystalLLM::Attachment.new(
-      CrystalLLM::UploadedFile.new(id: "file-123", filename: "receipt.png", mime_type: "image/png"))
+      CrystalLLM::UploadedFile.new(id: "file-123", filename: "receipt.pdf", mime_type: "application/pdf"))
 
-    expect_raises(CrystalLLM::UnsupportedAttachmentError, /image\/png/) { render("Help", with: [uploaded]) }
-    expect_raises(CrystalLLM::UnsupportedAttachmentError, /application\/pdf/) do
-      render("Help", with: [media("sample.pdf")])
-    end
+    expect_raises(CrystalLLM::UnsupportedAttachmentError, /application\/pdf/) { render("Help", with: [uploaded]) }
   end
 
   it "reports normalized OpenRouter errors" do
