@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.openai.com/v1/files",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\n  \"object\": \"file\",\n  \"id\": \"file-3ABEpEecZ8DXg5tDLZeBLi\",\n  \"purpose\": \"user_data\",\n  \"filename\": \"sample.pdf\",\n  \"bytes\": 18810,\n  \"created_at\": 1798031265,\n  \"expires_at\": null,\n  \"status\": \"processed\",\n  \"status_details\": null\n}\n"
+  }
+]

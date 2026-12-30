@@ -20,6 +20,50 @@ private def recorder(into recorded : Array(CrystalLLM::Accounting::Usage::Entry)
   ->(entry : CrystalLLM::Accounting::Usage::Entry) { recorded << entry; nil }
 end
 
+# The protocols below, with their stream reader made callable.
+module TrailingErrorSpec
+  module Reading
+    def spec_read_stream(body : String) : Nil
+      handler = build_on_data_handler(CrystalLLM::Transport::StreamProgress.new,
+        CrystalLLM::Protocol::Streaming::StreamState.new) { |_event| nil }
+      handler.call(body.to_slice, body.bytesize.to_i64, StreamingSpec.env)
+    end
+  end
+
+  def self.config : CrystalLLM::Configuration
+    config = CrystalLLM::Configuration.new
+    config.vertexai_project_id = "test"
+    config.vertexai_location = "global"
+    config.openai_api_key = config.anthropic_api_key = config.xai_api_key = "test"
+    config.openrouter_api_key = config.mistral_api_key = "test"
+    config
+  end
+end
+
+class CrystalLLM::Providers::VertexAI::Gemini
+  include TrailingErrorSpec::Reading
+end
+
+class CrystalLLM::Providers::OpenAI::Responses
+  include TrailingErrorSpec::Reading
+end
+
+class CrystalLLM::Protocols::Anthropic
+  include TrailingErrorSpec::Reading
+end
+
+class CrystalLLM::Providers::XAI::Responses
+  include TrailingErrorSpec::Reading
+end
+
+class CrystalLLM::Providers::OpenRouter::ChatCompletions
+  include TrailingErrorSpec::Reading
+end
+
+class CrystalLLM::Providers::Mistral::ChatCompletions
+  include TrailingErrorSpec::Reading
+end
+
 describe CrystalLLM::Protocol::Streaming do
   before_each { FakeLLM.register }
 
@@ -112,6 +156,24 @@ describe CrystalLLM::Protocol::Streaming do
       end
     end
   end
+
+  {% for row in [
+                  {"vertexai", CrystalLLM::Providers::VertexAI, "gemini", CrystalLLM::Providers::VertexAI::Gemini},
+                  {"openai", CrystalLLM::Providers::OpenAI, "responses", CrystalLLM::Providers::OpenAI::Responses},
+                  {"anthropic", CrystalLLM::Providers::Anthropic, "anthropic", CrystalLLM::Protocols::Anthropic},
+                  {"xai", CrystalLLM::Providers::XAI, "responses", CrystalLLM::Providers::XAI::Responses},
+                  {"openrouter", CrystalLLM::Providers::OpenRouter, "chat_completions", CrystalLLM::Providers::OpenRouter::ChatCompletions},
+                  {"mistral", CrystalLLM::Providers::Mistral, "chat_completions", CrystalLLM::Providers::Mistral::ChatCompletions},
+                ] %}
+    it "raises it on {{ row[0].id }} through {{ row[2].id }}" do
+      provider = {{ row[1] }}.new(TrailingErrorSpec.config)
+      (provider.protocols[{{ row[2] }}] <= {{ row[3] }}).should be_true
+      protocol = {{ row[3] }}.new(provider)
+      body = %(#{EVENT}{"error": {"code": 500, "type": "server_error", "message": "Internal error encountered."}}\n)
+
+      expect_raises(CrystalLLM::ServerError, /Internal error encountered/) { protocol.spec_read_stream(body) }
+    end
+  {% end %}
 
   it "does not retry a stream that already delivered text" do
     FakeLLM.with_server(stream(EVENT + ERROR)) do |provider, requests|

@@ -1,7 +1,9 @@
-# ported from the parts of spec/ruby_llm/support/instrumentation_spec.rb @ ruby_llm 2.3.0
-# that do not need Chat, providers, or the operations.
+# ported from spec/ruby_llm/support/instrumentation_spec.rb @ ruby_llm 2.3.0. The
+# events of the one-shot operations are in accounting/operation_spec.cr.
 
 require "../spec_helper"
+require "../support/chat_helpers"
+require "../support/openai_provider"
 
 private class ContextInstrumenter < CrystalLLM::Instrumenter
   getter entered = [] of String
@@ -30,6 +32,18 @@ private class OrderInstrumenter < CrystalLLM::Instrumenter
     result = block.call(payload)
     @log << "#{@label} after"
     result
+  end
+end
+
+private class InstrumentationProbe < CrystalLLM::Tool
+  description "Probes"
+
+  def self.tool_name : String
+    "instrumentation_probe"
+  end
+
+  def execute(value : String)
+    "tool #{value}"
   end
 end
 
@@ -198,5 +212,92 @@ describe CrystalLLM::Support::Instrumentation do
       CrystalLLM.config.instrumenter = CaptureInstrumenter.new
       instrumentation.capture_context.should be_empty
     end
+  end
+
+  describe "chat events" do
+    it "describes the whole completion flow" do
+      reply = CrystalLLM::Message.new(role: :assistant, content: "done", model: "scripted-1", input_tokens: 10,
+        output_tokens: 5, cache_read_tokens: 2, thinking_tokens: 1)
+      ChatSpec.script(reply)
+      CrystalLLM.config.instrumenter = instrumenter = CaptureInstrumenter.new
+
+      response = ChatSpec.scripted_chat.with_temperature(0.2).ask("Hello")
+
+      name, payload = instrumenter.events.last
+      name.should eq("chat.crystal_llm")
+      payload["provider"].should eq("scripted")
+      payload["model"].should eq("scripted-1")
+      payload["response"].as(CrystalLLM::Message).content.should eq("done")
+      payload["response_model"].should eq("scripted-1")
+      payload["tokens"].as(CrystalLLM::Tokens).to_h.should eq(response.tokens.to_h)
+      payload["cost"].as(CrystalLLM::Cost).total.should eq(response.cost.total)
+      payload["temperature"].should eq(0.2)
+      payload["streaming"].should eq(false)
+      payload.has_key?("operation").should be_false
+      payload.has_key?("result").should be_false
+      payload["input_messages"].as(Array(CrystalLLM::Message)).first.content.should eq("Hello")
+      payload["messages_after"].as(Array(CrystalLLM::Message)).last.content.should eq("done")
+    end
+
+    it "marks streaming chats when a block is passed" do
+      ChatSpec.script(ChatSpec.streamed("done"))
+      CrystalLLM.config.instrumenter = instrumenter = CaptureInstrumenter.new
+
+      ChatSpec.scripted_chat.ask("Hello") { |_chunk| }
+
+      instrumenter.events.last[1]["streaming"].should eq(true)
+    end
+
+    it "emits one usage event for every transport attempt" do
+      done = FakeLLM.json({model: "gpt-4o", choices: [{message: {role: "assistant", content: "done"},
+                                                       finish_reason: "stop"}],
+                           usage: {prompt_tokens: 5, completion_tokens: 2}})
+      CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
+      failed = FakeLLM.json({error: {message: "try again"}}, status: 500)
+      OpenAISpec.with_server(failed, done) do |provider, _requests|
+        instrumenter = CaptureInstrumenter.new
+        context = CrystalLLM.context do |config|
+          config.openai_api_key = "test"
+          config.openai_api_base = provider.config.openai_api_base
+          config.max_retries = 1
+          config.retry_interval = 0.0
+          config.instrumenter = instrumenter
+        end
+
+        context.chat(model: "gpt-4o", provider: :openai, protocol: :chat_completions).ask("Hello")
+
+        events = instrumenter.events.select { |(name, _)| name == "usage.crystal_llm" }.map(&.[1])
+        events.map(&.["status"]).should eq(%w[failed succeeded])
+        events.last["operation"].should eq("chat")
+        events.last["provider"].should eq("openai")
+        events.last["model"].should eq("gpt-4o")
+        tokens = events.last["tokens"].as(CrystalLLM::Tokens)
+        {tokens.input, tokens.output}.should eq({5, 2})
+        events.last["cost"].as(CrystalLLM::Cost).total.should_not be_nil
+      end
+    end
+  end
+
+  it "describes a tool call with its arguments and result" do
+    call = CrystalLLM::ToolCall.new(id: "call_1", name: "instrumentation_probe",
+      arguments: {"value" => JSON::Any.new("ok")})
+    ChatSpec.script(CrystalLLM::Message.new(role: :assistant, content: nil, tool_calls: [call]),
+      CrystalLLM::Message.new(role: :assistant, content: "complete"))
+    CrystalLLM.config.instrumenter = instrumenter = CaptureInstrumenter.new
+
+    chat = ChatSpec.scripted_chat.with_tools(InstrumentationProbe)
+    chat.ask("Use the tool")
+
+    payload = instrumenter.events.find! { |(name, _)| name == "tool_call.crystal_llm" }[1]
+    payload["provider"].should eq("scripted")
+    payload["model"].should eq("scripted-1")
+    payload["tool_name"].should eq("instrumentation_probe")
+    payload["tool_call_id"].should eq(chat.messages.find!(&.tool_call?).tool_calls.first.id)
+    payload["tool_arguments"].should eq({"value" => JSON::Any.new("ok")})
+    payload["result"].should eq("tool ok")
+    payload["result_content"].should eq("tool ok")
+    payload["result_class"].should eq("String")
+    payload["tool"].should be_a(InstrumentationProbe)
+    payload.has_key?("operation").should be_false
   end
 end

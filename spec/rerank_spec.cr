@@ -1,6 +1,7 @@
 # ported from spec/ruby_llm/rerank_spec.rb @ ruby_llm 2.3.0
 
 require "./spec_helper"
+require "./support/live_cassette"
 require "./support/fake_operations"
 
 describe CrystalLLM::Rerank do
@@ -79,5 +80,32 @@ describe CrystalLLM::Rerank do
     rerank.results.should eq([CrystalLLM::Rerank::Result.new(index: 1, document: "doc", score: 1.0)])
     {rerank.tokens.input, rerank.tokens.search_units, rerank.cost.total}.should eq({3, 2, 0.5})
     CrystalLLM::Rerank.new(results: [result], model: "an-unknown-rerank-model").cost.total.should be_nil
+  end
+
+  it "limits results with top_n on cohere/rerank-v3.5" do
+    LiveCassette.with("rerank_reranking_with_cohere_rerank-v3_5_limits_results_with_top_n", "cohere") do |context|
+      rerank = context.rerank("ruby",
+        ["Ruby is a programming language", "Paris is in France", "Rails is a Ruby framework"],
+        model: "rerank-v3.5", provider: :cohere, top_n: 2)
+
+      rerank.results.size.should eq(2)
+    end
+  end
+
+  it "orders documents by relevance and reports the exact cost on openrouter/voyageai/rerank-2.5-lite" do
+    cassette = "rerank_reranking_with_openrouter_voyageai_rerank-2_5-lite_orders_documents_by_relevance_and_reports_the_exact_cost"
+    LiveCassette.with(cassette, "openrouter") do |context, requests|
+      documents = ["Paris is the capital of France", "Ruby is a programming language created by Matz"]
+      rerank = context.rerank("what is ruby", documents, model: "voyageai/rerank-2.5-lite", provider: :openrouter,
+        assume_model_exists: true, top_n: 2)
+
+      JSON.parse(requests.first.body).should eq(JSON.parse({
+        model: "voyageai/rerank-2.5-lite", query: "what is ruby", documents: documents, top_n: 2,
+      }.to_json))
+      rerank.results.first.document.to_s.should contain("Ruby")
+      rerank.results.first.score.should be > rerank.results.last.score
+      rerank.results.map(&.index).sort!.should eq([0, 1])
+      rerank.tokens.reported_cost.not_nil!.should be > 0
+    end
   end
 end

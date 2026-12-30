@@ -15,6 +15,16 @@ private def sample_models : CrystalLLM::Models
   ])
 end
 
+private class SlowStore < CrystalLLM::Models::Registry::Store
+  getter reads = 0
+
+  def read : Array(CrystalLLM::Model)
+    @reads += 1
+    sleep 20.milliseconds
+    [registry_model("slow", "openai")]
+  end
+end
+
 private class SpecStore < CrystalLLM::Models::Registry::Store
   def initialize(@models : Array(CrystalLLM::Model))
   end
@@ -50,6 +60,23 @@ describe CrystalLLM::Models do
     it "loads the bundled registry once" do
       CrystalLLM.models.should be(CrystalLLM::Models.instance)
       CrystalLLM.models.all.size.should be > 1000
+    end
+
+    it "loads the registry once when fibers ask for it together" do
+      store = SlowStore.new
+      CrystalLLM.config.model_registry_store = store
+      CrystalLLM::Models.reset!
+      registries = Channel(CrystalLLM::Models).new(8)
+
+      8.times { spawn { registries.send(CrystalLLM::Models.instance) } }
+
+      Array.new(8) { registries.receive.object_id }.uniq.size.should eq(1)
+      store.reads.should eq(1)
+    end
+
+    it "finds transcription support in the bundled registry" do
+      CrystalLLM.models.find("whisper-1", provider: "openai").supports?(:transcription).should be_true
+      CrystalLLM.models.find("gemini-2.5-flash", provider: "gemini").supports?(:transcription).should be_true
     end
 
     it "preserves class-level delegation, Enumerable included" do
@@ -160,6 +187,29 @@ describe CrystalLLM::Models do
       model.not_nil!.provider.should eq("openrouter")
       provider.should be_a(SpecBetaProvider)
       provider.config.should be(config)
+    end
+
+    it "resolves an alias to the Bedrock model when only Bedrock is configured" do
+      CrystalLLM::Provider.register(:anthropic, CrystalLLM::Providers::Anthropic)
+      CrystalLLM::Provider.register(:bedrock, CrystalLLM::Providers::Bedrock)
+      config = CrystalLLM::Configuration.new
+      config.bedrock_api_key = "test"
+      config.bedrock_secret_key = "test"
+      config.bedrock_region = "us-east-1"
+
+      model, provider = CrystalLLM::Models.resolve("claude-haiku-4-5", config: config)
+
+      model.not_nil!.id.should eq(CrystalLLM::Models.find("claude-haiku-4-5", provider: :bedrock, config: config).id)
+      provider.should be_a(CrystalLLM::Providers::Bedrock)
+    end
+
+    it "names the preferred provider when no configured provider carries the model" do
+      CrystalLLM::Provider.register(:openrouter, CrystalLLM::Providers::OpenRouter)
+      CrystalLLM::Provider.register(:perplexity, CrystalLLM::Providers::Perplexity)
+
+      expect_raises(CrystalLLM::ConfigurationError, /Perplexity provider is not configured/) do
+        CrystalLLM::Models.resolve("openai/gpt-5.6-luna", config: CrystalLLM::Configuration.new)
+      end
     end
 
     it "reports a deprecated model it resolves" do
@@ -279,6 +329,25 @@ describe CrystalLLM::Models do
       CrystalLLM::Models.reset!
       CrystalLLM.models.all.size.should be > 1000
       CrystalLLM::Models.models_from_store(nil).should be_nil
+    end
+
+    it "keeps the main catalog's entry for a model a provider's catalog lists too" do
+      path = File.tempname("crystal_llm_shipped", ".json")
+      begin
+        CrystalLLM::Models::Registry::FileStore.new(path).write([
+          registry_model("both", "alpha", %({"name": "Provider catalog"})), registry_model("extra", "alpha"),
+        ])
+        CrystalLLM::Provider.register(:alpha, SpecAlphaProvider, models: path)
+        CrystalLLM.config.model_registry_store = SpecStore.new([
+          registry_model("both", "alpha", %({"name": "Main catalog"})),
+        ])
+        CrystalLLM::Models.reset!
+
+        CrystalLLM.models.map(&.id).sort!.should eq(%w[both extra])
+        CrystalLLM.models.find("both").name.should eq("Main catalog")
+      ensure
+        File.delete?(path)
+      end
     end
 
     it "merges the catalogs providers ship into the registry, keeping only their own models" do

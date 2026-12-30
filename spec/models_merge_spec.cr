@@ -283,6 +283,13 @@ describe CrystalLLM::Models do
       data["capabilities"].as_a.map(&.as_s).should contain("tool_choice")
     end
 
+    it "does not infer transcription from audio input for a provider that reports none" do
+      CrystalLLM::Provider.register(:openrouter, CrystalLLM::Providers::OpenRouter)
+      data = attributes(%({"modalities": {"input": ["audio"], "output": ["text"]}}), "openrouter", "openrouter")
+
+      data["capabilities"].as_a.map(&.as_s).should_not contain("transcription")
+    end
+
     it "maps models.dev context tiers into text_tokens.long_context" do
       data = attributes(%({"cost": {"input": 5.0, "output": 30.0, "tiers": [
         {"input": 10.0, "output": 45.0, "tier": {"type": "context", "size": 272000}}]}}))

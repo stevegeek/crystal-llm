@@ -177,6 +177,14 @@ module StubServer
       CrystalLLM::Provider.register(:minimax, CrystalLLM::Providers::MiniMax)
       config.minimax_api_key = "test-key"
       config.minimax_api_base = "#{base}/anthropic"
+    when "meta"
+      CrystalLLM::Provider.register(:meta, CrystalLLM::Providers::Meta)
+      config.meta_api_key = "test-key"
+      config.meta_api_base = "#{base}/v1"
+    when "deepgram"
+      CrystalLLM::Provider.register(:deepgram, CrystalLLM::Providers::Deepgram)
+      config.deepgram_api_key = "test-key"
+      config.deepgram_api_base = base
     when "ollama"
       CrystalLLM::Provider.register(:ollama, CrystalLLM::Providers::Ollama)
       config.ollama_api_base = "#{base}/v1"

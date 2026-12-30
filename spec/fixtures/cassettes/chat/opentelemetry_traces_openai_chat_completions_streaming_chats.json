@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.openai.com/v1/chat/completions",
+    "status": 200,
+    "content_type": "text/event-stream; charset=utf-8",
+    "body": "data: {\"id\":\"chatcmpl-EyGSxJ7uE8nBOxD0bOLxBKXjzCO4i\",\"object\":\"chat.completion.chunk\",\"created\":1798031683,\"model\":\"gpt-5.4-nano-2026-03-17\",\"service_tier\":\"default\",\"system_fingerprint\":null,\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"refusal\":null},\"finish_reason\":null}],\"usage\":null,\"obfuscation\":\"smT\"}\n\ndata: {\"id\":\"chatcmpl-EyGSxJ7uE8nBOxD0bOLxBKXjzCO4i\",\"object\":\"chat.completion.chunk\",\"created\":1798031683,\"model\":\"gpt-5.4-nano-2026-03-17\",\"service_tier\":\"default\",\"system_fingerprint\":null,\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"},\"finish_reason\":null}],\"usage\":null,\"obfuscation\":\"\"}\n\ndata: {\"id\":\"chatcmpl-EyGSxJ7uE8nBOxD0bOLxBKXjzCO4i\",\"object\":\"chat.completion.chunk\",\"created\":1798031683,\"model\":\"gpt-5.4-nano-2026-03-17\",\"service_tier\":\"default\",\"system_fingerprint\":null,\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":null,\"obfuscation\":\"F13OP05xG7ge2o8\"}\n\ndata: {\"id\":\"chatcmpl-EyGSxJ7uE8nBOxD0bOLxBKXjzCO4i\",\"object\":\"chat.completion.chunk\",\"created\":1798031683,\"model\":\"gpt-5.4-nano-2026-03-17\",\"service_tier\":\"default\",\"system_fingerprint\":null,\"choices\":[],\"usage\":{\"prompt_tokens\":13,\"completion_tokens\":4,\"total_tokens\":17,\"prompt_tokens_details\":{\"cached_tokens\":0,\"audio_tokens\":0},\"completion_tokens_details\":{\"reasoning_tokens\":0,\"audio_tokens\":0,\"accepted_prediction_tokens\":0,\"rejected_prediction_tokens\":0}},\"obfuscation\":\"Q83Lj\"}\n\ndata: [DONE]\n\n"
+  }
+]

@@ -634,6 +634,16 @@ describe CrystalLLM::Providers::Bedrock do
       end
     end
 
+    it "shares the mantle and agent connections between providers" do
+      config = BedrockSpec.config("http://127.0.0.1:9/bedrock", mantle_api_base: "http://127.0.0.1:9/mantle")
+      first = BedrockSpec.provider(config)
+      second = BedrockSpec.provider(config.dup)
+
+      second.mantle_connection.connection.should be(first.mantle_connection.connection)
+      second.agent_connection.connection.should be(first.agent_connection.connection)
+      first.mantle_connection.connection.should_not be(first.connection.connection)
+    end
+
     it "keeps the path on the control plane and signs the path and query it sends" do
       BedrockSpec.with_server(reply) do |base, requests|
         provider = BedrockSpec.provider(BedrockSpec.config("#{base}/bedrock", mantle_api_base: "#{base}/mantle"))

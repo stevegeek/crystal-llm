@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.meta.ai/v1/asr/transcribe",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"sessionId\":\"voyager/transcribe/002B3061AD794E49A14FFFD22E8F6D61\",\"transcript\":\"Ruby is a programming language designed for developer happiness.\",\"audioDurationMs\":3760,\"turns\":[]}"
+  }
+]

@@ -10,14 +10,13 @@
 # make yourself to you" of the Tool examples (no chat; the first is a compile
 # error here), the `:threads` form of "sends the handler result to the
 # model" (Crystal runs tool calls concurrently only as fibers: "threads"
-# raises ArgumentError), "falls back to handlers declared on MCP::Tool" and
-# "prefers the MCP class handler to the MCP::Tool one" of "MCP tools"
-# (handlers are declared at compile time, so one on MCP::Tool would apply to
-# every MCP tool of the suite, where ruby_llm restores them after the
-# example), and, for the same reason, "runs a handler declared on
-# CodeExecution" and "runs a handler declared on Tool after CodeExecution is
-# defined" of "code execution" (a handler on CodeExecution or Tool would
-# apply to every run_code call of the suite).
+# raises ArgumentError), and "runs a
+# handler declared on Tool after CodeExecution is defined" of "code
+# execution": handlers are declared at compile time, so one on Tool would stay
+# on every tool of the suite, where ruby_llm restores them after the example
+# ("gives subclasses the handlers their parents declare, even after the
+# subclass is defined" covers the lookup). Handlers on MCP::Tool and
+# CodeExecution, which are as permanent, take exceptions only this file raises.
 
 require "./spec_helper"
 require "./support/chat_helpers"
@@ -284,6 +283,33 @@ module ChatToolRescueFromSpec
     rescue_from(CrystalLLM::MCP::Error) { "swallowed" }
   end
 
+  # What only the handlers below, on MCP::Tool and CodeExecution, take.
+  class Unplugged < CrystalLLM::MCP::Error
+  end
+
+  class BrokenSandbox < Exception
+  end
+
+  # A laptop whose tool calls fail with an exception of their own.
+  class Pulled < Asleep
+    def request(message : Message, *, version : String? = nil, timeout : Float64? = nil,
+                headers : Hash(String, String) = {} of String => String, &on_notification : Message ->) : Message
+      raise Unplugged.new("Unplugged") if message["method"]? == "tools/call"
+      super(message, version: version, timeout: timeout, headers: headers) { |notification| on_notification.call(notification) }
+    end
+  end
+
+  class PulledLaptop < CrystalLLM::MCP
+    transport { Pulled.new }
+    inputs owner : String
+    settings.default_name = "laptop"
+  end
+
+  class HandledPulledLaptop < PulledLaptop
+    settings.default_name = "laptop"
+    rescue_from(CrystalLLM::MCP::Error) { "from the server" }
+  end
+
   def self.mcp_result_of(mcp : CrystalLLM::MCP) : String?
     ChatSpec.script(calls("read_notes"), answer)
     chat = ChatSpec.scripted_chat.with_mcp(mcp)
@@ -320,6 +346,14 @@ module ChatToolRescueFromSpec
     results.size.should eq(1)
     results.first
   end
+end
+
+class CrystalLLM::MCP::Tool
+  rescue_from(ChatToolRescueFromSpec::Unplugged) { |error| "#{name}: #{error.message}" }
+end
+
+class CrystalLLM::CodeExecution
+  rescue_from(ChatToolRescueFromSpec::BrokenSandbox) { |error| {error: "The sandbox failed: #{error.message}"} }
 end
 
 describe CrystalLLM::Tool do
@@ -494,6 +528,16 @@ describe CrystalLLM::Tool do
         .should eq("from the parent")
     end
 
+    it "falls back to handlers declared on MCP::Tool" do
+      ChatToolRescueFromSpec.mcp_result_of(ChatToolRescueFromSpec::PulledLaptop.new(owner: "Ada"))
+        .should eq("read_notes: Unplugged")
+    end
+
+    it "prefers the MCP class handler to the MCP::Tool one" do
+      ChatToolRescueFromSpec.mcp_result_of(ChatToolRescueFromSpec::HandledPulledLaptop.new(owner: "Ada"))
+        .should eq("from the server")
+    end
+
     it "sends the server the model arguments, without the tool call" do
       call = CrystalLLM::ToolCall.new(id: "call_0", name: "read_notes", arguments: {"day" => JSON::Any.new("today")})
       ChatSpec.script(CrystalLLM::Message.new(role: :assistant, content: "", tool_calls: [call]),
@@ -513,6 +557,19 @@ describe CrystalLLM::Tool do
   end
 
   describe "code execution" do
+    it "runs a handler declared on CodeExecution" do
+      call = CrystalLLM::ToolCall.new(id: "call_0", name: "run_code",
+        arguments: {"language" => JSON::Any.new("ruby"), "code" => JSON::Any.new("puts 1")})
+      ChatSpec.script(CrystalLLM::Message.new(role: :assistant, content: "", tool_calls: [call]),
+        ChatToolRescueFromSpec.answer)
+      broken = FakeSandbox.new(handler: ->(_run : FakeSandbox::Run) { raise ChatToolRescueFromSpec::BrokenSandbox.new("no space") })
+      chat = CrystalLLM.context { |config| config.sandbox = broken }.chat(model: "scripted-1").with_code_execution
+
+      chat.ask("Run it")
+
+      ChatToolRescueFromSpec.results(chat).should eq([%({"error":"The sandbox failed: no space"})])
+    end
+
     it "raises without a handler, as before" do
       call = CrystalLLM::ToolCall.new(id: "call_0", name: "run_code",
         arguments: {"language" => JSON::Any.new("ruby"), "code" => JSON::Any.new("puts 1")})

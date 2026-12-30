@@ -7,6 +7,10 @@ module ToolSpec
     include JSON::Serializable
   end
 
+  record Report, data : JSON::Any do
+    include JSON::Serializable
+  end
+
   class SampleTool < CrystalLLM::Tool
   end
 
@@ -697,6 +701,14 @@ describe CrystalLLM::Tool do
       CrystalLLM::Tool.split_result([1, 2]).should eq({"[1,2]", [] of CrystalLLM::Attachment})
       CrystalLLM::Tool.split_result(CrystalLLM::SearchResults.new(title: "A", text: "found"))[0]
         .should contain(%("search_results"))
+    end
+
+    it "adds no nesting limit" do
+      deep = (1..150).reduce(%("leaf")) { |inner, _| %({"level":#{inner}}) }
+      parsed = JSON.parse(deep)
+
+      CrystalLLM::Tool.split_result(parsed)[0].should eq(deep)
+      CrystalLLM::Tool.split_result(ToolSpec::Report.new(parsed))[0].should eq(%({"data":#{deep}}))
     end
 
     it "keeps &, < and > as the tool wrote them" do

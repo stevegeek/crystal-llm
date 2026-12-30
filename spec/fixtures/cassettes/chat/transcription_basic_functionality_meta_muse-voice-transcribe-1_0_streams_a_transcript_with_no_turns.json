@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.meta.ai/v1/asr/transcribe",
+    "status": 200,
+    "content_type": "text/event-stream",
+    "body": "event: transcript\ndata: {\"type\":\"transcript\",\"transcript\":\"Ruby\",\"final\":false,\"audioProcessedMs\":1280}\n\nevent: transcript\ndata: {\"type\":\"transcript\",\"transcript\":\"Ruby is\",\"final\":false,\"audioProcessedMs\":1360}\n\nevent: transcript\ndata: {\"type\":\"transcript\",\"transcript\":\"Ruby is a\",\"final\":false,\"audioProcessedMs\":1440}\n\nevent: transcript\ndata: {\"type\":\"transcript\",\"transcript\":\"Ruby is a programming\",\"final\":false,\"audioProcessedMs\":2160}\n\nevent: transcript\ndata: {\"type\":\"transcript\",\"transcript\":\"Ruby is a programming language\",\"final\":false,\"audioProcessedMs\":2480}\n\nevent: transcript\ndata: {\"type\":\"transcript\",\"transcript\":\"Ruby is a programming language designed\",\"final\":false,\"audioProcessedMs\":2640}\n\nevent: transcript\ndata: {\"type\":\"transcript\",\"transcript\":\"Ruby is a programming language designed for\",\"final\":false,\"audioProcessedMs\":3120}\n\nevent: transcript\ndata: {\"type\":\"transcript\",\"transcript\":\"Ruby is a programming language designed for developer\",\"final\":false,\"audioProcessedMs\":3520}\n\nevent: transcript\ndata: {\"type\":\"transcript\",\"transcript\":\"Ruby is a programming language designed for developer happiness.\",\"final\":false,\"audioProcessedMs\":3760}\n\nevent: transcript\ndata: {\"type\":\"transcript\",\"transcript\":\"Ruby is a programming language designed for developer happiness.\",\"final\":true,\"audioProcessedMs\":3760}\n\n"
+  }
+]

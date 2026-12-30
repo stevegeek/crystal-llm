@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.x.ai/v1/files",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"bytes\":18810,\"created_at\":1798031266,\"expires_at\":null,\"filename\":\"sample.pdf\",\"id\":\"file_046a555f-7548-4f87-b5e7-7b1baf8418c3\",\"object\":\"file\",\"purpose\":\"\"}"
+  }
+]

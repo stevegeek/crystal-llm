@@ -1,6 +1,7 @@
-# ported from the Message-free part of spec/ruby_llm/support/inspectable_spec.rb @ ruby_llm 2.3.0.
+# ported from spec/ruby_llm/support/inspectable_spec.rb @ ruby_llm 2.3.0.
 
 require "../spec_helper"
+require "../support/chat_helpers"
 
 private class SpecRecord
   include CrystalLLM::Support::Inspectable
@@ -39,5 +40,35 @@ describe CrystalLLM::Support::Inspectable do
 
   it "omits empty attributes" do
     SpecRecord.new("user", "", {} of String => String, [] of String).inspect.should eq(%(#<SpecRecord role: "user">))
+  end
+
+  it "keeps Message#inspect to one short line without the raw payload" do
+    message = CrystalLLM::Message.new(role: :assistant, content: "word " * 50, model: "gpt-5", input_tokens: 10,
+      output_tokens: 20, raw: CrystalLLM::Transport::Response.new(status: 200, body: "x" * 10_000))
+
+    message.inspect.size.should be < 200
+    message.inspect.should contain(%(role: "assistant"))
+    message.inspect.should contain(%(model: "gpt-5"))
+    message.inspect.should_not contain("xxx")
+  end
+
+  it "summarizes a Chat without dumping the transcript" do
+    ChatSpec.script
+    chat = ChatSpec.scripted_chat
+    chat.add_message(CrystalLLM::Message.new(role: :assistant, content: "word " * 50))
+
+    chat.inspect.should eq(%(#<CrystalLLM::Chat model: "scripted-1", provider: "scripted", messages: 1>))
+  end
+
+  it "summarizes an Embedding as dimensions, not floats" do
+    CrystalLLM::Embedding.new(vectors: Array.new(1536, 0.1), model: "text-embedding-3-small").inspect
+      .should eq(%(#<CrystalLLM::Embedding model: "text-embedding-3-small", dimensions: 1536>))
+  end
+
+  it "summarizes a Rerank as its model and result count" do
+    result = CrystalLLM::Rerank::Result.new(index: 0, document: "Ruby", score: 0.9)
+
+    CrystalLLM::Rerank.new(results: [result], model: "rerank-v3.5").inspect
+      .should eq(%(#<CrystalLLM::Rerank model: "rerank-v3.5", results: 1>))
   end
 end

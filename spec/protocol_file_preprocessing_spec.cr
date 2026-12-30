@@ -69,6 +69,14 @@ end
 private class ProtocolSpecUploadProvider < ProtocolSpecUploadBase
   protocol :chat, ProtocolSpecUploadingChat
   protocol :files, ProtocolSpecExpiringFiles
+
+  # How often a request asked which protocol to speak.
+  getter resolutions = 0
+
+  def protocol_for(model : CrystalLLM::Model?, request : Request) : CrystalLLM::Protocol.class
+    @resolutions += 1
+    super
+  end
 end
 
 private class ProtocolSpecOtherUploadProvider < ProtocolSpecUploadBase
@@ -105,7 +113,8 @@ private class ProtocolSpecFilelessProvider < ProtocolSpecUploadBase
 end
 
 # A Files API: uploads get the next of `ids`, and a file can be found while
-# it is in `existing`. `expires_in` gives the seconds a file has left.
+# it is in `existing`. `expires_in` gives the seconds a file has left. It also
+# counts tokens, for the provider that asks.
 private class ProtocolSpecFilesAPI
   property ids = [] of String
   property existing = Set(String).new
@@ -124,6 +133,8 @@ private class ProtocolSpecFilesAPI
       elsif request.method == "GET" && (id = request.path.lchop?("/v1/files/"))
         finds << id
         existing.includes?(id) ? reply(context, 200, file(id)) : reply(context, 404, %({"error": {"message": "File not found"}}))
+      elsif request.path == "/v1/count_tokens"
+        reply(context, 200, %({"tokens": 7}))
       else
         reply(context, 400, %({"error": {"message": "Refused #{request.path}"}}))
       end
@@ -165,6 +176,16 @@ end
 
 private def chat(provider : CrystalLLM::Provider) : ProtocolSpecUploadingChat
   ProtocolSpecUploadingChat.new(provider, FakeLLM.model)
+end
+
+# Yields a chat with the upload provider.
+private def with_upload_chat(& : CrystalLLM::Chat, ProtocolSpecFilesAPI ->) : Nil
+  with_files_api do |base, api, _requests|
+    CrystalLLM::Provider.register(:fake, ProtocolSpecUploadProvider)
+    CrystalLLM.config.fake_api_key = "fake-key"
+    CrystalLLM.config.fake_api_base = base
+    yield CrystalLLM.chat(model: "fake-1", provider: :fake, assume_model_exists: true), api
+  end
 end
 
 private def video(content : String = "video bytes") : CrystalLLM::Attachment
@@ -246,6 +267,98 @@ describe CrystalLLM::Protocol do
     JSON.parse(parts.to_json)[1].should eq(JSON.parse({file_data: {
       mime_type: workbook.mime_type, file_uri: "https://example.test/files/sales",
     }}.to_json))
+  end
+
+  it "leaves small Gemini attachments inline" do
+    config = CrystalLLM::Configuration.new
+    config.gemini_api_key = "test"
+    protocol = CrystalLLM::Protocols::Gemini.new(ProtocolSpecGeminiUploads.new(config),
+      CrystalLLM::Model.default("gemini-1", "gemini"))
+    message = user("Watch this", video("x" * 1024))
+
+    protocol.preprocess_message(message).should be(message)
+  end
+
+  {"PDFs" => "large.pdf", "documents beyond PDFs" => "large.docx"}.each do |kind, filename|
+    it "uploads oversized Responses #{kind} with OpenAI's user_data purpose" do
+      with_files_api do |base, api, requests|
+        api.ids = ["file_123"]
+        config = CrystalLLM::Configuration.new
+        config.openai_api_key = "test"
+        config.openai_api_base = base
+        protocol = CrystalLLM::Protocols::Responses.new(CrystalLLM::Providers::OpenAI.new(config),
+          CrystalLLM::Model.default("gpt-5.4", "openai"))
+        attachment = CrystalLLM::Attachment.new(IO::Memory.new("x" * (51 * 1024 * 1024)), filename: filename)
+
+        processed = protocol.preprocess_message(user("Summarize this", attachment))
+
+        processed.attachments.first.provider_file_id.should eq("file_123")
+        requests.size.should eq(1)
+        requests.first.body.byte_slice(0, 1000).should match(/name="purpose"\r\n\r\nuser_data/)
+      end
+    end
+  end
+
+  it "leaves the upload size limit to the provider" do
+    with_files_api do |base, api, _requests|
+      api.ids = ["file_789"]
+      config = CrystalLLM::Configuration.new
+      config.openrouter_api_key = "test"
+      config.openrouter_api_base = base
+      protocol = CrystalLLM::Providers::OpenRouter::ChatCompletions.new(CrystalLLM::Providers::OpenRouter.new(config),
+        CrystalLLM::Model.default("test-model", "openrouter"))
+      attachment = CrystalLLM::Attachment.new(IO::Memory.new("x" * (101 * 1024 * 1024)), filename: "huge.pdf")
+
+      protocol.preprocess_message(user("Summarize this", attachment)).attachments.first.provider_file_id
+        .should eq("file_789")
+    end
+  end
+
+  it "does not auto-upload Vertex AI Claude attachments as Anthropic file IDs" do
+    config = CrystalLLM::Configuration.new
+    config.vertexai_project_id = "test"
+    config.vertexai_location = "global"
+    config.vertexai_batch_gcs_uri = "gs://bucket/uploads"
+    protocol = CrystalLLM::Providers::VertexAI::Anthropic.new(CrystalLLM::Providers::VertexAI.new(config),
+      CrystalLLM::Model.default("claude-haiku-4-5", "vertexai"))
+    attachment = CrystalLLM::Attachment.new(IO::Memory.new("x" * (30 * 1024 * 1024)), filename: "large.pdf")
+    message = user("Summarize this", attachment)
+
+    protocol.preprocess_message(message).should be(message)
+  end
+
+  describe "in a chat" do
+    it "preprocesses at request time rather than when messages are added" do
+      with_upload_chat do |chat, api|
+        chat.add_message(user("Watch this", video))
+        api.uploads.should be_empty
+
+        chat.render
+        api.uploads.size.should eq(1)
+      end
+    end
+
+    it "preprocesses the messages it counts tokens for" do
+      with_upload_chat do |chat, api|
+        chat.add_message(user("Watch this", video))
+        chat.count_tokens("And this").should eq(7)
+
+        api.uploads.size.should eq(1)
+      end
+    end
+
+    it "resolves the preprocessing protocol once per request" do
+      with_upload_chat do |chat, _api|
+        5.times { |index| chat.add_message(FakeLLM.user("message #{index}")) }
+        provider = chat.provider.as(ProtocolSpecUploadProvider)
+        before = provider.resolutions
+
+        chat.render
+
+        # Once to preprocess the messages, once to render the payload.
+        (provider.resolutions - before).should eq(2)
+      end
+    end
   end
 
   it "uploads once per provider and keeps the original attachment in the message" do

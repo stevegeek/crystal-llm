@@ -12,7 +12,8 @@
 #   response is not audio").
 # - "rejects a block for a speech protocol without streaming support":
 #   covered by spec/speech_spec.cr and spec/protocol/binary_streaming_spec.cr.
-# - "streams speech from <provider>": live-only.
+#
+# "streams speech from <provider>" replays ruby_llm's cassettes.
 #
 # ruby_llm stubs the provider hosts; here the requests go to a local server.
 # "rejects JSON error responses when the adapter omits metadata" keeps its
@@ -22,6 +23,7 @@ require "./spec_helper"
 require "./protocols/deepgram_helper"
 require "./protocols/elevenlabs_helper"
 require "./support/azure_provider"
+require "./support/live_cassette"
 
 private DEEPGRAM_MODEL = "aura-2-thalia-en"
 private AUDIO          = Bytes[0x49, 0x44, 0x33, 0xFF, 0x00] + "audio".to_slice
@@ -153,6 +155,28 @@ describe CrystalLLM::Speech do
       event["result"].as(CrystalLLM::Speech).should be(speech)
       event["audio_bytes"].should eq(AUDIO.size)
       speech.crystal_llm_usage_entries.map(&.status).should eq(["succeeded"])
+    end
+  end
+
+  {
+    {"deepgram", "aura-2-thalia-en", nil},
+    {"elevenlabs", "eleven_flash_v2_5", nil},
+    {"mistral", "voxtral-mini-tts-latest", "en_paul_neutral"},
+    {"openai", "gpt-4o-mini-tts", nil},
+    {"openrouter", "hexgrad/kokoro-82m", "af_bella"},
+  }.each do |provider, model, voice|
+    it "streams speech from #{provider}" do
+      LiveCassette.with("speech_streams_speech_from_#{provider}", provider) do |context, requests|
+        chunks = [] of Bytes
+        speech = CrystalLLM.speak("Ruby makes it easy to build applications with streaming audio. " +
+                                  "You can start listening while the rest of this sentence is generated.",
+          model: model, provider: provider, voice: voice, context: context) { |chunk| chunks << chunk.data }
+
+        requests.size.should eq(1)
+        speech.to_blob.bytesize.should be > 1000
+        chunks.should_not be_empty
+        join(chunks).should eq(speech.to_blob.to_slice)
+      end
     end
   end
 

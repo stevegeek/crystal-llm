@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.openai.com/v1/audio/transcriptions",
+    "status": 200,
+    "content_type": "text/event-stream; charset=utf-8",
+    "body": "data: {\"type\":\"transcript.text.delta\",\"delta\":\"Ruby\"}\r\n\r\ndata: {\"type\":\"transcript.text.delta\",\"delta\":\" is\"}\r\n\r\ndata: {\"type\":\"transcript.text.delta\",\"delta\":\" a\"}\r\n\r\ndata: {\"type\":\"transcript.text.delta\",\"delta\":\" programming\"}\r\n\r\ndata: {\"type\":\"transcript.text.delta\",\"delta\":\" language\"}\r\n\r\ndata: {\"type\":\"transcript.text.delta\",\"delta\":\" designed\"}\r\n\r\ndata: {\"type\":\"transcript.text.delta\",\"delta\":\" for\"}\r\n\r\ndata: {\"type\":\"transcript.text.delta\",\"delta\":\" developer\"}\r\n\r\ndata: {\"type\":\"transcript.text.delta\",\"delta\":\" happiness\"}\r\n\r\ndata: {\"type\":\"transcript.text.delta\",\"delta\":\".\"}\r\n\r\ndata: {\"type\":\"transcript.text.done\",\"text\":\"Ruby is a programming language designed for developer happiness.\",\"usage\":{\"type\":\"tokens\",\"total_tokens\":49,\"input_tokens\":37,\"input_token_details\":{\"text_tokens\":0,\"audio_tokens\":37},\"output_tokens\":12}}\r\n\r\ndata: [DONE]\r\n\r\n"
+  }
+]

@@ -919,9 +919,21 @@ module CrystalLLM
       JSON::Any.new(hash)
     end
 
+    # *value* as JSON, however deep it nests: `to_json` alone raises past 99
+    # levels.
+    private def self.generate_json(value) : String
+      String.build do |io|
+        builder = JSON::Builder.new(io)
+        builder.max_nesting = Int32::MAX
+        builder.document { value.to_json(builder) }
+      end
+    end
+
     # :nodoc:
     def self.json(value : SearchResults | JSON::Serializable) : JSON::Any
-      JSON.parse(value.to_json)
+      parser = JSON::Parser.new(generate_json(value))
+      parser.max_nesting = Int32::MAX
+      parser.parse
     end
 
     # :nodoc:
@@ -981,7 +993,7 @@ module CrystalLLM
     def self.split_result(result : JSON::Any) : {String, Array(Attachment)}
       content = case raw = result.raw
                 when String      then raw
-                when Hash, Array then result.to_json
+                when Hash, Array then generate_json(result)
                 else                  raw.to_s
                 end
       {content, [] of Attachment}

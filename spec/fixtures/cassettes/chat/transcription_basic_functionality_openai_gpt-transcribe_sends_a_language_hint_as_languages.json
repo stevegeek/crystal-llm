@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.openai.com/v1/audio/transcriptions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"text\":\"Ruby is a programming language designed for developer happiness.\",\"languages\":[{\"code\":\"en\"}],\"usage\":{\"type\":\"duration\",\"seconds\":4}}"
+  }
+]

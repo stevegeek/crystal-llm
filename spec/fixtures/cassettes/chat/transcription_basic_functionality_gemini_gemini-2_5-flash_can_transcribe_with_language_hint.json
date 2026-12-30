@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+    "status": 200,
+    "content_type": "application/json; charset=UTF-8",
+    "body": "{\n  \"candidates\": [\n    {\n      \"content\": {\n        \"parts\": [\n          {\n            \"text\": \"Ruby is a programming language designed for developer happiness.\",\n            \"thoughtSignature\": \"EqQBCqEBAVjVB3sjzO+5G4e+FRwWDuGcSEIlBh1dktNskhwa8Y7OegFJL51wLYGMJi5CnwLvaWgMEQnGKHS2vrhGs2IThSUyarnps9VH04o+kHNixg4jNJg6m0TZVKcw1Ea/Nc2lD6DoSNWVzgRDYHOitL3DcItY82F5nTEI2TgkrU0oD8y/LMwMgdM4zeOVBonBmpFUB+nlLwC4Czi/dU5pjozZ5FE=\"\n          }\n        ],\n        \"role\": \"model\"\n      },\n      \"finishReason\": \"STOP\",\n      \"index\": 0\n    }\n  ],\n  \"usageMetadata\": {\n    \"promptTokenCount\": 113,\n    \"candidatesTokenCount\": 10,\n    \"totalTokenCount\": 123,\n    \"promptTokensDetails\": [\n      {\n        \"modality\": \"TEXT\",\n        \"tokenCount\": 20\n      },\n      {\n        \"modality\": \"AUDIO\",\n        \"tokenCount\": 93\n      }\n    ],\n    \"serviceTier\": \"standard\"\n  },\n  \"modelVersion\": \"gemini-3.5-flash-lite\",\n  \"responseId\": \"X8kra5vIG7Ch28oPyJiC8Ac\"\n}\n"
+  }
+]

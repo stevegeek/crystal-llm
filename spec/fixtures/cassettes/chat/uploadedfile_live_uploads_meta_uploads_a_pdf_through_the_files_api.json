@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.meta.ai/v1/files",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"id\":\"file-1916616333115548\",\"bytes\":18810,\"created_at\":1798031259,\"expires_at\":null,\"filename\":\"sample.pdf\",\"object\":\"file\",\"purpose\":\"user_data\",\"status\":\"uploaded\"}"
+  }
+]

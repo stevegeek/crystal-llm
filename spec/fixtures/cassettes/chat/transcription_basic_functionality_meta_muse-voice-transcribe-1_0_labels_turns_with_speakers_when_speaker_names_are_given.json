@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.meta.ai/v1/asr/transcribe",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"sessionId\":\"voyager/transcribe/58283188785E4C0381F2D01213E3CCD4\",\"transcript\":\"the workshop begins at 9 in the morning please bring your notebook. Thank you. I will arrive early and bring the Ruby examples.\",\"audioDurationMs\":8720,\"turns\":[{\"turnId\":0,\"startMs\":60,\"endMs\":4300,\"transcript\":\"the workshop begins at 9 in the morning please bring your notebook.\",\"speaker\":\"A\"},{\"turnId\":1,\"startMs\":4620,\"endMs\":8220,\"transcript\":\"Thank you. I will arrive early and bring the Ruby examples.\",\"speaker\":\"B\"}]}"
+  }
+]

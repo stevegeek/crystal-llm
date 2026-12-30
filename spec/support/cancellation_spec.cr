@@ -80,6 +80,73 @@ describe CrystalLLM::Support::Cancellation do
     checks.should eq([:checked])
   end
 
+  it "checks the current cancellation signal after a child has started" do
+    cancelled = false
+    release = Channel(Nil).new
+    outcome = Channel(Exception?).new
+
+    cancellation.watch(-> { raise CrystalLLM::CancelledError.new if cancelled; nil }) do
+      snapshot = CrystalLLM::Support::FiberStorage.snapshot
+      spawn do
+        CrystalLLM::Support::FiberStorage.inherit(snapshot) do
+          release.receive
+          cancellation.check
+        end
+        outcome.send(nil)
+      rescue error
+        outcome.send(error)
+      end
+      Fiber.yield
+      cancelled = true
+      release.send(nil)
+
+      outcome.receive.should be_a(CrystalLLM::CancelledError)
+    end
+  end
+
+  it "isolates checkpoint overrides in child fibers" do
+    checks = [] of Symbol
+    first_ready = Channel(Nil).new
+    first_resume = Channel(Nil).new
+    done = Channel(Nil).new
+
+    cancellation.watch(-> { checks << :parent; nil }) do
+      snapshot = CrystalLLM::Support::FiberStorage.snapshot
+      spawn do
+        CrystalLLM::Support::FiberStorage.inherit(snapshot) do
+          cancellation.watch(-> { checks << :first; nil }) do
+            first_ready.send(nil)
+            first_resume.receive
+            cancellation.check
+          end
+          cancellation.check
+        end
+        done.send(nil)
+      end
+      first_ready.receive
+      spawn do
+        CrystalLLM::Support::FiberStorage.inherit(snapshot) { cancellation.check }
+        done.send(nil)
+      end
+      done.receive
+      first_resume.send(nil)
+      done.receive
+      cancellation.check
+    end
+
+    checks.should eq([:parent, :first, :parent, :parent])
+  end
+
+  it "keeps the checkpoint of the snapshot a fiber was given" do
+    checks = [] of Symbol
+    snapshot = cancellation.watch(-> { checks << :parent; nil }) { CrystalLLM::Support::FiberStorage.snapshot }
+
+    CrystalLLM::Support::FiberStorage.inherit(snapshot) { cancellation.check }
+    cancellation.check
+
+    checks.should eq([:parent])
+  end
+
   describe ".nest" do
     it "checks the outer checkpoint before its own" do
       checks = [] of Symbol

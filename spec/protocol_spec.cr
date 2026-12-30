@@ -911,12 +911,30 @@ private macro overridden_seams(type)
   {{ names.uniq }} of String
 end
 
+# The types between each protocol and Protocol, modules included, that define
+# *parse_completion_response* themselves.
+private macro completion_response_overrides
+  {% names = [] of Nil %}
+  {% for type in CrystalLLM::Protocol.all_subclasses %}
+    {% for owner in [type] + type.ancestors %}
+      {% if owner.class? ? owner < CrystalLLM::Protocol : !CrystalLLM::Protocol.ancestors.includes?(owner) %}
+        {% names << owner.name.stringify if owner.methods.any? { |method| method.name == "parse_completion_response" } %}
+      {% end %}
+    {% end %}
+  {% end %}
+  {{ names.uniq }} of String
+end
+
 private CONTRACT_FAMILIES = {
   "FakeLLM::Chat"    => overridden_seams(FakeLLM::Chat),
   "ProtocolSpecFull" => overridden_seams(ProtocolSpecFull),
 }
 
 describe CrystalLLM::Protocol do
+  it "owns completion response parsing for every chat protocol" do
+    completion_response_overrides.should be_empty
+  end
+
   CONTRACT_FAMILIES.each do |family, defined|
     describe family do
       it "implements the chat seams" do

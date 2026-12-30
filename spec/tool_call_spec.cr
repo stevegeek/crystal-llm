@@ -86,6 +86,26 @@ describe CrystalLLM::ToolCall do
     restored.tool_calls["call_1"].not_nil!.arguments.should be_empty
   end
 
+  {"anthropic" => "claude-haiku-4-5", "openai" => "gpt-5.4"}.each do |provider, model|
+    it "renders the same #{provider} request before and after a jsonb round trip" do
+      CrystalLLM::Provider.register(:anthropic, CrystalLLM::Providers::Anthropic)
+      CrystalLLM::Provider.register(:openai, CrystalLLM::Providers::OpenAI)
+      context = CrystalLLM.context { |config| config.anthropic_api_key = config.openai_api_key = "test" }
+      render = ->(sent : String) do
+        chat = context.chat(model: model, provider: provider, assume_model_exists: true)
+        chat.add_message(CrystalLLM::Message.new(role: :user, content: "What trips do I have coming up?"))
+        tool_call = CrystalLLM::ToolCall.new(id: "call_1", name: "search_trips", arguments: arguments(sent))
+        chat.add_message(CrystalLLM::Message.new(role: :assistant, content: "", tool_calls: {"call_1" => tool_call}))
+        chat.add_message(CrystalLLM::Message.new(role: :tool, content: "[]", tool_call_id: "call_1"))
+        chat.render.to_json
+      end
+      from_model = render.call(%({"start_date": "2026-10-05", "sort": "start_date", "direction": "asc"}))
+
+      render.call(%({"sort": "start_date", "direction": "asc", "start_date": "2026-10-05"})).should eq(from_model)
+      from_model.should contain("search_trips")
+    end
+  end
+
   it "says what is wrong with malformed arguments" do
     truncated = CrystalLLM::ToolCall.new(name: "search", malformed_arguments: %({"q":))
     array = CrystalLLM::ToolCall.new(name: "search", malformed_arguments: "[1]")

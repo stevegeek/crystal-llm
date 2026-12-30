@@ -1,0 +1,16 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.moonshot.ai/v1/files",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"id\":\"file_01mahg82d2f548amth0jhwf14r\",\"object\":\"file\",\"bytes\":15941,\"created_at\":1798031280,\"filename\":\"ruby.png\",\"purpose\":\"image\",\"status\":\"ready\",\"status_details\":\"\",\"file_type\":\"image/png\"}\n"
+  },
+  {
+    "method": "post",
+    "uri": "https://api.moonshot.ai/v1/chat/completions",
+    "status": 200,
+    "content_type": "application/json; charset=utf-8",
+    "body": "{\"id\":\"chatcmpl-0e7a965d0828dda5f4c87a820\",\"object\":\"chat.completion\",\"created\":1798031283,\"model\":\"kimi-k3\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Ruby\",\"reasoning_content\":\"The user wants a one-word answer for the gemstone in the image. The image shows a red faceted gemstone, which is clearly a ruby (it looks like the Ruby programming language logo too). Answer: Ruby.\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":128,\"completion_tokens\":57,\"total_tokens\":185,\"completion_tokens_details\":{\"reasoning_tokens\":46},\"prompt_tokens_details\":{\"cache_write_tokens\":0}}}"
+  }
+]
