@@ -113,19 +113,38 @@ module CrystalLLM
 
     @connection : Transport::Connection? = nil
 
-    # Answers chat requests in place of the provider, for
+    # Answers requests in place of the provider, for
     # `crystal_llm/test_helper`, which installs one with
     # `Provider.interceptor=`. While it is `#active?`, `Provider#initialize`
-    # skips the configuration check, and `Provider#complete` returns what
-    # its `#complete` returns (ruby_llm prepends a module to `Provider`).
+    # skips the configuration check. Each operation returns what the
+    # interceptor's method of that name returns, or asks the provider when it
+    # returns nil (ruby_llm prepends a module to `Provider`).
     #
     # :nodoc:
     abstract class Interceptor
       abstract def active? : Bool
 
-      # Returns the reply to a chat request, or nil to let the provider
-      # answer it.
-      abstract def complete(provider : Provider, model : Model, on_chunk : Protocol::ChunkHandler?) : Message?
+      abstract def complete(provider : Provider, messages : Array(Message), *, model : Model,
+                            on_chunk : Protocol::ChunkHandler?, **options) : Message?
+      abstract def embed(provider : Provider, text : Protocol::EmbeddingInput, *, model : String?,
+                         **options) : Embedding?
+      abstract def moderate(provider : Provider, input : Protocol::ModerationInput, *, model : String?,
+                            **options) : Moderation?
+      abstract def research_later(provider : Provider, prompt : String, **options) : ResearchJob?
+      abstract def find_research_job(id : String) : ResearchJob?
+      abstract def paint(provider : Provider, prompt : String, *, model : String?,
+                         **options) : Image | Array(Image) | Nil
+      abstract def animate_later(provider : Provider, prompt : String?, *, model : String?, **options) : VideoJob?
+      abstract def find_video_job(id : String) : VideoJob?
+      abstract def speak(provider : Provider, input : String, *, model : String?,
+                         on_chunk : Proc(SpeechChunk, Nil)?, **options) : Speech?
+      abstract def transcribe(provider : Provider, audio_file : Protocol::FileSource, *, model : String?,
+                              on_chunk : Proc(TranscriptionChunk, Nil)?, **options) : Transcription?
+      abstract def ocr(provider : Provider, file : Protocol::FileSource, *, model : String?, **options) : OCR?
+      abstract def rerank(provider : Provider, query : String, documents : Array(String), *, model : String?,
+                          **options) : Rerank?
+      abstract def judge(provider : Provider, input : JSON::Any | String | Nil, *, model : Model?,
+                         model_id : String?, **options) : Judgment?
     end
 
     # Each subclass has its own copy of a Crystal class variable, so this
@@ -272,7 +291,10 @@ module CrystalLLM
                  provider_tools : Array(Tools::ProviderTools::Entry) = [] of Tools::ProviderTools::Entry,
                  compaction : Protocol::Payload? = nil, end_user : String? = nil,
                  on_chunk : Protocol::ChunkHandler? = nil) : Message
-      Provider.interceptor.try(&.complete(self, model, on_chunk)).try { |reply| return reply }
+      Provider.interceptor.try(&.complete(self, messages, model: model, on_chunk: on_chunk, tools: tools,
+        temperature: temperature, provider_options: provider_options, headers: headers, schema: schema,
+        max_output_tokens: max_output_tokens, thinking: thinking, citations: citations, caching: caching,
+        tool_prefs: tool_prefs, provider_tools: provider_tools, compaction: compaction, end_user: end_user)).try { |result| return result }
 
       protocol_class = resolve_protocol(protocol, model, Request.new(tools: tools, schema: schema,
         thinking: thinking, tool_prefs: tool_prefs, citations: citations, provider_tools: provider_tools,
@@ -565,6 +587,9 @@ module CrystalLLM
     def embed(text : Protocol::EmbeddingInput, *, model : Model?, dimensions : Int32?, task_type : String? = nil,
               title : String? = nil, with sources = nil,
               provider_options : Protocol::Payload = Protocol::Payload.new) : Embedding
+      Provider.interceptor.try(&.embed(self, text, model: model_id_for(model), dimensions: dimensions, task_type: task_type,
+        title: title, with: sources, provider_options: provider_options)).try { |result| return result }
+
       protocol = resolve_protocol(nil, model, Request.new(operation: "embed")).new(self, model)
       protocol.reject_options("embed", task_type: task_type, title: title)
       protocol.embed(text, model: model_id_for(model), dimensions: dimensions, task_type: task_type, title: title,
@@ -581,6 +606,9 @@ module CrystalLLM
     # :nodoc:
     def moderate(input : Protocol::ModerationInput, *, model : Model?, with sources = nil,
                  provider_options : Protocol::Payload = Protocol::Payload.new) : Moderation
+      Provider.interceptor.try(&.moderate(self, input, model: model_id_for(model), with: sources,
+        provider_options: provider_options)).try { |result| return result }
+
       protocol = resolve_protocol(nil, model, Request.new(operation: "moderate"))
       protocol.new(self, model).moderate(
         input, model: model_id_for(model), with: sources, provider_options: provider_options
@@ -589,17 +617,24 @@ module CrystalLLM
 
     # :nodoc:
     def research_later(prompt : String, **options) : ResearchJob
+      Provider.interceptor.try(&.research_later(self, prompt, **options)).try { |result| return result }
+
       fetch_protocol("research").new(self).create_research_job(prompt, **options)
     end
 
     # :nodoc:
     def find_research_job(id : String) : ResearchJob
+      Provider.interceptor.try(&.find_research_job(id)).try { |result| return result }
+
       fetch_protocol("research").new(self).find_research_job(id)
     end
 
     # :nodoc:
     def paint(prompt : String, *, model : Model?, size : String?, count : Int32? = nil, with sources = nil, mask = nil,
               provider_options : Protocol::Payload = Protocol::Payload.new) : Image | Array(Image) | Nil
+      Provider.interceptor.try(&.paint(self, prompt, model: model_id_for(model), size: size, count: count,
+        with: sources, mask: mask, provider_options: provider_options)).try { |result| return result }
+
       protocol = resolve_protocol(nil, model, Request.new(operation: "paint")).new(self, model)
       protocol.reject_options("paint", count: (count && count > 1 ? count : nil))
       protocol.paint(prompt, model: model_id_for(model), size: size, count: count, with: sources, mask: mask,
@@ -610,6 +645,9 @@ module CrystalLLM
     def animate_later(prompt : String?, *, model : Model?, with sources = nil,
                       extend source : Video | Protocol::FileSource | Nil = nil,
                       provider_options : Protocol::Payload = Protocol::Payload.new) : VideoJob
+      Provider.interceptor.try(&.animate_later(self, prompt, model: model_id_for(model), with: sources,
+        extend: source, provider_options: provider_options)).try { |result| return result }
+
       protocol = resolve_protocol(nil, model, Request.new(operation: "animate"))
       protocol.new(self, model).animate_later(
         prompt, model: model_id_for(model), with: sources, extend: source, provider_options: provider_options
@@ -618,6 +656,8 @@ module CrystalLLM
 
     # :nodoc:
     def find_video_job(id : String, *, model : Model?) : VideoJob
+      Provider.interceptor.try(&.find_video_job(id)).try { |result| return result }
+
       protocol = resolve_protocol(nil, model, Request.new(operation: "animate"))
       protocol.new(self, model).find_video_job(id, model: model_id_for(model))
     end
@@ -633,6 +673,9 @@ module CrystalLLM
     def speak(input : String, *, model : Model?, voice : String?, format : String?,
               voice_sample = nil, provider_options : Protocol::Payload = Protocol::Payload.new,
               on_chunk : Proc(SpeechChunk, Nil)? = nil) : Speech
+      Provider.interceptor.try(&.speak(self, input, model: model_id_for(model), on_chunk: on_chunk, voice: voice,
+        format: format, voice_sample: voice_sample, provider_options: provider_options)).try { |result| return result }
+
       protocol = resolve_protocol(nil, model, Request.new(operation: "speak")).new(self, model)
       unless voice_sample.nil?
         provider_options = Support::Utils.deep_merge(protocol.render_voice_sample(voice_sample), provider_options)
@@ -670,6 +713,11 @@ module CrystalLLM
                    provider_options : Protocol::Payload = Protocol::Payload.new, prompt : String? = nil,
                    temperature : Float64? = nil,
                    on_chunk : Proc(TranscriptionChunk, Nil)? = nil) : Transcription
+      Provider.interceptor.try(&.transcribe(self, audio_file, model: model_id_for(model), on_chunk: on_chunk,
+        language: language, format: format, timestamps: timestamps, speaker_names: speaker_names,
+        speaker_references: speaker_references, provider_options: provider_options, prompt: prompt,
+        temperature: temperature)).try { |result| return result }
+
       protocol = resolve_protocol(nil, model, Request.new(operation: "transcribe")).new(self, model)
       protocol.reject_options("transcribe", format: format, temperature: temperature, prompt: prompt,
         speaker_names: speaker_names, speaker_references: speaker_references,
@@ -694,6 +742,9 @@ module CrystalLLM
     # :nodoc:
     def ocr(file : Protocol::FileSource, *, model : Model?, pages : Array(Int32)? = nil,
             provider_options : Protocol::Payload = Protocol::Payload.new) : OCR
+      Provider.interceptor.try(&.ocr(self, file, model: model_id_for(model), pages: pages,
+        provider_options: provider_options)).try { |result| return result }
+
       protocol = resolve_protocol(nil, model, Request.new(operation: "ocr"))
       protocol.new(self, model).ocr(file, model: model_id_for(model), pages: pages,
         provider_options: provider_options)
@@ -702,6 +753,9 @@ module CrystalLLM
     # :nodoc:
     def rerank(query : String, documents : Array(String), *, model : Model?, top_n : Int32? = nil,
                provider_options : Protocol::Payload = Protocol::Payload.new) : Rerank
+      Provider.interceptor.try(&.rerank(self, query, documents, model: model_id_for(model), top_n: top_n,
+        provider_options: provider_options)).try { |result| return result }
+
       protocol = resolve_protocol(nil, model, Request.new(operation: "rerank"))
       protocol.new(self, model).rerank(query, documents, model: model_id_for(model), top_n: top_n,
         provider_options: provider_options)
@@ -711,6 +765,9 @@ module CrystalLLM
     def judge(input : JSON::Any | String | Nil, *, questions : Hash(String, Judge::Question), model : Model?,
               with sources = nil,
               provider_options : Protocol::Payload = Protocol::Payload.new) : Judgment
+      Provider.interceptor.try(&.judge(self, input, model: model, model_id: model_id_for(model), questions: questions,
+        with: sources, provider_options: provider_options)).try { |result| return result }
+
       protocol = resolve_protocol(nil, model, Request.new(operation: "judge"))
       protocol.new(self, model).judge(input, questions: questions, model: model_id_for(model), with: sources,
         provider_options: provider_options)
