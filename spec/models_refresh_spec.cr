@@ -63,6 +63,7 @@ end
 private class WritableStore < CrystalLLM::Models::Registry::Store
   getter written : Array(CrystalLLM::Model)? = nil
   property failure : Exception? = nil
+  property on_write : Proc(Nil)? = nil
 
   def read : Array(CrystalLLM::Model)
     stored = @written
@@ -73,6 +74,7 @@ private class WritableStore < CrystalLLM::Models::Registry::Store
 
   def write(registry : CrystalLLM::Models) : Nil
     @failure.try { |error| raise error }
+    @on_write.try(&.call)
     @written = registry.all
   end
 
@@ -280,6 +282,21 @@ describe CrystalLLM::Models do
       models.map(&.id).should eq(["published"])
       models.unlisted.map(&.id).should eq(["retired"])
       models.find("retired").unlisted?.should be_true
+    end
+
+    it "persists a candidate before changing the in-memory registry" do
+      store = WritableStore.new
+      CrystalLLM.config.model_registry_store = store
+      publish(fresh([registry_model("new-model", "alpha")]))
+      models = CrystalLLM::Models.new([registry_model("old-model", "alpha")])
+      during = [] of String
+      store.on_write = -> { during.concat(models.all.map(&.id)); nil }
+
+      models.refresh
+
+      during.should eq(["old-model"])
+      store.written.not_nil!.map(&.id).should eq(["new-model"])
+      models.all.map(&.id).should eq(["new-model"])
     end
 
     it "writes the catalogs providers ship through the store" do

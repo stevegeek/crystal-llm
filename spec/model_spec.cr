@@ -137,6 +137,10 @@ describe CrystalLLM::Model do
       build.supports?(:batch).should be_false
       build(%({"capabilities": ["streaming"]})).supports?(:vision).should be_false
     end
+
+    it "handles capabilities that are an object rather than an array" do
+      build(%({"capabilities": {"chat": true, "streaming": true}})).supports?(:vision).should be_false
+    end
   end
 
   describe "#deprecated?" do

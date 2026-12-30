@@ -100,6 +100,13 @@ describe CrystalLLM::Models do
     models_data.as_a.reject { |model| model["capabilities"]?.nil? || model["capabilities"].as_a? }.should be_empty
   end
 
+  it "lists Vertex AI models by their actual name, never a version-pinned id" do
+    ids = models_data.as_a.select { |model| model["provider"] == "vertexai" }.map(&.["id"].as_s)
+
+    ids.should_not be_empty
+    ids.select(&.includes?('@')).should be_empty
+  end
+
   it "loads every bundled entry" do
     models = CrystalLLM::Models.models_from_bundle
     models.size.should eq(models_data.as_a.size)

@@ -61,6 +61,16 @@ describe CrystalLLM::Models::Registry do
       end
     end
 
+    it "reads names that are not ASCII" do
+      tempdir do |directory|
+        path = File.join(directory, "models.json")
+        store = CrystalLLM::Models::Registry::FileStore.new(path)
+        store.write([registry_model("m1", "openai", %({"name": "Modèle français"}))])
+
+        store.read.not_nil!.first.name.should eq("Modèle français")
+      end
+    end
+
     it "is nil for a missing file" do
       registry.read("/nonexistent/crystal_llm/models.json").should be_nil
     end
@@ -179,6 +189,10 @@ describe CrystalLLM::Models::Registry do
         store.write([registry_model("m1", "openai")])
         File.info(path).permissions.owner_read?.should be_true
         File.info(path).permissions.owner_write?.should be_true
+        # The mode a plain write of a new file gets under the current umask.
+        other = File.join(directory, "other")
+        File.write(other, "")
+        File.info(path).permissions.should eq(File.info(other).permissions)
 
         File.chmod(path, 0o640)
         store.write([registry_model("m2", "openai")])

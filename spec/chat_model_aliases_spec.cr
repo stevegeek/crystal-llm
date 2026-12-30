@@ -22,11 +22,14 @@ module ChatModelAliasesSpec
 
   class OpenRouter < StandIn; end
 
+  class Gemini < StandIn; end
+
   def self.register : Nil
     CrystalLLM::Provider.register(:anthropic, Anthropic)
     CrystalLLM::Provider.register(:vertexai, VertexAI)
     CrystalLLM::Provider.register(:xai, XAI)
     CrystalLLM::Provider.register(:openrouter, OpenRouter)
+    CrystalLLM::Provider.register(:gemini, Gemini)
     CrystalLLM::Provider.register(:bedrock, CrystalLLM::Providers::Bedrock)
     CrystalLLM.config.bedrock_api_key = "test-key"
     CrystalLLM.config.bedrock_secret_key = "test-secret"
@@ -49,6 +52,13 @@ describe CrystalLLM::Chat do
     chat = CrystalLLM.chat(model: "claude-haiku-4-5-20251001")
     chat.model.id.should eq("claude-haiku-4-5-20251001")
     chat.model.provider.should eq("anthropic")
+  end
+
+  it "prioritizes exact matches over aliases" do
+    CrystalLLM.chat(model: "gemini-2.5-flash").model.id.should eq("gemini-2.5-flash")
+    CrystalLLM.chat(model: "gemini-2.5-flash", provider: :gemini).model.id.should eq("gemini-2.5-flash")
+    # An alias is only used when no model has the name as its id.
+    CrystalLLM.chat(model: "gemini-flash").model.id.should eq("gemini-flash-latest")
   end
 
   it "finds models by alias and provider" do
