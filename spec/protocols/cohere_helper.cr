@@ -111,15 +111,16 @@ module CohereSpec
 
   # Runs a server on 127.0.0.1 that answers the nth request with the nth of
   # *replies* (the last one again once they run out), and yields a provider
-  # configured for it and the requests received so far.
+  # configured for it and the requests received so far. It is yielded as a
+  # `Provider` for the reason `OpenAISpec.with_server` gives.
   def self.with_server(replies : Array(FakeLLM::Reply),
-                       & : CrystalLLM::Providers::Cohere, Array(TransportSpec::Request) ->) : Nil
-    with_base(replies) { |base, requests| yield provider(config(base)), requests }
+                       & : CrystalLLM::Provider, Array(TransportSpec::Request) ->) : Nil
+    with_base(replies) { |base, requests| yield provider(config(base)).as(CrystalLLM::Provider), requests }
   end
 
   # :ditto:
   def self.with_server(*replies : FakeLLM::Reply,
-                       & : CrystalLLM::Providers::Cohere, Array(TransportSpec::Request) ->) : Nil
+                       & : CrystalLLM::Provider, Array(TransportSpec::Request) ->) : Nil
     with_server(replies.to_a) { |provider, requests| yield provider, requests }
   end
 

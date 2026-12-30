@@ -54,10 +54,10 @@ end
 # whose API base is its `/v1beta`, a files protocol of it that does not
 # sleep, and the requests.
 private def with_gemini(handler : Handler,
-                        & : CrystalLLM::Providers::Gemini, NoWaitFiles, Array(TransportSpec::Request) ->) : Nil
+                        & : CrystalLLM::Provider, NoWaitFiles, Array(TransportSpec::Request) ->) : Nil
   TransportSpec.with_server(handler) do |base, requests|
     provider = gemini_provider("#{base}/v1beta")
-    yield provider, NoWaitFiles.new(provider), requests
+    yield provider.as(CrystalLLM::Provider), NoWaitFiles.new(provider), requests
   end
 end
 

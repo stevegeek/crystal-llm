@@ -11,7 +11,7 @@ end
 # Answers each path with the reply the block gives for it, and yields the
 # provider and the requests.
 private def with_cohere(routes : Proc(String, String, FakeLLM::Reply?),
-                        & : CrystalLLM::Providers::Cohere, Array(TransportSpec::Request), String ->) : Nil
+                        & : CrystalLLM::Provider, Array(TransportSpec::Request), String ->) : Nil
   handler = ->(context : HTTP::Server::Context, _count : Int32) do
     base = "http://#{context.request.headers["Host"]}"
     reply = routes.call(context.request.resource, base) || FakeLLM.json(%({"message": "not found"}), status: 404)
@@ -21,7 +21,7 @@ private def with_cohere(routes : Proc(String, String, FakeLLM::Reply?),
     context.response.write(reply.body.to_slice)
   end
   TransportSpec.with_server(handler) do |base, requests|
-    yield CohereSpec.provider(CohereSpec.config(base)), requests, base
+    yield CohereSpec.provider(CohereSpec.config(base)).as(CrystalLLM::Provider), requests, base
   end
 end
 

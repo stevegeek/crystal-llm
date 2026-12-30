@@ -70,12 +70,12 @@ end
 # Answers the nth request with the nth reply, and yields a provider that
 # does not retry and the request bodies received so far.
 private def with_hops(replies : Array(FakeLLM::Reply), instrumenter : CrystalLLM::Instrumenter? = nil,
-                      & : CrystalLLM::Providers::Gemini, Array(TransportSpec::Request) ->) : Nil
+                      & : CrystalLLM::Provider, Array(TransportSpec::Request) ->) : Nil
   GeminiSpec.with_base(replies) do |base, requests|
     config = GeminiSpec.config("#{base}/v1beta")
     config.max_retries = 0
     config.instrumenter = instrumenter
-    yield GeminiSpec.provider(config), requests
+    yield GeminiSpec.provider(config).as(CrystalLLM::Provider), requests
   end
 end
 
