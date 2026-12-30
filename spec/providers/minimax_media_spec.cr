@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/minimax_media_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/providers/minimax_media_spec.rb @ ruby_llm 2.3.0
 #
 # The `:live` examples, which need the MiniMax API itself, are covered by the
 # offline examples of the same operations here.
@@ -55,6 +55,18 @@ private def transcribe(**options) : CrystalLLM::Transcription
   CrystalLLM.transcribe(audio, **options, model: "asr-1.0", provider: :minimax, assume_model_exists: true)
 end
 
+private HELLO = %({"delta": "Hello ", "finish": false})
+
+private def stream_transcription(reply : FakeLLM::Reply, deltas = [] of String?) : Nil
+  CompatSpec.with_server(reply) do |base, _requests|
+    configure(base)
+    CrystalLLM.config.max_retries = 0
+    CrystalLLM.transcribe(audio, model: "asr-1.0", provider: :minimax, assume_model_exists: true) do |chunk|
+      deltas << chunk.delta
+    end
+  end
+end
+
 describe CrystalLLM::Providers::MiniMax do
   describe "media endpoints" do
     it "reaches them at the root of the configured host" do
@@ -101,6 +113,50 @@ describe CrystalLLM::Providers::MiniMax do
       provider.parse_error(error).should eq("Overloaded")
       provider.error_status(error).should be_nil
       provider.error_status(CompatSpec.response({base_resp: {status_code: 0}})).should be_nil
+    end
+  end
+
+  describe "a streamed transcription" do
+    it "raises an error body sent instead of the stream" do
+      body = FakeLLM.json({base_resp: {status_code: 1008, status_msg: "insufficient balance"}})
+
+      expect_raises(CrystalLLM::PaymentRequiredError, /insufficient balance/) { stream_transcription(body) }
+    end
+
+    it "raises an error event in the middle of the stream" do
+      deltas = [] of String?
+      failure = %({"base_resp": {"status_code": 1002, "status_msg": "rate limit"}})
+
+      expect_raises(CrystalLLM::RateLimitError, /rate limit/) do
+        stream_transcription(FakeLLM.stream(HELLO, failure, done: false), deltas)
+      end
+      deltas.should eq(["Hello "])
+    end
+
+    it "raises when the stream ends before its final event" do
+      expect_raises(CrystalLLM::ConnectionError, /before its final event/) do
+        stream_transcription(FakeLLM.stream(HELLO, done: false))
+      end
+    end
+
+    it "raises an error event without a MiniMax status" do
+      expect_raises(CrystalLLM::ServerError) do
+        stream_transcription(FakeLLM.stream(HELLO, %({"error": {"message": "stream broke"}}), done: false))
+      end
+    end
+  end
+
+  describe "#failure_status" do
+    it "returns nil for a successful status code" do
+      provider.failure_status(JSON.parse(%({"base_resp": {"status_code": 0, "status_msg": "success"}}))).should be_nil
+    end
+
+    it "returns nil for a body that is not an object" do
+      provider.failure_status(JSON.parse(%(["base_resp"]))).should be_nil
+    end
+
+    it "maps a failure code to its HTTP status" do
+      provider.failure_status(JSON.parse(%({"base_resp": {"status_code": 1008}}))).should eq(402)
     end
   end
 
@@ -265,8 +321,8 @@ describe CrystalLLM::Providers::MiniMax do
       end
     end
 
-    it "reads the task states of a running and a failed job" do
-      {"running" => {"pending", nil}, "failed" => {"failed", "blocked"}}.each do |status, (expected, error)|
+    it "reads the task states of a running, a failed, and a cancelled job" do
+      {"running" => {"pending", nil}, "failed" => {"failed", "blocked"}, "cancelled" => {"failed", "blocked"}}.each do |status, (expected, error)|
         state = protocol.parse_video_job_status(CompatSpec.response({task: {status: status,
                                                                             error: {message: "blocked"}}}))
 

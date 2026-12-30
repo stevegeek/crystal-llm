@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/minimax_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/providers/minimax_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm drives these through Chat; here they go through the provider and
 # its protocols, against a local server. The `:live` examples, which need the
@@ -64,6 +64,35 @@ end
 
 private def pdf : CrystalLLM::Attachment
   CrystalLLM::Attachment.new(Path[CompatSpec::FIXTURES, "sample.pdf"])
+end
+
+private M4 = "MiniMax-M4"
+
+private INLINE_VIDEO = JSON.parse(%({"type": "input_video", "video_url": "data:video/mp4;base64,bXA0"}))
+
+private def video : CrystalLLM::Attachment
+  CrystalLLM::Attachment.new(IO::Memory.new("mp4"), filename: "clip.mp4")
+end
+
+private def responses : CrystalLLM::Providers::MiniMax::Responses
+  CrystalLLM::Providers::MiniMax::Responses.new(provider, model)
+end
+
+# Yields a chat on *id* against a server that answers *first*, when given, then
+# empty Responses replies, and returns the requests it received.
+private def with_chat(id : String, protocol : String? = nil, first : FakeLLM::Reply? = nil,
+                      & : CrystalLLM::Chat ->) : Array(TransportSpec::Request)
+  received = [] of TransportSpec::Request
+  OpenAISpec.with_base([first, responses_reply].compact) do |base, requests|
+    CrystalLLM::Provider.register(:minimax, CrystalLLM::Providers::MiniMax)
+    CompatSpec.configure do |config|
+      config.minimax_api_key = "test-key"
+      config.minimax_api_base = "#{base}/anthropic"
+    end
+    yield CrystalLLM.chat(model: id, provider: :minimax, protocol: protocol, assume_model_exists: true)
+    received = requests
+  end
+  received
 end
 
 # Runs a chat turn against a local server serving both of MiniMax's chat
@@ -159,6 +188,98 @@ describe CrystalLLM::Providers::MiniMax do
 
       request.resource.should eq("/anthropic/v1/messages")
       CompatSpec.body(request)["tools"].should eq(JSON.parse(%([{"type": "web_search_20250305", "name": "web_search"}])))
+    end
+
+    it "keeps earlier MiniMax models on Messages when the chat holds a video" do
+      _, request = ask([CompatSpec.user("Search", attachments: [video])], reply([{type: "text", text: "Found it"}]),
+        provider_tools: web_search)
+
+      request.resource.should eq("/anthropic/v1/messages")
+      CompatSpec.body(request)["tools"].should eq(JSON.parse(%([{"type": "web_search_20250305", "name": "web_search"}])))
+    end
+
+    it "keeps video on Messages when the router has no model" do
+      request = CrystalLLM::Provider::Request.new(provider_tools: web_search,
+        messages: [CompatSpec.user("Search", attachments: [video])])
+
+      provider.protocol_for(nil, request).should eq(CrystalLLM::Providers::MiniMax::Anthropic)
+    end
+
+    it "keeps the Responses restriction on audio attachments" do
+      audio = CrystalLLM::Attachment.new(IO::Memory.new("audio"), filename: "clip.wav")
+
+      responses.supported_attachment?(audio).should be_false
+    end
+
+    it "sends M4 video to Responses with web search" do
+      request = with_chat(M4) { |chat| chat.with_provider_tools(:web_search).ask("Search", with: video) }.last
+
+      request.resource.should eq("/v1/responses")
+      body = CompatSpec.body(request)
+      body["input"][0]["content"].as_a.should contain(INLINE_VIDEO)
+      body["tools"].should eq(JSON.parse(%([{"type": "web_search"}])))
+    end
+
+    it "lets MiniMax decide which models accept video on explicit Responses" do
+      request = with_chat(MODEL_ID, "responses") { |chat| chat.ask("Read this", with: video) }.last
+
+      CompatSpec.body(request)["input"][0]["content"].as_a.should contain(INLINE_VIDEO)
+    end
+
+    it "keeps native Responses search items when an image is added to the chat" do
+      raw = JSON.parse([{type: "web_search_call", status: "completed", action: {type: "search"}},
+                        output_text("Found Ruby").first].to_json)
+      image = CrystalLLM::Attachment.new(IO::Memory.new("png"), filename: "picture.png")
+
+      request = with_chat(M4, "responses") do |chat|
+        chat.add_message(role: :user, content: "Search")
+        chat.add_message(role: :assistant, content: "Found Ruby", raw_content: raw)
+        chat.ask("Compare this picture", with: image)
+      end.last
+
+      input = CompatSpec.body(request)["input"].as_a
+      input[1..2].should eq(raw.as_a)
+      input.last["content"].as_a.should contain(
+        JSON.parse(%({"type": "input_image", "image_url": "data:image/png;base64,cG5n"})))
+    end
+
+    it "replays the answer from a Messages search when M4 video switches the chat to Responses" do
+      blocks = reply([
+        {type: "server_tool_use", id: "search_1", name: "web_search", input: {query: "Ruby"}},
+        {type: "web_search_tool_result", tool_use_id: "search_1", content: [] of String},
+        {type: "text", text: "Found Ruby"},
+      ])
+
+      requests = with_chat(M4, "anthropic", blocks) do |chat|
+        chat.with_provider_tools(:web_search).ask("Search")
+        chat.with_model(M4, provider: :minimax, assume_model_exists: true).ask("Compare the clip", with: video)
+      end
+
+      requests.map(&.resource).should eq(%w[/anthropic/v1/messages /v1/responses])
+      CompatSpec.body(requests.first)["tools"]
+        .should eq(JSON.parse(%([{"type": "web_search_20250305", "name": "web_search"}])))
+      history = CompatSpec.body(requests.last)["input"].as_a
+      history.map { |item| item["type"]? || item["role"] }.should eq(%w[user assistant user])
+      history[1].should eq(JSON.parse(
+        %({"role": "assistant", "content": [{"type": "output_text", "text": "Found Ruby"}]})))
+      history.last["content"].as_a.should contain(INLINE_VIDEO)
+    end
+
+    it "uses MiniMax file references for uploaded videos on explicit Responses" do
+      file = CrystalLLM::UploadedFile.new(id: "42", provider: "minimax", mime_type: "video/mp4")
+
+      request = with_chat(M4, "responses") { |chat| chat.ask("Which colors?", with: file) }.last
+
+      CompatSpec.body(request)["input"][0]["content"].as_a.should contain(
+        JSON.parse(%({"type": "input_video", "video_url": "mm_file://42"})))
+    end
+
+    it "rejects a video uploaded to another provider on M4 Responses" do
+      file = CrystalLLM::UploadedFile.new(id: "42", provider: "openai", mime_type: "video/mp4")
+
+      expect_raises(CrystalLLM::UnsupportedAttachmentError) do
+        with_chat(M4, "responses") { |chat| chat.ask("Which colors?", with: file) }
+      end
     end
 
     it "stays on Messages for a thinking budget, which Responses has no field for" do
@@ -382,6 +503,12 @@ describe CrystalLLM::Providers::MiniMax do
       expect_raises(CrystalLLM::UnsupportedAttachmentError) do
         protocol.append_formatted_content([] of JSON::Any, message)
       end
+    end
+
+    it "leaves out blank text the model wrote" do
+      message = CrystalLLM::Message.new(role: "assistant", content: "\n\n")
+
+      protocol.append_formatted_content([] of JSON::Any, message).should be_empty
     end
 
     it "accepts video attachments" do

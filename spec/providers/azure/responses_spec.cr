@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/azure/responses_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/providers/azure/responses_spec.rb @ ruby_llm 2.3.0
 #
 # Its two live examples, which run a chat, are not ported.
 require "../../spec_helper"
@@ -39,6 +39,40 @@ describe CrystalLLM::Providers::Azure::Responses do
 
       payload["model"].should eq("my-deployment")
       payload["input"].should eq(AzureSpec.json([{role: "user", content: "Hello"}]))
+    end
+  end
+
+  describe "#render" do
+    it "keeps Foundry actions for inspection but leaves them out of the next Azure request" do
+      protocol = AzureSpec::Responses.new(provider_for("https://res.services.ai.azure.com"),
+        AzureSpec.model("my-deployment"))
+      search = {type: "tool_search_call", id: "search_1"}
+      tools = {type: "tool_search_output", id: "tools_1", tools: [] of String}
+      action = {type: "remote_function_call", name: "lookup", arguments: "{}"}
+      result = {type: "remote_function_call_output", output: "Done"}
+      text = {type: "message", role: "assistant", content: [{type: "output_text", text: "Done"}]}
+      output = AzureSpec.json([search, tools, action, result, text])
+      message = protocol.probe_parse_completion_body(AzureSpec.json({model: "my-deployment", output: output}),
+        raw: nil).not_nil!
+      provider_tools = CrystalLLM::Tools::ProviderTools.normalize([AzureSpec.json({type: "tool_search"}).as_h])
+
+      payload = protocol.render([message, AzureSpec.user("What did you find?")], tools: AzureSpec.tools,
+        temperature: nil, provider_tools: provider_tools)
+
+      payload["input"].should eq(AzureSpec.json([search, tools, text, {role: "user", content: "What did you find?"}]))
+      message.raw_content.should eq(output)
+      message.server_tool_calls.map(&.type).should eq(%w[tool_search_call tool_search_output remote_function_call
+        remote_function_call_output])
+    end
+
+    it "runs stateless without asking for the encrypted reasoning Azure returns anyway" do
+      protocol = CrystalLLM::Providers::Azure::Responses.new(provider_for("https://res.services.ai.azure.com"),
+        AzureSpec.model("my-deployment"))
+
+      payload = protocol.render([AzureSpec.user("Hello")], tools: AzureSpec.tools, temperature: nil)
+
+      payload["store"].should eq(false)
+      payload.has_key?("include").should be_false
     end
   end
 

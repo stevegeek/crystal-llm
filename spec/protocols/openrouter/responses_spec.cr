@@ -1,8 +1,10 @@
-# ported from spec/ruby_llm/protocols/openrouter/responses_spec.rb @ ruby_llm 2.2.3.
-# The examples recorded against the live API are not ported.
+# ported from spec/ruby_llm/protocols/openrouter/responses_spec.rb @ ruby_llm 2.3.0.
+# Of the examples recorded against the live API, only the remote MCP one is
+# ported; it answers from a local server (see `RecordedChat`).
 
 require "../../spec_helper"
 require "../../support/openrouter_provider"
+require "../../support/recorded_chat"
 
 private MODEL = "openai/gpt-5.2"
 
@@ -139,5 +141,28 @@ describe CrystalLLM::Protocols::OpenRouter::Responses do
       model: OpenRouterSpec.model(MODEL))
 
     JSON::Any.new(payload).dig("input", 0, "content", 1, "detail").should eq("high")
+  end
+
+  it "records the remote MCP calls it runs, with their tool names and results" do
+    RecordedChat.with_provider("openrouter",
+      "protocols_openrouter_responses_records_the_remote_mcp_calls_it_runs_with_their_tool_names_and_results") do
+      chunks = [] of CrystalLLM::Chunk
+      message = CrystalLLM.chat(model: "openai/gpt-5.4-nano", provider: :openrouter, protocol: :responses,
+        assume_model_exists: true).with_max_output_tokens(700)
+        .with_provider_tools(mcp: {name: "learn", url: "https://learn.microsoft.com/api/mcp",
+                                   allowed_tools: ["microsoft_docs_search"], require_approval: "never"})
+        .ask("Use microsoft_docs_search to find Microsoft documentation about Ruby. Summarize in one sentence.") do |chunk|
+          chunks << chunk
+        end
+
+      call = message.server_tool_calls.find!(&.type.==("mcp_call"))
+      chunks.flat_map(&.server_tool_calls).map(&.type).should contain("mcp_call")
+      call.name.should eq("microsoft_docs_search")
+      call.input.to_s.should contain("Ruby")
+      call.result.should_not be_nil
+      message.content.to_s.should_not be_empty
+      message.tokens.input.not_nil!.should be > 0
+      message.tokens.output.not_nil!.should be > 0
+    end
   end
 end

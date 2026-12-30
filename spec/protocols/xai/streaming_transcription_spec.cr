@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/xai/streaming_transcription_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/xai/streaming_transcription_spec.rb @ ruby_llm 2.3.0.
 # The live example is replayed against a local WebSocket
 # server.
 
@@ -16,6 +16,34 @@ end
 
 private def segment(changes : String = "{}") : JSON::Any
   JSON::Any.new(JSON.parse(SEGMENT).as_h.merge(JSON.parse(changes).as_h))
+end
+
+# A final chunk of *text*, whose words last a second each.
+private def final(text : String, start : Float64, *, speech_final : Bool = false, channel : Int32? = nil) : JSON::Any
+  words = text.split.map_with_index { |word, index| {text: word, start: start + index, end: start + index + 1} }
+  fields = {text: text, start: start, duration: words.size.to_f, words: words, speech_final: speech_final}
+  segment(channel ? fields.merge(channel_index: channel).to_json : fields.to_json)
+end
+
+private def transcribe(*events : JSON::Any) : {Array(CrystalLLM::Protocol::Payload), String}
+  segments = [] of CrystalLLM::Protocol::Payload
+  deltas = [] of String?
+  events.each do |event|
+    protocol.process_transcription_segment(event, segments) { |chunk| deltas << chunk.delta }
+  end
+  {segments, deltas.join}
+end
+
+private def stream_error(event : String, *, redact : Bool) : CrystalLLM::Error
+  config = XAISpec.config
+  config.redact_error_messages = redact
+  segments = [] of CrystalLLM::Protocol::Payload
+  completed = [] of JSON::Any
+  ready = Channel(Bool).new(1)
+  expect_raises(CrystalLLM::Error) do
+    protocol(XAISpec.provider(config))
+      .process_transcription_event(JSON.parse(event), segments, completed, ready) { }
+  end
 end
 
 private def without_words(event : JSON::Any) : JSON::Any
@@ -110,6 +138,64 @@ describe CrystalLLM::Protocols::XAI::StreamingTranscription do
     segments.first["words"][0]["speaker"].should eq(0)
   end
 
+  describe "when an utterance is longer than one chunk" do
+    it "does not repeat the chunks its final restates" do
+      segments, text = transcribe(final("The balance is", 0.0), final("on the statement", 3.0),
+        final("The balance is, on the statement today.", 0.0, speech_final: true))
+
+      text.should eq("The balance is on the statement today.")
+      {segments.last["text"], segments.last["start"], segments.last["end"]}.should eq({"today.", 6.0, 7.0})
+    end
+
+    it "drops a final when all of its words were already locked" do
+      segments, text = transcribe(final("The balance is", 0.0), final("on the statement", 3.0),
+        final("The balance is, on the statement.", 0.0, speech_final: true))
+
+      text.should eq("The balance is on the statement")
+      segments.map(&.["text"]).should eq(["The balance is", "on the statement"])
+    end
+
+    it "keeps a final without word timings unchanged" do
+      empty = JSON::Any.new(final("Ready now.", 0.0, speech_final: true).as_h.merge({"words" => JSON.parse("[]")}))
+      segments, text = transcribe(final("The balance is", 0.0),
+        without_words(final("on the statement.", 0.0, speech_final: true)), empty)
+
+      text.should eq("The balance is on the statement. Ready now.")
+      segments.map(&.["text"]).should eq(["The balance is", "on the statement.", "Ready now."])
+      segments[1].has_key?("words").should be_false
+      segments[2]["words"].should eq(JSON.parse("[]"))
+    end
+
+    it "keeps the next utterance and other channels" do
+      segments, _ = transcribe(final("Yes indeed", 0.0, channel: 0), final("No", 0.0, speech_final: true, channel: 1),
+        final("Yes indeed", 2.0, speech_final: true, channel: 0))
+
+      segments.map(&.["text"]).should eq(["Yes indeed", "No", "Yes indeed"])
+    end
+  end
+
+  describe "provider error events" do
+    it "redacts provider error text while keeping provider_message and provider" do
+      error = stream_error(%({"type": "error", "message": "Secret account or audio detail"}), redact: true)
+
+      {error.class, error.message, error.provider, error.provider_message}
+        .should eq({CrystalLLM::Error, "xai returned an error", "xai", "Secret account or audio detail"})
+    end
+
+    it "surfaces provider error text and provider metadata when redaction is disabled" do
+      error = stream_error(%({"type": "error", "message": "Secret account or audio detail"}), redact: false)
+
+      {error.message, error.provider, error.provider_message}
+        .should eq({"Secret account or audio detail", "xai", "Secret account or audio detail"})
+    end
+
+    it "uses the fallback message when the error event has no text" do
+      error = stream_error(%({"type": "error"}), redact: true)
+
+      {error.message, error.provider, error.provider_message}.should eq({"xAI transcription failed", "xai", nil})
+    end
+  end
+
   it "keeps an intentionally repeated phrase at a different audio position" do
     segments = [] of CrystalLLM::Protocol::Payload
     chunks = [] of CrystalLLM::TranscriptionChunk
@@ -141,6 +227,7 @@ describe CrystalLLM::Protocols::XAI::StreamingTranscription do
     result = protocol.build_streamed_transcription(segments, completed, model: "grok-stt", language: nil)
 
     {result.text, result.language, result.duration}.should eq({"Ruby is useful.", "en", 3.7})
+    result.tokens.audio_seconds.should eq(3.7)
     result.words.not_nil!.map(&.to_h).should eq(segment["words"].as_a.map(&.as_h))
   end
 
@@ -230,7 +317,7 @@ describe CrystalLLM::Protocols::XAI::StreamingTranscription do
     with_stt_server([%({"type": "transcript.partial", "text": "Ruby", "is_final": false}), "close"]) do |base, _session|
       provider = XAISpec.provider(XAISpec.config("#{base}/v1"))
 
-      expect_raises(CrystalLLM::Error, "xAI transcription ended before its final transcript") do
+      expect_raises(CrystalLLM::ConnectionError, "xAI transcription ended before its final transcript") do
         provider.transcribe(IO::Memory.new(wav(0.05)), model: XAISpec.model("grok-stt"), language: nil) { }
       end
     end

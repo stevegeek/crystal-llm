@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/chat_completions/images_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/protocols/chat_completions/images_spec.rb @ ruby_llm 2.3.0.
 # `Protocol#paint` wraps `with:` into Attachments before the seams see it, so
 # the examples hand the seams what `Attachment.wrap` makes of each source.
 

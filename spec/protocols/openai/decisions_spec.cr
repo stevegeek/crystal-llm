@@ -1,5 +1,5 @@
 # ported from spec/ruby_llm/protocols/openai/decisions_spec.rb and
-# spec/ruby_llm/providers/openai_judgments_spec.rb @ ruby_llm 2.2.3
+# spec/ruby_llm/providers/openai_judgments_spec.rb @ ruby_llm 2.3.0
 #
 # Questions are built from their definitions with `JudgeSpec.questions`.
 require "../responses_helper"
@@ -172,7 +172,8 @@ describe CrystalLLM::Protocols::OpenAI::Decisions do
     judgment.answers.keys.should eq(%w[urgent team severity])
     judgment["urgent"].as(CrystalLLM::Probability).probability.should eq(0.9)
     judgment[:team].as(CrystalLLM::Choice).choice.should eq("Billing & payments")
-    judgment["team"].as(CrystalLLM::Choice).probabilities.should eq({"other" => 0.1, "Billing & payments" => 0.9})
+    judgment["team"].as(CrystalLLM::Choice).probabilities.to_a
+      .should eq([{"Billing & payments", 0.9}, {"other", 0.1}])
     judgment["team"].as(CrystalLLM::Choice).confidence.should eq(0.8)
     judgment["severity"].as(CrystalLLM::Score).score.should eq(0.2)
     judgment["severity"].as(CrystalLLM::Score).levels.should eq(j(%(["Minor", ["Major", "Blocking"]])).as_a)
@@ -181,6 +182,36 @@ describe CrystalLLM::Protocols::OpenAI::Decisions do
     judgment.model.should eq("gpt-6-luna-2026-09-22")
     [judgment.tokens.input, judgment.tokens.output, judgment.tokens.cache_read].should eq([100, 3, 20])
     judgment.raw.should be_a(CrystalLLM::Transport::Response)
+  end
+
+  it "keeps the other answers when a question is refused" do
+    judgment = parse(body do |fields|
+      fields["answers"] = JSON::Any.new([j(%({"type": "refusal", "name": "urgent"}))] + fields["answers"].as_a.skip(1))
+    end)
+
+    judgment.answers.keys.should eq(%w[urgent team severity])
+    judgment["urgent"].should be_a(CrystalLLM::Refusal)
+    judgment["urgent"].as(CrystalLLM::Refusal).type.should eq("refusal")
+    judgment["team"].as(CrystalLLM::Choice).choice.should eq("Billing & payments")
+    judgment["severity"].as(CrystalLLM::Score).score.should eq(0.2)
+  end
+
+  it "raises when a distribution leaves out a declared option or names an unknown one" do
+    distribution = ->(index : Int32, change : Array(JSON::Any) -> Array(JSON::Any)) do
+      body do |fields|
+        answers = fields["answers"].as_a.dup
+        answer = answers[index].as_h
+        answers[index] = JSON::Any.new(answer.merge({"probabilities" => JSON::Any.new(change.call(answer["probabilities"].as_a))}))
+        fields["answers"] = JSON::Any.new(answers)
+      end
+    end
+    sales = j(%({"value": "sales", "probability": 0.0}))
+
+    [distribution.call(1, ->(entries : Array(JSON::Any)) { entries.first(1) }),
+     distribution.call(2, ->(entries : Array(JSON::Any)) { entries.first(1) }),
+     distribution.call(1, ->(entries : Array(JSON::Any)) { entries + [sales] })].each do |invalid|
+      expect_raises(CrystalLLM::Error, /OpenAI Decisions returned an invalid judgment/) { parse(invalid) }
+    end
   end
 
   it "pairs answers with questions by name when they arrive in another order" do

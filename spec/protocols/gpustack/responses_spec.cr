@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/gpustack/responses_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/gpustack/responses_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm drives these through a Chat on the Responses protocol; here the
 # provider completes the messages a chat would send, with the provider

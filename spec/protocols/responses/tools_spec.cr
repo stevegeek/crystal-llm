@@ -1,5 +1,5 @@
 # ported from spec/ruby_llm/protocols/responses/tools_tool_search_spec.rb and the tool
-# examples of spec/ruby_llm/protocols/responses/chat_spec.rb @ ruby_llm 2.2.3
+# examples of spec/ruby_llm/protocols/responses/chat_spec.rb @ ruby_llm 2.3.0
 #
 # The examples ruby_llm runs through `Chat#render` and `Chat#count_tokens`
 # go through `Protocol#render` and `Protocol#count_tokens` here.
@@ -94,14 +94,18 @@ describe CrystalLLM::Protocols::Responses::Tools do
       rendered[2].as_h.has_key?("description").should be_false
     end
 
-    %w[computer browser].each do |reserved|
-      it "raises for a namespace named #{reserved}, which the API reserves and drops" do
-        screenshot = tool("screenshot", "Takes a screenshot", namespace: reserved)
+    it "raises for a namespace named browser, which the API reserves and drops" do
+      screenshot = tool("screenshot", "Takes a screenshot", namespace: "browser")
 
-        expect_raises(CrystalLLM::Error, /namespace "#{reserved}" is reserved/) do
-          render_payload([user("hi")], tools: ResponsesSpec.tools(screenshot))
-        end
+      expect_raises(CrystalLLM::Error, /namespace "browser" is reserved/) do
+        render_payload([user("hi")], tools: ResponsesSpec.tools(screenshot))
       end
+    end
+
+    it "leaves computer members to the native computer tool instead of declaring functions" do
+      screenshot = tool("screenshot", "Takes a screenshot", namespace: "computer")
+
+      render_payload([user("hi")], tools: ResponsesSpec.tools(screenshot))["tools"].should eq(j("[]"))
     end
   end
 
@@ -341,7 +345,7 @@ describe CrystalLLM::Protocols::Responses::Tools do
       [provider_tools(:web_search), [{"raw" => j(%({"type": "web_search_preview"}))}]].each do |entries|
         payload = render(ResponsesSpec.tools, provider_tools: entries)
 
-        payload["include"].should eq(j(%(["reasoning.encrypted_content", "web_search_call.action.sources"])))
+        payload["include"].should eq(j(%(["web_search_call.action.sources"])))
       end
     end
 
@@ -351,7 +355,7 @@ describe CrystalLLM::Protocols::Responses::Tools do
       elsewhere = other.render([user("hi")], tools: ResponsesSpec.tools, temperature: nil,
         provider_tools: provider_tools(:web_search))
 
-      without["include"].should eq(j(%(["reasoning.encrypted_content"])))
+      without.as_h.has_key?("include").should be_false
       elsewhere["include"].should eq(j(%(["reasoning.encrypted_content"])))
       other.web_search_sources?.should be_false
       ResponsesSpec.protocol.web_search_sources?.should be_true

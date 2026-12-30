@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/perplexity_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/providers/perplexity_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm's examples here all need the Perplexity API itself (`:live`):
 # answering, streaming, and continuing through a preset, a local tool call,
@@ -15,7 +15,7 @@ describe CrystalLLM::Providers::Perplexity do
     CrystalLLM::Providers::Perplexity.slug.should eq("perplexity")
     CrystalLLM::Providers::Perplexity.default_protocol.should eq("chat_completions")
     CrystalLLM::Providers::Perplexity.protocols.keys.should eq(%w[chat_completions router_chat_completions files
-      agent_responses])
+      agent_responses decisions research])
     CrystalLLM::Providers::Perplexity.protocols["router_chat_completions"]
       .should eq(CrystalLLM::Protocols::Perplexity::Router)
   end
@@ -33,13 +33,14 @@ describe CrystalLLM::Providers::Perplexity do
     provider = PerplexitySpec.provider
 
     provider.api_base.should eq("https://api.perplexity.ai")
-    provider.headers.should eq({"Authorization" => "Bearer test", "Content-Type" => "application/json"})
+    provider.headers.should eq({"Authorization" => "Bearer test", "Content-Type" => "application/json",
+                                "X-Pplx-Integration" => "crystal-llm"})
     PerplexitySpec.provider("https://gateway.test/perplexity").api_base.should eq("https://gateway.test/perplexity")
   end
 
   it "rejects a base that names an endpoint" do
     %w[https://api.perplexity.ai/chat/completions https://api.perplexity.ai/v1/agent
-      https://api.perplexity.ai/v1/embeddings].each do |base|
+      https://api.perplexity.ai/v1/embeddings https://api.perplexity.ai/v1/decisions].each do |base|
       expect_raises(CrystalLLM::ConfigurationError, /perplexity_api_base should look like .*without/) do
         PerplexitySpec.provider(base)
       end

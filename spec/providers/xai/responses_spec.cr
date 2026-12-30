@@ -1,7 +1,8 @@
-# ported from spec/ruby_llm/providers/xai/responses_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/providers/xai/responses_spec.rb @ ruby_llm 2.3.0.
 
 require "../../spec_helper"
 require "../../support/xai_provider"
+require "../../support/compatible_providers"
 
 private USAGE = %({"input_tokens": 12540, "output_tokens": 486, "num_sources_used": 0,
   "num_server_side_tools_used": 3, "server_side_tool_usage_details": {
@@ -21,9 +22,17 @@ describe CrystalLLM::Providers::XAI::Responses do
     aliases = XAISpec.responses.server_tool_aliases.not_nil!
 
     aliases["mcp"].should eq(CrystalLLM::Protocols::Responses::SERVER_TOOL_ALIASES["mcp"])
-    aliases.keys.should eq(%w[web_search x_search code_execution code_interpreter file_search collections_search
-      image_generation mcp])
-    aliases["collections_search"].should eq(XAISpec.json(%({"tool": {"type": "file_search"}})))
+    aliases.keys.should eq(%w[web_search x_search code_execution code_interpreter image_generation
+      file_search collections_search mcp])
+    aliases["collections_search"].should eq(CrystalLLM::Protocols::Responses::SERVER_TOOL_ALIASES["file_search"])
+  end
+
+  it "asks for encrypted reasoning, which xAI returns only on request" do
+    protocol = XAISpec.responses(XAISpec.model("grok-4.20-0309-reasoning"))
+
+    payload = protocol.render([CompatSpec.user("Hello")], tools: CompatSpec.tools, temperature: nil)
+
+    payload["include"].should eq(JSON.parse(%(["reasoning.encrypted_content"])))
   end
 
   it "brings its own tool search and sends document URLs as they stand" do

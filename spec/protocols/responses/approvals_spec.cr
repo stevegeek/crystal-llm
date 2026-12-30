@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/responses/approvals_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/responses/approvals_spec.rb @ ruby_llm 2.3.0
 require "../responses_helper"
 
 private def j(text : String) : JSON::Any

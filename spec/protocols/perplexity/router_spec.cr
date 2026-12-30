@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/perplexity/router_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/perplexity/router_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm drives these through Chat; here the provider renders and
 # completes with the Router protocol, against a local server. Running the

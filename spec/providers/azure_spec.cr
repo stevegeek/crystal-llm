@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/azure_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/providers/azure_spec.rb @ ruby_llm 2.3.0
 #
 # Also holds the Azure examples of provider_spec.rb,
 # protocols/chat_completions/{chat,media}_spec.rb,

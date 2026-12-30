@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/xai/images_spec.rb @ ruby_llm 2.2.3.
+# ported from spec/ruby_llm/providers/xai/images_spec.rb @ ruby_llm 2.3.0.
 
 require "../../spec_helper"
 require "../../support/xai_provider"
@@ -69,7 +69,7 @@ describe CrystalLLM::Providers::XAI::Images do
       payload = render("combine the logos", model: "grok-imagine-image-2.0", size: nil, with: wrap(file))
       counted = XAISpec.responses.render_image_payload("a cat", model: "grok-imagine-image", size: nil, count: 3)
 
-      payload["images"].should eq(JSON.parse(%([{"type": "image_url", "url": "file_logo"}])))
+      payload["images"].should eq(JSON.parse(%([{"file_id": "file_logo"}])))
       counted.as(XAISpec::Payload)["n"].should eq(3)
     end
 

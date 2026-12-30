@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/perplexity/agent_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/perplexity/agent_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm drives these through Chat; here the provider and the protocol
 # render and complete the conversation, against a local server. Running a
@@ -151,6 +151,37 @@ describe CrystalLLM::Protocols::Perplexity::Agent do
       response, _chunks = stream(base)
 
       response.citations.map(&.url).should eq(%w[https://rubyonrails.org https://dhh.dk])
+    end
+  end
+
+  [false, true].each do |incremental|
+    it "maps citations to the delivered text with incremental annotations #{incremental}" do
+      tail = "\u{E200}cite\u{E202}turn0search0\u{E201}. Ruby"
+      raw = "Read #{tail}"
+      cited = {type: "url_citation", url: "https://ruby-lang.org", start_index: raw.index("Ruby"),
+               end_index: raw.size}
+      body = response_body(output: [
+        j(SEARCH_RESULTS.to_json),
+        j({type: "message", id: "msg_1", role: "assistant", status: "completed",
+           content: [{type: "output_text", text: raw, annotations: [cited]}]}.to_json),
+      ])
+      events = [
+        {type: "response.content_part.added", output_index: 1, part: {type: "output_text", text: ""}}.to_json,
+        {type: "response.output_text.delta", output_index: 1, delta: "Read "}.to_json,
+        {type: "response.output_text.delta", output_index: 1, delta: tail}.to_json,
+      ]
+      if incremental
+        events << {type: "response.output_text.annotation.added", output_index: 1, annotation: cited}.to_json
+      end
+      events << {type: "response.output_text.done", output_index: 1}.to_json
+      events << {type: "response.completed", response: body}.to_json
+      CompatSpec.with_server(FakeLLM.stream_events(events, done: false)) do |base, _|
+        response, _chunks = stream(base)
+
+        response.content.should eq("Read . Ruby")
+        response.citations.map { |citation| {citation.url, citation.start_index, citation.end_index, citation.text} }
+          .should eq([{"https://ruby-lang.org", 7, 11, "Ruby"}])
+      end
     end
   end
 

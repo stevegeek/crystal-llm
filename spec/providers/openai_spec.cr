@@ -1,5 +1,5 @@
 # ported from spec/ruby_llm/providers/openai_spec.rb and openai_batches_spec.rb
-# @ ruby_llm 2.2.3.
+# @ ruby_llm 2.3.0.
 
 require "../spec_helper"
 require "../support/openai_provider"
@@ -319,6 +319,35 @@ describe CrystalLLM::Providers::OpenAI do
 
         results.first.result.as(CrystalLLM::Embedding).vectors.should eq([0.5])
         requests.size.should eq(2)
+      end
+    end
+  end
+
+  describe "an account out of quota" do
+    message = "You exceeded your current quota, please check your plan and billing details."
+
+    it "raises PaymentRequiredError without retrying" do
+      reply = FakeLLM.json({error: {message: message, type: "insufficient_quota", param: nil,
+                                    code: "insufficient_quota"}}, status: 429)
+      OpenAISpec.with_server(reply) do |provider, requests|
+        error = expect_raises(CrystalLLM::PaymentRequiredError) do
+          provider.complete([OpenAISpec.user("Hi")], tools: OpenAISpec.tools, temperature: nil, model: OpenAISpec.model)
+        end
+
+        error.error_code.should eq("insufficient_quota")
+        requests.size.should eq(1)
+      end
+    end
+
+    it "raises PaymentRequiredError for a stream error event" do
+      event = {type: "error", code: "insufficient_quota", message: message}
+      reply = FakeLLM::Reply.new(body: "event: error\ndata: #{event.to_json}\n\n", content_type: "text/event-stream")
+      OpenAISpec.with_server(reply) do |provider, requests|
+        expect_raises(CrystalLLM::PaymentRequiredError) do
+          provider.complete([OpenAISpec.user("Hi")], tools: OpenAISpec.tools, temperature: nil,
+            model: OpenAISpec.model) { }
+        end
+        requests.size.should eq(1)
       end
     end
   end

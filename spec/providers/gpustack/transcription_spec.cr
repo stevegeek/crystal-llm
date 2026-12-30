@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/gpustack/transcription_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/providers/gpustack/transcription_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm stubs the event stream; here a local server sends the events.
 require "../../spec_helper"
@@ -85,5 +85,21 @@ describe CrystalLLM::Providers::GPUStack::Transcription do
     result.segments.not_nil!.size.should eq(1)
     result.segments.not_nil!.first.speaker.should eq("S01")
     result.tokens.input.should eq(10)
+  end
+
+  it "accepts a stream that vLLM ends with [DONE]" do
+    transcribe_events([%({"choices": [{"delta": {"content": "Hello"}, "finish_reason": "stop"}]})]).first
+      .text.should eq("Hello")
+  end
+
+  it "raises when the stream ends before [DONE]" do
+    event = %({"choices": [{"delta": {"content": "Hel"}, "finish_reason": null}]})
+    CompatSpec.with_server(FakeLLM.stream_events([event], done: false)) do |base, _requests|
+      audio = CrystalLLM::Attachment.new(IO::Memory.new("RIFF wav bytes"), filename: "ruby.wav")
+
+      expect_raises(CrystalLLM::ConnectionError, /ended before completion/) do
+        GPUStackSpec.provider("#{base}/v1").transcribe(audio, model: GPUStackSpec.model, language: nil) { }
+      end
+    end
   end
 end

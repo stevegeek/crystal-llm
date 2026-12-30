@@ -149,13 +149,15 @@ module ResponsesSpec
     CrystalLLM::Model.build(id: id, name: id, provider: provider)
   end
 
-  def self.protocol(provider : CrystalLLM::Provider = openai, model : CrystalLLM::Model? = self.model) : Protocol
-    Protocol.new(provider, model)
+  # The defaults are built in the body: with defaults of these types in the
+  # signature, Crystal 1.21 crashes on a spec file compiled on its own.
+  def self.protocol(provider : CrystalLLM::Provider? = nil, model : CrystalLLM::Model? = nil) : Protocol
+    Protocol.new(provider || openai, model || self.model)
   end
 
-  def self.plain_protocol(provider : CrystalLLM::Provider = other,
-                          model : CrystalLLM::Model? = self.model("other-1", "other")) : PlainProtocol
-    PlainProtocol.new(provider, model)
+  def self.plain_protocol(provider : CrystalLLM::Provider? = nil,
+                          model : CrystalLLM::Model? = nil) : PlainProtocol
+    PlainProtocol.new(provider || other, model || self.model("other-1", "other"))
   end
 
   def self.user(content : String) : CrystalLLM::Message

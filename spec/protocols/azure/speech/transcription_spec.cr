@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/azure/speech/transcription_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/azure/speech/transcription_spec.rb @ ruby_llm 2.3.0
 #
 # `language:` and `prompt:` are one String each in CrystalLLM: the examples
 # that pass several give them in `provider_options:`.

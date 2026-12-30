@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/protocols/responses/citation_markers_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/protocols/responses/citation_markers_spec.rb @ ruby_llm 2.3.0
 require "../../spec_helper"
 
 private MARKER = "\u{E200}cite\u{E202}turn0view0\u{E202}turn1view0\u{E201}"

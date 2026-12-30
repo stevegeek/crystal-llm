@@ -1,8 +1,11 @@
-# ported from spec/ruby_llm/chat_provider_tools_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/chat_provider_tools_spec.rb @ ruby_llm 2.3.0
 # The examples that upstream runs live answer from a local server with the
 # responses upstream recorded for them (see `RecordedChat`); the Vertex AI
 # ones get their access token from a local token endpoint instead of the
 # recorded one.
+#
+# The VectorStore, Gemini, Mistral, Interactions, and Anthropic MCP examples
+# added in 2.3.0 come with those areas.
 
 require "./spec_helper"
 require "./support/chat_helpers"
@@ -357,7 +360,7 @@ describe CrystalLLM::Chat do
     it "asks OpenAI Responses for the sources its web searches found" do
       payload = ChatProviderToolsSpec.openai_chat.with_provider_tools(:web_search).render
 
-      payload["include"].should eq(%w[reasoning.encrypted_content web_search_call.action.sources])
+      payload["include"].should eq(%w[web_search_call.action.sources])
     end
 
     it "asks for web search sources when the search tool is a raw Hash" do
@@ -369,7 +372,7 @@ describe CrystalLLM::Chat do
     end
 
     it "asks Meta for web search sources" do
-      payload = ChatProviderToolsSpec.provider_chat("muse-spark-1.3-contributor", "meta")
+      payload = ChatProviderToolsSpec.provider_chat("muse-spark-1.3", "meta")
         .with_provider_tools(:web_search).render
 
       payload["include"].as_a.should contain(JSON::Any.new("web_search_call.action.sources"))
@@ -389,10 +392,10 @@ describe CrystalLLM::Chat do
       payload["include"].should eq(%w[reasoning.encrypted_content])
     end
 
-    it "leaves the include list alone without web search" do
+    it "asks OpenAI Responses for nothing extra without web search" do
       payload = ChatProviderToolsSpec.openai_chat.with_provider_tools(:code_execution).render
 
-      payload["include"].should eq(%w[reasoning.encrypted_content])
+      payload.has_key?("include").should be_false
     end
 
     it "renders Gemini aliases with options nested inside the tool key" do
@@ -403,6 +406,17 @@ describe CrystalLLM::Chat do
       payload["tools"].as_a.should contain(ChatProviderToolsSpec.json(%({"google_search": {}})))
       payload["tools"].as_a.should contain(
         ChatProviderToolsSpec.json(%({"file_search": {"file_search_store_names": ["store"]}})))
+    end
+
+    it "renders file search stores under the name each protocol gives them" do
+      openai = ChatProviderToolsSpec.openai_chat.with_provider_tools(file_search: {stores: %w[vs_1 vs_2]}).render
+      xai = ChatProviderToolsSpec.xai_chat
+        .with_provider_tools(file_search: {stores: "vs_1", max_num_results: 5}).render
+
+      openai["tools"].as_a.should contain(
+        ChatProviderToolsSpec.json(%({"type": "file_search", "vector_store_ids": ["vs_1", "vs_2"]})))
+      xai["tools"].as_a.should contain(
+        ChatProviderToolsSpec.json(%({"type": "file_search", "vector_store_ids": ["vs_1"], "max_num_results": 5})))
     end
 
     it "renders xAI Responses aliases with passthrough options" do
@@ -688,10 +702,10 @@ describe CrystalLLM::Chat do
       end
     end
 
-    context "with meta/muse-spark-1.3-contributor" do
+    context "with meta/muse-spark-1.3" do
       it "searches, returns the sources, and replays them" do
-        ChatProviderToolsSpec.recorded("chat_web_search_with_meta_muse-spark-1_3-contributor_searches_returns_the_sources_and_replays_them") do
-          chat = ChatProviderToolsSpec.provider_chat("muse-spark-1.3-contributor", "meta").with_provider_tools(:web_search)
+        ChatProviderToolsSpec.recorded("chat_web_search_with_meta_muse-spark-1_3_searches_returns_the_sources_and_replays_them") do
+          chat = ChatProviderToolsSpec.provider_chat("muse-spark-1.3", "meta").with_provider_tools(:web_search)
           response = chat.ask("Search the web: what is the latest stable Ruby version? Cite your source.")
 
           response.web_sources.map(&.url).any?(&.starts_with?("https://")).should be_true

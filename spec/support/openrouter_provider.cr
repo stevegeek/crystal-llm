@@ -19,6 +19,10 @@ module OpenRouterSpec
       reported_cost(usage)
     end
 
+    def finish_reason(data : JSON::Any) : String?
+      parse_finish_reason(data)
+    end
+
     def reasoning(thinking : CrystalLLM::Thinking::Config?) : Payload?
       build_reasoning(thinking)
     end

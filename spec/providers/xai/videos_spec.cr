@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/xai/videos_spec.rb @ ruby_llm 2.2.3. The
+# ported from spec/ruby_llm/providers/xai/videos_spec.rb @ ruby_llm 2.3.0. The
 # live edit and extension examples are replayed against a local server.
 
 require "../../spec_helper"

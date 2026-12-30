@@ -1,0 +1,9 @@
+[
+  {
+    "method": "post",
+    "uri": "https://api.perplexity.ai/v1/decisions",
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"model\":\"pplx-decider-latest\",\"answers\":{\"urgent\":{\"type\":\"noul\",\"noul\":0.997841670410786},\"department\":{\"type\":\"choice\",\"choice\":\"billing\",\"confidence\":0.9966511236293703,\"probabilities\":{\"billing\":0.9977674157529136,\"technical\":0.0015052229527275146,\"other\":0.0007273612943589396}},\"frustration\":{\"type\":\"score\",\"score\":0.698810259409643,\"confidence\":0.5045539967433555,\"legend\":{\"0\":\"Calm and polite\",\"1\":\"Expresses frustration\",\"2\":\"Angry or hostile\"},\"probabilities\":{\"0\":0.3157435380473933,\"1\":0.6697026644955704,\"2\":0.01455379745703635}}},\"usage\":{\"input_tokens\":161,\"output_tokens\":3}}"
+  }
+]

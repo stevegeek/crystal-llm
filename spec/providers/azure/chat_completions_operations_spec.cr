@@ -1,4 +1,4 @@
-# ported from spec/ruby_llm/providers/azure/chat_completions_operations_spec.rb @ ruby_llm 2.2.3
+# ported from spec/ruby_llm/providers/azure/chat_completions_operations_spec.rb @ ruby_llm 2.3.0
 #
 # ruby_llm stubs the contoso hosts; here the requests go to a local server
 # whose base stands in for the resource.
@@ -182,6 +182,19 @@ describe CrystalLLM::Providers::Azure::ChatCompletions do
         segment = result.segments.not_nil!.first.to_h
         segment["speaker"].should eq("A")
         segment["text"].should eq("Hello")
+      end
+    end
+  end
+
+  it "raises when a transcription stream ends before its final event" do
+    event = {type: "transcript.text.delta", delta: "Hello"}
+    reply = FakeLLM::Reply.new(body: "data: #{event.to_json}\n\n", content_type: "text/event-stream")
+    AzureSpec.with_server(reply) do |base, _requests|
+      AzureSpec.configure(base)
+      AudioSpec.with_file do |audio_path|
+        expect_raises(CrystalLLM::ConnectionError, /ended before completion/) do
+          CrystalLLM.transcribe(audio_path, model: TRANSCRIPTION_MODEL, provider: :azure) { }
+        end
       end
     end
   end
