@@ -61,6 +61,6 @@ describe CrystalLLM::Chat do
     ChatPartialOutputSpec.chat.with_schema(nil).ask("Describe a person") { |chunk| parsed << chunk.parsed }
 
     parsed.should_not be_empty
-    parsed.all?(&.nil?).should be_true
+    parsed.all?(Nil).should be_true
   end
 end

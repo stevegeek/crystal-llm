@@ -388,7 +388,7 @@ module CrystalLLM
       private def subscribe(changes : Message, options : HTTP::Options?, &block : Message ->) : Message?
         revision = version
         request = message("subscriptions/listen", {"notifications" => JSON::Any.new(changes)}, id: UUID.random.to_s)
-        abandoned = true
+        abandoned = true # ameba:disable Lint/UselessAssign
         begin
           ending = begin
             open_stream(request, revision, options) do |notification|
@@ -400,7 +400,7 @@ module CrystalLLM
           rescue ended : Ended
             ended.notification
           rescue error : CrystalLLM::Error | CrystalLLM::Transport::HTTPError | IO::Error | OpenSSL::Error
-            abandoned = false
+            abandoned = false # ameba:disable Lint/UselessAssign
             raise error
           end
           abandoned = false
@@ -449,18 +449,18 @@ module CrystalLLM
         }
         retried = false
         loop do
-          abandoned = true
+          abandoned = true # ameba:disable Lint/UselessAssign
           acknowledged = streaming = false
           subscribed = @subscribed
           setup = nil.as(HTTP::Options?)
           begin
             setup = subscription_options(options)
             subscribe_resources(subscribed, uris, setup)
-            acknowledged = true
+            acknowledged = true # ameba:disable Lint/UselessAssign
             block.call(acknowledgment)
-            streaming = true
+            streaming = true # ameba:disable Lint/UselessAssign
             open_stream(nil, version, setup, &block)
-            abandoned = false
+            abandoned = false # ameba:disable Lint/UselessAssign
             return
           rescue error : SessionExpired
             abandoned = false

@@ -449,11 +449,9 @@ describe CrystalLLM::Chat do
         chat.after_file_write { |file| raise "#{file.path} failed" }
 
         expect_raises(Exception, "notes.md failed") do
-          begin
-            raise "earlier failure"
-          rescue
-            S.run_code(chat)
-          end
+          raise "earlier failure"
+        rescue
+          S.run_code(chat)
         end
       end
     end

@@ -33,30 +33,30 @@ class FixtureAgent
   private def handle(method : String, id : JSON::Any, params : JSON::Any) : Nil
     case method
     when "initialize"
-      check params["protocolVersion"] == 1 && params["clientCapabilities"].as_h.empty?
+      check(params["protocolVersion"] == 1 && params["clientCapabilities"].as_h.empty?)
       send({id: id, result: {
         protocolVersion:   @scenario == "wrong-version" ? 2 : 1,
         agentCapabilities: {mcpCapabilities: {acp: @scenario != "no-tools"}},
       }})
     when "session/new"
-      check LibAgent.getpgrp == Process.pid && ENV.keys.sort == %w[HOME PATH TMPDIR]
-      check Dir.current == params["cwd"] && ENV["TMPDIR"] == params["cwd"]
+      check(LibAgent.getpgrp == Process.pid && ENV.keys.sort == %w[HOME PATH TMPDIR])
+      check(Dir.current == params["cwd"] && ENV["TMPDIR"] == params["cwd"])
       @session = "" if @scenario == "missing-session"
       @server = params["mcpServers"].as_a.first?
       invoke_tool if @scenario == "early"
       options = @scenario == "set-model" ? [] of NamedTuple(id: String, category: String) : [{id: "engine", category: "model"}]
       send({id: id, result: {sessionId: @session, configOptions: options}})
     when "session/set_model"
-      check @scenario == "set-model" && params["sessionId"] == @session
+      check(@scenario == "set-model" && params["sessionId"] == @session)
       @selected = params["modelId"]
       send({id: id, result: {} of String => String})
     when "session/set_config_option"
-      check params["configId"] == "engine" && params["sessionId"] == @session
+      check(params["configId"] == "engine" && params["sessionId"] == @session)
       @selected = params["value"]
       check @selected != "default"
       send({id: id, result: {configOptions: [] of String}})
     when "session/prompt"
-      check params["sessionId"] == @session
+      check(params["sessionId"] == @session)
       prompt(id, params["prompt"][0]["text"].as_s)
     end
   end
@@ -88,7 +88,7 @@ class FixtureAgent
       send({method: "session/update",
             params: {sessionId: @session, update: extra.merge(sessionUpdate: "agent_thought_chunk")}})
       send({id: 88, method: "fs/read_text_file", params: {} of String => String})
-      check receive["error"]["code"] == -32_601
+      check(receive["error"]["code"] == -32_601)
     when "auth"
       send({id: id, error: {code: -32_000, message: "private error"}})
       return
@@ -98,7 +98,7 @@ class FixtureAgent
       call = {name: name, rawInput: {city: "Paris"}, _meta: {claudeCode: meta}}
       send({id: 99, method: "session/request_permission",
             params: {sessionId: text == "foreign" ? "other" : @session, toolCall: call}})
-      check receive["result"]["outcome"]["outcome"] == "cancelled"
+      check(receive["result"]["outcome"]["outcome"] == "cancelled")
     when "lookup"
       invoke_tool
       return
@@ -116,10 +116,10 @@ class FixtureAgent
 
   private def invoke_tool : Nil
     server = @server
-    check server && server["type"] == "acp" && server["name"] == "crystalllm"
-    check mcp("server/discover")["result"]["supportedVersions"].as_a == ["2026-07-28"]
-    check mcp("ping") == {"result" => {} of String => JSON::Any}
-    check mcp("other")["error"]["code"] == -32_601
+    check(server && server["type"] == "acp" && server["name"] == "crystalllm")
+    check(mcp("server/discover")["result"]["supportedVersions"].as_a == ["2026-07-28"])
+    check(mcp("ping") == {"result" => {} of String => JSON::Any})
+    check(mcp("other")["error"]["code"] == -32_601)
     tool = mcp("tools/list")["result"]["tools"][0]
     mcp("tools/call", {"name" => tool["name"], "arguments" => JSON::Any.new({"city" => JSON::Any.new("Paris")})})
   end

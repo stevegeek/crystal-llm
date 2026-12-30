@@ -144,7 +144,8 @@ module UIStreamSpec
   @@calls = 0
 
   def self.tool_call(name : String, **arguments) : CrystalLLM::ToolCall
-    CrystalLLM::ToolCall.new(id: "call_#{@@calls += 1}", name: name, arguments: object(arguments))
+    @@calls += 1
+    CrystalLLM::ToolCall.new(id: "call_#{@@calls}", name: name, arguments: object(arguments))
   end
 
   # A reply of tool calls that streamed nothing.

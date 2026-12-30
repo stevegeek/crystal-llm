@@ -1004,7 +1004,7 @@ describe CrystalLLM::Chat do
       RUBY
 
     setup.stdout.lines.size.should eq(3)
-    setup.stdout.lines.each(&.should(contain("named arguments")))
+    setup.stdout.each_line(&.should(contain("named arguments")))
   end
 
   describe "when something stops the program" do

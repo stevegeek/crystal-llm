@@ -201,7 +201,7 @@ module CrystalLLM
             run.finished.close
           end
         end
-        listened = nil.as(Message?)
+        listened = nil.as(Message?) # ameba:disable Lint/UselessAssign
         begin
           listened = acknowledgment
         ensure

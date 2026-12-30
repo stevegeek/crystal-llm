@@ -3809,7 +3809,8 @@ module CrystalLLM
           finish_fallback(fallback, fallback_error: error)
           raise error unless fallback_error?(error)
 
-          fallback, writer = next_summary_writer(queue, error, from: writer[0], attempt: attempt += 1) || raise error
+          attempt += 1
+          fallback, writer = next_summary_writer(queue, error, from: writer[0], attempt: attempt) || raise error
           nil
         end
         return {response, writer, fallback} if response

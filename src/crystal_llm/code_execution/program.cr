@@ -311,7 +311,8 @@ module CrystalLLM
         elsif entry.has_key?("started")
           request.reply(error(INTERRUPTED))
         else
-          decide(Pending.new(ProgramCall.new(entry), request, tool, @arrived += 1))
+          @arrived += 1
+          decide(Pending.new(ProgramCall.new(entry), request, tool, @arrived))
         end
         release_held
       end

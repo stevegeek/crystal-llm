@@ -703,37 +703,6 @@ module CrystalLLM
       declarations.exclusive?
     end
 
-    # Declares that the model keeps working while a call to this tool runs.
-    # When `execute` returns a Task, the chat tells the model the call is
-    # running and goes on: the model can call other tools, answer the person,
-    # or wait. Each later round resumes the call with `resume`, and the model
-    # gets the result once it has one. On a provider that can't take a call's
-    # result later, the call pauses the chat as any Task does. A model the
-    # provider doesn't run async tools on rejects the request instead.
-    #
-    #     class RunTests < CrystalLLM::Tool
-    #       background
-    #       description "Runs the test suite"
-    #
-    #       def execute(tool_call : CrystalLLM::ToolCall? = nil)
-    #         build = CI.start(key: tool_call.try(&.id))
-    #         CrystalLLM::Task.new(status_message: "Build #{build.id} started", data: {"build_id" => build.id})
-    #       end
-    #
-    #       def resume(task : CrystalLLM::Task, arguments : Hash(String, JSON::Any))
-    #         build = CI.find(task.data["build_id"].as_s)
-    #         build.finished? ? build.summary : task
-    #       end
-    #     end
-    def self.background : Bool
-      declarations.background = true
-    end
-
-    # Returns whether this tool was declared with `background`.
-    def self.background? : Bool
-      declarations.background?
-    end
-
     # Seconds a run of this tool may take before a persisted chat treats it
     # as crashed, overriding `Configuration#max_run_time`.
     #

@@ -205,7 +205,7 @@ describe CrystalLLM::Chat do
     log = capture_log { expect_raises(CrystalLLM::CancelledError) { chat.complete } }
     chat.waiting?.should be_false
     chat.ask("Next").content.should eq("Done")
-    log.lines.select(&.includes?("WARN")).size.should eq(1)
+    log.lines.count(&.includes?("WARN")).should eq(1)
     log.should contain("CrystalLLM could not cancel the task of tool call #{tool_call_id}: IO::TimeoutError: job API down")
   end
 

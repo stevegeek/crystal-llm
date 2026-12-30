@@ -523,7 +523,6 @@ private UNSUPPORTED_CALLS = {
   "embed"                  => ->(protocol : CrystalLLM::Protocol) { protocol.embed("hi", model: "x", dimensions: nil); nil },
   "moderate"               => ->(protocol : CrystalLLM::Protocol) { protocol.moderate("hi", model: "x"); nil },
   "paint"                  => ->(protocol : CrystalLLM::Protocol) { protocol.paint("a ruby", model: "x", size: nil); nil },
-  "compose"                => ->(protocol : CrystalLLM::Protocol) { protocol.compose("a beat", model: "x"); nil },
   "animate_later"          => ->(protocol : CrystalLLM::Protocol) { protocol.animate_later("a ruby", model: "x"); nil },
   "find_video_job"         => ->(protocol : CrystalLLM::Protocol) { protocol.find_video_job("id", model: "x"); nil },
   "refresh_video_job"      => ->(protocol : CrystalLLM::Protocol) {
