@@ -252,6 +252,8 @@ module BedrockSpec
   class S3
     getter objects = {} of String => {String, String}
     getter requests = [] of TransportSpec::Request
+    # How many objects a page of a listing holds; nil lists them all in one.
+    property page_size : Int32? = nil
 
     def handles?(context : HTTP::Server::Context) : Bool
       context.request.path.starts_with?("/s3/")
@@ -269,7 +271,7 @@ module BedrockSpec
         context.response.status_code = 204
       when "HEAD", "GET"
         if request.query_params["list-type"]?
-          list(context, bucket, request.query_params["prefix"]? || "")
+          list(context, bucket, request.query_params["prefix"]? || "", request.query_params["continuation-token"]?)
         elsif object = @objects["#{bucket}/#{key}"]?
           context.response.content_type = object[1]
           context.response.headers["Last-Modified"] = HTTP.format_time(NOW)
@@ -285,14 +287,19 @@ module BedrockSpec
       end
     end
 
-    private def list(context : HTTP::Server::Context, bucket : String, prefix : String) : Nil
+    private def list(context : HTTP::Server::Context, bucket : String, prefix : String, token : String?) : Nil
       keys = @objects.keys.select(&.starts_with?("#{bucket}/#{prefix}")).map(&.lchop("#{bucket}/"))
+      start = token.try(&.lchop("token-").to_i) || 0
+      finish = start + (page_size || keys.size)
+      more = finish < keys.size
+      keys = keys[start...finish]
       contents = keys.join do |key|
         "<Contents><Key>#{HTML.escape(key)}</Key><LastModified>#{NOW.to_rfc3339(fraction_digits: 3)}</LastModified>" \
         "<Size>#{@objects["#{bucket}/#{key}"][0].bytesize}</Size></Contents>"
       end
       context.response.content_type = "application/xml"
-      context.response.print("<ListBucketResult><IsTruncated>false</IsTruncated>#{contents}</ListBucketResult>")
+      next_token = "<NextContinuationToken>token-#{finish}</NextContinuationToken>" if more
+      context.response.print("<ListBucketResult><IsTruncated>#{more}</IsTruncated>#{contents}#{next_token}</ListBucketResult>")
     end
   end
 

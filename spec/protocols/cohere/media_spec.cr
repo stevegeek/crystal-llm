@@ -34,6 +34,16 @@ describe CrystalLLM::Protocols::Cohere::Media do
       media.image_source(CohereSpec.image).should start_with("data:image/png;base64,")
     end
 
+    it "inlines a remote image whose URL carries no extension" do
+      handler = ->(context : HTTP::Server::Context, _count : Int32) do
+        context.response.content_type = "image/png"
+        context.response.write(File.read(CohereSpec.image_path).to_slice)
+      end
+      TransportSpec.with_server(handler) do |base, _requests|
+        media.image_source(CrystalLLM::Attachment.new("#{base}/image/42")).should eq(CohereSpec.image.for_llm)
+      end
+    end
+
     it "inlines text attachments" do
       blocks = media.render_content("Who created Ruby?", [CohereSpec.text_file])
 

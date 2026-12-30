@@ -75,7 +75,10 @@ describe CrystalLLM::Protocols::Converse::Media do
 
   it "raises for audio and document formats Bedrock does not accept" do
     expect_raises(CrystalLLM::UnsupportedAttachmentError) { Media.render_content(nil, [file("amr bytes", "clip.amr")]) }
-    expect_raises(CrystalLLM::UnsupportedAttachmentError) { Media.render_content(nil, [file("pptx bytes", "deck.pptx")]) }
+    expect_raises(CrystalLLM::UnsupportedAttachmentError,
+      "Unsupported attachment type: application/vnd.openxmlformats-officedocument.presentationml.presentation") do
+      Media.render_content(nil, [file("pptx bytes", "deck.pptx")])
+    end
   end
 
   it "keeps text file formats as text blocks" do

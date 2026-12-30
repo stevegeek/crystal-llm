@@ -450,6 +450,10 @@ describe CrystalLLM::Protocols::ChatCompletions::Chat do
       error.class.should eq(CrystalLLM::BadRequestError)
     end
 
+    it "raises an error the provider reported as a String" do
+      expect_raises(CrystalLLM::Error, "model overloaded") { parse(%({"error": "model overloaded"})) }
+    end
+
     it "maps the type of the error the provider reported" do
       expect_raises(CrystalLLM::RateLimitError, "slow down") do
         parse(%({"error": {"message": "slow down", "type": "rate_limit_exceeded"}}))

@@ -428,6 +428,18 @@ describe CrystalLLM::Protocols::Converse::Chat do
         reasoning_fields(luna, thinking(effort: "none")).should eq(j(%({"reasoning_config": "none"})))
       end
 
+      it "turns reasoning off through reasoning_config" do
+        BedrockSpec.register
+        context = CrystalLLM.context do |config|
+          config.bedrock_api_key = "key"
+          config.bedrock_secret_key = "secret"
+          config.bedrock_region = "us-east-1"
+        end
+        payload = context.chat(model: "us.openai.gpt-6-sol", provider: :bedrock).with_thinking(false).render
+
+        JSON.parse(payload.to_json)["additionalModelRequestFields"].should eq(j(%({"reasoning_config": "none"})))
+      end
+
       it "reads the model out of an inference profile ARN" do
         nova = BedrockSpec.model("arn:aws:bedrock:us-west-2:123456789012:inference-profile/us.amazon.nova-2-lite-v1:0")
         reasoning_fields(nova, thinking(effort: "low"))

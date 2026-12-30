@@ -1,6 +1,7 @@
 # ported from spec/ruby_llm/models_json_validation_spec.rb @ ruby_llm 2.3.0.
 
 require "./spec_helper"
+require "./protocols/cohere_helper"
 
 # A validator for the JSON Schema keywords the registry schema uses.
 private def schema_errors(schema : JSON::Any, data : JSON::Any, pointer : String, errors : Array(String)) : Nil
@@ -94,6 +95,18 @@ describe CrystalLLM::Models do
       "/pricing/text_tokens/standard/input_per_million: is below 0",
       "/pricing/text_tokens/standard: has unexpected property bogus",
     ])
+  end
+
+  # From spec/ruby_llm/protocols/cohere/models_spec.rb.
+  it "accepts the OCR metadata the Cohere catalog produces" do
+    body = %({"models": [{"name": "parse-v5.0", "endpoints": ["parse"]}]})
+    models = CohereSpec.protocol(nil).parse_list_models_response(CohereSpec.response(JSON.parse(body)), "cohere")
+    written = JSON.parse(CrystalLLM::Models::Registry.pretty_json(models))
+    errors = [] of String
+    schema_errors(CrystalLLM::Models::Schema.json_schema, written[0], "", errors)
+
+    written[0]["capabilities"].should eq(JSON.parse(%(["ocr"])))
+    errors.should be_empty
   end
 
   it "validates that all capabilities are arrays" do

@@ -1,7 +1,6 @@
 # ported from spec/ruby_llm/protocols/chat_completions_think_tags_spec.rb @ ruby_llm 2.3.0.
 # The sample that is not valid UTF-8 cannot travel in a JSON body and is
-# covered by the ThinkTags spec; reading the setting from a Context waits for
-# Context.
+# covered by the ThinkTags spec.
 
 require "../spec_helper"
 require "../support/openai_provider"
@@ -75,6 +74,21 @@ describe CrystalLLM::Protocols::ChatCompletions do
         message.thinking.should be_nil
       end
     end
+  end
+
+  it "reads the setting from a context" do
+    context = CrystalLLM.context do |config|
+      config.ollama_api_base = "http://localhost:11434/v1"
+      config.split_think_tags = true
+    end
+    protocol = OpenAISpec.chat_completions(OpenAISpec.model("qwen3", provider: "ollama"),
+      CrystalLLM::Providers::Ollama.new(context.config))
+
+    message = protocol.parse_completion_body(
+      JSON.parse(%({"model": "qwen3", "choices": [{"message": {"content": "<think>r</think>a"}}]})), raw: nil).not_nil!
+
+    {message.content, message.thinking.not_nil!.text}.should eq({"a", "r"})
+    CrystalLLM.config.split_think_tags.should be_false
   end
 
   describe "with split_think_tags on" do

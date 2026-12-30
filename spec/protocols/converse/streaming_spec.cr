@@ -43,6 +43,13 @@ private def stream(body : Bytes, status : Int32 = 200,
   result.not_nil!
 end
 
+# Converse with the check of a chunk that is no event stream callable.
+private class StreamingSpecProtocol < CrystalLLM::Protocols::Converse
+  def error_chunk(text : String) : Nil
+    handle_non_eventstream_error_chunk(text.to_slice)
+  end
+end
+
 private CITATION = %({"title": "facts.txt", "sourceContent": [{"text": "Matz created Ruby in 1995"}],
   "location": {"documentChar": {"documentIndex": 0, "start": 0, "end": 25}}})
 
@@ -224,17 +231,29 @@ describe CrystalLLM::Protocols::Converse::Streaming do
     it "decodes a frame split across reads" do
       frame = BedrockSpec.join(BedrockSpec.event("contentBlockDelta", {contentBlockIndex: 0, delta: {text: "Hi"}}),
         BedrockSpec.event("messageStop", {stopReason: "end_turn"}))
-      handler = ->(context : HTTP::Server::Context, _index : Int32) do
-        context.response.content_type = "application/vnd.amazon.eventstream"
-        context.response.write(frame[0, 7])
-        context.response.flush
-        context.response.write(frame[7, frame.size - 7])
-        nil
+      # The first split leaves the zero bytes of a frame's length on their own.
+      [3, 7, 20].each do |split|
+        handler = ->(context : HTTP::Server::Context, _index : Int32) do
+          context.response.content_type = "application/vnd.amazon.eventstream"
+          context.response.write(frame[0, split])
+          context.response.flush
+          sleep 5.milliseconds
+          context.response.write(frame[split, frame.size - split])
+          nil
+        end
+        BedrockSpec.with_server(handler) do |base, _requests|
+          protocol = BedrockSpec.converse(BedrockSpec.model, BedrockSpec.provider(BedrockSpec.config(base)))
+          protocol.stream_response(h("{}")) { }.content.should eq("Hi")
+        end
       end
-      BedrockSpec.with_server(handler) do |base, _requests|
-        protocol = BedrockSpec.converse(BedrockSpec.model, BedrockSpec.provider(BedrockSpec.config(base)))
-        protocol.stream_response(h("{}")) { }.content.should eq("Hi")
-      end
+    end
+
+    it "logs the event keys when stream debugging is on" do
+      CrystalLLM.config.log_stream_debug = true
+      log = capture_log { stream(BedrockSpec.event("messageStop", {stopReason: "end_turn"})) }
+
+      # The word "key" is the API key of the spec's configuration, so it is redacted.
+      log.should contain("Bedrock stream event [FILTERED]s: [\"stopReason\"]")
     end
 
     it "raises an exception frame under its exception type, keeping an unparseable payload as its message" do
@@ -281,6 +300,13 @@ describe CrystalLLM::Protocols::Converse::Streaming do
       end
     end
 
+    it "ignores an SSE error frame with no data line, and an error frame that is not valid JSON" do
+      protocol = StreamingSpecProtocol.new(BedrockSpec.provider, BedrockSpec.model)
+
+      ["event: error\n\n", %({"error": broken), "\u0000\u0001event"].each { |chunk| protocol.error_chunk(chunk).should be_nil }
+      expect_raises(CrystalLLM::ServerError, /stream broke/) { protocol.error_chunk(%({"error":{"message":"stream broke"}})) }
+    end
+
     it "raises a CrystalLLM error for bytes it cannot read" do
       expect_raises(CrystalLLM::Error, "Bedrock returned an unreadable event stream") do
         stream("not json and not an event stream".to_slice)
@@ -290,6 +316,23 @@ describe CrystalLLM::Protocols::Converse::Streaming do
     it "raises the parsed error of a failed response" do
       expect_raises(CrystalLLM::BadRequestError, /bad model/) do
         stream(%({"message": "bad model"}).to_slice, status: 400)
+      end
+      expect_raises(CrystalLLM::ForbiddenError) { stream("not json".to_slice, status: 403) }
+    end
+
+    it "raises the parsed error when the body of a failed response arrives across two reads" do
+      handler = ->(context : HTTP::Server::Context, _index : Int32) do
+        context.response.status_code = 403
+        context.response.content_type = "application/json"
+        context.response.print(%({"message":"The secu))
+        context.response.flush
+        sleep 5.milliseconds
+        context.response.print(%(rity token is invalid."}))
+        nil
+      end
+      BedrockSpec.with_server(handler) do |base, _requests|
+        protocol = BedrockSpec.converse(BedrockSpec.model, BedrockSpec.provider(BedrockSpec.config(base, max_retries: 0)))
+        expect_raises(CrystalLLM::ForbiddenError, /The security token is invalid/) { protocol.stream_response(h("{}")) { } }
       end
     end
 
@@ -308,6 +351,40 @@ describe CrystalLLM::Protocols::Converse::Streaming do
       BedrockSpec.with_server(handler) do |base, requests|
         protocol = BedrockSpec.converse(BedrockSpec.model, BedrockSpec.provider(BedrockSpec.config(base)))
         protocol.stream_response(h("{}")) { }.content.should eq("Hi")
+        requests.size.should eq(2)
+      end
+    end
+
+    it "decodes a retry without the bytes of a frame the dropped attempt left unfinished" do
+      frames = BedrockSpec.join(BedrockSpec.event("contentBlockDelta", {contentBlockIndex: 0, delta: {text: "Hello"}}),
+        BedrockSpec.event("messageStop", {stopReason: "end_turn"}))
+      handler = ->(context : HTTP::Server::Context, index : Int32) do
+        context.response.content_type = "application/vnd.amazon.eventstream"
+        if index == 1
+          context.response.write(frames[0, 7])
+          context.response.flush
+          context.response.upgrade(&.close)
+        else
+          context.response.write(frames)
+        end
+        nil
+      end
+      BedrockSpec.with_server(handler) do |base, requests|
+        protocol = BedrockSpec.converse(BedrockSpec.model, BedrockSpec.provider(BedrockSpec.config(base)))
+        protocol.stream_response(h("{}")) { }.content.should eq("Hello")
+        requests.size.should eq(2)
+      end
+    end
+
+    it "retries a stream whose first frame is an error, since nothing was delivered" do
+      handler = ->(context : HTTP::Server::Context, index : Int32) do
+        context.response.content_type = "application/vnd.amazon.eventstream"
+        context.response.write(index == 1 ? BedrockSpec.exception("throttlingException", %({"message": "slow down"})) : BedrockSpec.event("messageStop", {stopReason: "end_turn"}))
+        nil
+      end
+      BedrockSpec.with_server(handler) do |base, requests|
+        protocol = BedrockSpec.converse(BedrockSpec.model, BedrockSpec.provider(BedrockSpec.config(base)))
+        protocol.stream_response(h("{}")) { }.finish_reason.should eq("stop")
         requests.size.should eq(2)
       end
     end
@@ -455,6 +532,18 @@ describe CrystalLLM::Protocols::Converse::Streaming do
                                      %({"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "plain"}}}),
                                      %({"messageStop": {"stopReason": "end_turn"}})])
       second.raw_reasoning.should be_nil
+    end
+
+    it "rebuilds the thinking Bedrock produced, and sends none whose producer is unknown" do
+      thinking = CrystalLLM::Thinking.new(text: "Adding.", signature: "sig")
+      entry = CrystalLLM::Accounting::Usage::Entry.new(operation: :chat, provider: "bedrock",
+        model: "amazon.nova-2-lite-v1:0", status: :succeeded)
+      ours = CrystalLLM::Message.new(role: "assistant", content: "Done.", thinking: thinking, usage_entries: [entry])
+      unknown = CrystalLLM::Message.new(role: "assistant", content: "Done.", thinking: thinking)
+
+      streaming.render_messages([ours]).first["content"].should eq(j(%([
+        {"reasoningContent": {"reasoningText": {"text": "Adding.", "signature": "sig"}}}, {"text": "Done."}])))
+      streaming.render_messages([unknown]).first["content"].should eq(j(%([{"text": "Done."}])))
     end
 
     it "does not replay another protocol's native thinking blocks, nor thinking whose producer is unknown" do

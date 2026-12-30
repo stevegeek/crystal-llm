@@ -436,6 +436,34 @@ describe CrystalLLM::Protocols::Cohere::Chat do
       end
     end
 
+    # From spec/ruby_llm/protocols/chat_completions/request_shapes_spec.rb.
+    it "describes a refused conversation without its contents" do
+      call = CrystalLLM::ToolCall.new(id: "secret-call-1", name: "lookup",
+        arguments: {"query" => JSON::Any.new("secret argument")})
+      messages = [
+        CrystalLLM::Message.new(role: "system", content: "secret instructions"),
+        user("secret question", attachments: [CohereSpec.image]),
+        CrystalLLM::Message.new(role: "assistant", content: nil, tool_calls: {"secret-call-1" => call}),
+        CrystalLLM::Message.new(role: "tool", content: "secret result", tool_call_id: "secret-call-1"),
+        CrystalLLM::Message.new(role: "assistant", content: "secret answer"),
+        user("secret follow-up"),
+      ]
+      CohereSpec.with_server(FakeLLM.json(%({"message": "refused"}), status: 400)) do |provider, _|
+        error = expect_raises(CrystalLLM::BadRequestError) do
+          provider.complete(messages, tools: CohereSpec.tools, temperature: nil, model: CohereSpec.model)
+        end
+        shape = error.request_shape.not_nil!
+
+        shape.turns.map(&.to_s).should eq(["#0 system: text (19 chars)",
+                                           "#1 user: text (15 chars), image/png (15941 bytes)",
+                                           "#2 assistant: text (0 chars), call lookup (args 27 chars)",
+                                           "#3 tool: result lookup (13 chars)",
+                                           "#4 assistant: text (13 chars)", "#5 user: text (16 chars)"])
+        shape.problems.should be_empty
+        (shape.to_s + shape.to_h.to_json + shape.inspect).should_not contain("secret")
+      end
+    end
+
     it "describes the request behind a failed completion" do
       CohereSpec.with_server(FakeLLM.json(%({"message": "invalid request: model not found"}), status: 400)) do |provider, _|
         error = expect_raises(CrystalLLM::BadRequestError, /model not found/) do
