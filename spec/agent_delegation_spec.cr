@@ -3,10 +3,11 @@
 # read from the log rather than from a stubbed deprecator, and owners are
 # objects that include `Accounting::Usage::Owner`. "delegates around_join to
 # the underlying chat" checks the chat's own return value where ruby_llm
-# stubs it. Not ported: the closing `parent.around_join` without a block of
-# "applies around_join callbacks declared on the class, inherited by
-# subclasses" (a compile error here), and "classifies every method defined
-# on Chat" (Ruby method-table introspection).
+# stubs it. "classifies every method defined on Chat" reads the method table
+# while compiling, leaving out what other specs add to Chat. Not ported: the
+# closing `parent.around_join` without a block of "applies around_join
+# callbacks declared on the class, inherited by subclasses" (a compile error
+# here).
 
 require "./spec_helper"
 require "./support/chat_helpers"
@@ -125,5 +126,29 @@ describe CrystalLLM::Agent do
 
     AgentDelegationSpec.events.should eq(["parent Hello", "child"])
     AgentDelegationSpec::JoinParent.around_join_callbacks.size.should eq(1)
+  end
+
+  it "classifies every method defined on Chat" do
+    # What ruby_llm leaves out, by its names, then what only Crystal has.
+    expected = %w[
+      approval_pending? denied_tool_call_ids close_unfinished_tool_calls compacting? continue_turn fallback_errors
+      message_queue= messages= prepare_message raise_if_pending_tool_calls!
+      raise_if_prompt_attachments! run= run_around_join take_queued_messages tool_call_state= tool_prefs
+      add_usage_entry usage_entries usage_entries= scoped_callbacks
+    ] + %w[ask_as clone dup inspect_attributes placeholder?]
+
+    {% begin %}
+      {% delegated = [] of Nil %}
+      {% for type in [CrystalLLM::Agent] + CrystalLLM::Agent.ancestors.select(&.name.starts_with?("CrystalLLM")) %}
+        {% for method in type.methods %}
+          {% delegated << method.name.stringify if method.visibility == :public %}
+        {% end %}
+      {% end %}
+      {% missing = CrystalLLM::Chat.methods.select do |method|
+           method.visibility == :public && method.filename.includes?("/src/crystal_llm/") &&
+             !delegated.includes?(method.name.stringify)
+         end %}
+      {{ missing.map(&.name.stringify).uniq }}.sort.should eq(expected.sort)
+    {% end %}
   end
 end

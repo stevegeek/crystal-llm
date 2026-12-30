@@ -4,6 +4,8 @@
 
 require "../spec_helper"
 require "../support/fake_providers"
+require "../support/chat_helpers"
+require "../support/fake_operations"
 
 private alias Usage = CrystalLLM::Accounting::Usage
 
@@ -51,6 +53,10 @@ private class SpecOwner
   end
 end
 
+private def owner_name(owner) : String?
+  owner.is_a?(SpecOwner) ? owner.name : nil
+end
+
 private class SpecLedger < Usage::Ledger
   getter entries = [] of Usage::Entry
 
@@ -65,6 +71,47 @@ private class SpecTLSError < OpenSSL::SSL::Error
     @error = OpenSSL::SSL::ErrorType::SSL
     @code = 0
     @message = message
+  end
+end
+
+# The registry's models: *models*, whatever their provider.
+private def registry(*models : CrystalLLM::Model) : Nil
+  CrystalLLM.config.model_registry_store = ChatSpec::RegistryStore.new(models.to_a)
+  CrystalLLM::Models.reset!
+end
+
+private def text_priced(id : String, provider : String, input : Float64, output : Float64) : CrystalLLM::Model
+  registry_model(id, provider, %({"pricing": {"text_tokens": {"standard": {"input_per_million": #{input},
+    "output_per_million": #{output}}}}}))
+end
+
+# Settles a request of *operation* that answered *result*, for a model that
+# provider "beta" lists too, at half the rate and first. Returns the entry
+# and the model of provider "alpha", which was asked.
+private def track(operation : String, id : String, result) : {Usage::Entry, CrystalLLM::Model}
+  beta, alpha = {"beta" => 0.5, "alpha" => 1.0}.map do |provider, rate|
+    price = %({"standard": {"input_per_million": #{rate}, "output_per_million": #{rate * 4}}})
+    registry_model(id, provider, %({"pricing": {"text_tokens": #{price}, "audio_tokens": #{price},
+      "embeddings": #{price}, "images": #{price}}}))
+  end
+  registry(beta, alpha)
+  tracker = tracker(operation, alpha)
+  entry = tracker.start
+  tracker.succeed(result)
+  {entry, alpha}
+end
+
+# A video or research protocol whose jobs are done at the first poll.
+private class FinishedVideos < FakeOps::Protocol
+  def refresh_video_job(job : CrystalLLM::VideoJob) : CrystalLLM::VideoJob::State
+    CrystalLLM::VideoJob::State.new(status: :completed)
+  end
+end
+
+private class FinishedResearch < FakeOps::Research
+  def refresh_research_job(job : CrystalLLM::ResearchJob, *,
+                           timeout : Float64? = nil) : CrystalLLM::ResearchJob::State
+    CrystalLLM::ResearchJob::State.new(status: :completed)
   end
 end
 
@@ -108,6 +155,19 @@ describe CrystalLLM::Accounting::Usage do
       entry.cost.total.should eq(0.5)
       entry.cost.should be(entry.cost)
       entry.cost_available?.should be_true
+    end
+
+    it "recognizes an exact cost even when token counts are unavailable" do
+      entry = Usage::Entry.new(operation: :chat, provider: "openrouter", model: "test-model",
+        cost: CrystalLLM::Cost.from_h({total: 0.0042}))
+      message = CrystalLLM::Message.new(role: :assistant, content: "hi", usage_entries: [entry])
+      chat = ChatSpec.chat
+      chat.usage_entries = [entry]
+
+      entry.cost_available?.should be_true
+      entry.usage_available?.should be_false
+      message.cost.total.should eq(0.0042)
+      chat.cost.total.should eq(0.0042)
     end
 
     it "summarizes an entry for inspection" do
@@ -299,6 +359,147 @@ describe CrystalLLM::Accounting::Usage do
       end
     end
 
+    describe "provider-specific message pricing" do
+      other_model = text_priced("z-ai/glm-5.3-flash", "openrouter", 0.075, 0.25)
+      model = text_priced("z-ai/glm-5.3-flash", "alpha", 0.2, 0.5)
+
+      it "replaces a providerless lookup before recording the cost" do
+        registry(other_model, model)
+        result = CrystalLLM::Message.new(role: :assistant, content: "ok", model: model.id, input_tokens: 19,
+          output_tokens: 17)
+        result.model_info.try(&.provider).should eq("openrouter")
+        tracker = tracker("chat", model)
+        entry = tracker.start
+
+        tracker.succeed(result)
+
+        result.model_info.should be(model)
+        entry.provider.should eq("alpha")
+        entry.cost.total.not_nil!.should be_close(0.0000123, 1e-12)
+        result.cost.total.should eq(entry.cost.total)
+      end
+
+      it "falls back to the requested model when only another provider knows the echoed id" do
+        registry(other_model, model, text_priced("gpt-4.1", "openrouter", 0.075, 0.25))
+        result = CrystalLLM::Message.new(role: :assistant, content: "ok", model: "gpt-4.1", input_tokens: 19,
+          output_tokens: 17)
+        tracker = tracker("chat", model)
+        entry = tracker.start
+
+        tracker.succeed(result)
+
+        result.model.should eq("gpt-4.1")
+        result.model_info.should be(model)
+        entry.cost.total.not_nil!.should be_close(0.0000123, 1e-12)
+      end
+
+      it "looks the echoed model up when no model was requested" do
+        registry(other_model, model)
+        result = CrystalLLM::Message.new(role: :assistant, content: "ok", model: model.id, input_tokens: 19,
+          output_tokens: 17)
+        tracker = tracker("chat", nil)
+        tracker.start
+
+        tracker.succeed(result)
+
+        result.model_info.try(&.provider).should eq("alpha")
+      end
+
+      it "uses a different echoed model when it belongs to the same provider" do
+        registry(other_model, model, text_priced("gpt-4.1", "alpha", 0.075, 0.25))
+        result = CrystalLLM::Message.new(role: :assistant, content: "ok", model: "gpt-4.1", input_tokens: 19,
+          output_tokens: 17)
+        tracker = tracker("chat", model)
+        entry = tracker.start
+
+        tracker.succeed(result)
+
+        echoed = result.model_info.not_nil!
+        {echoed.id, echoed.provider}.should eq({"gpt-4.1", "alpha"})
+        entry.cost.total.should eq(echoed.cost_for(result.tokens).total)
+      end
+
+      [0.0, 0.0042].each do |amount|
+        it "preserves a provider-reported cost of #{amount}" do
+          registry(other_model, model)
+          result = CrystalLLM::Message.new(role: :assistant, content: "ok", model: model.id, input_tokens: 19,
+            output_tokens: 17, reported_cost: amount)
+          tracker = tracker("chat", model)
+          entry = tracker.start
+
+          tracker.succeed(result)
+
+          result.model_info.should be(model)
+          entry.cost.total.should eq(amount)
+          result.cost.total.should eq(amount)
+        end
+      end
+
+      it "preserves the cost a message was given" do
+        result = CrystalLLM::Message.new(role: :assistant, content: "ok", model: model.id, input_tokens: 19,
+          output_tokens: 17, cost: {"total" => JSON::Any.new(0.003)})
+        tracker = tracker("chat", model)
+        entry = tracker.start
+
+        tracker.succeed(result)
+
+        entry.cost.total.should eq(0.003)
+        result.cost.total.should eq(0.003)
+      end
+    end
+
+    describe "provider-specific operation pricing" do
+      it "prices a transcription with the model of the provider that transcribed it" do
+        result = CrystalLLM::Transcription.new(text: "ok", model: "shared-1", input_tokens: 1000, output_tokens: 500)
+        entry, model = track("transcription", "shared-1", result)
+
+        result.model_info.should be(model)
+        entry.cost.total.not_nil!.should be_close(0.003, 1e-12)
+        result.cost.total.should eq(entry.cost.total)
+      end
+
+      it "prices an embedding with the model of the provider that embedded it" do
+        result = CrystalLLM::Embedding.new(vectors: [0.1, 0.2], model: "shared-1", input_tokens: 1000)
+        entry, model = track("embedding", "shared-1", result)
+
+        result.model_info.should be(model)
+        entry.cost.total.not_nil!.should be_close(0.001, 1e-12)
+        result.cost.total.should eq(entry.cost.total)
+      end
+
+      it "prices speech with the model of the provider that generated it" do
+        result = CrystalLLM::Speech.new(data: "audio", model: "shared-1", input_tokens: 1000, output_tokens: 500)
+        entry, model = track("speech", "shared-1", result)
+
+        result.model_info.should be(model)
+        entry.cost.total.not_nil!.should be_close(0.003, 1e-12)
+        result.cost.total.should eq(entry.cost.total)
+      end
+
+      it "prices every image with the model of the provider that generated it" do
+        images = [
+          CrystalLLM::Image.new(data: "aW1hZ2U=", model: "shared-1",
+            usage: {"input_tokens" => 1000, "output_tokens" => 500}),
+          CrystalLLM::Image.new(data: "aW1hZ2U=", model: "shared-1"),
+        ]
+        entry, model = track("image", "shared-1", images)
+
+        images.each(&.model_info.should(be(model)))
+        entry.cost.total.not_nil!.should be_close(0.003, 1e-12)
+        images.first.cost.total.should eq(entry.cost.total)
+      end
+
+      it "prices a rerank with the model of the provider that ranked it" do
+        result = CrystalLLM::Rerank.new(results: [] of CrystalLLM::Rerank::Result, model: "shared-1",
+          input_tokens: 1000)
+        entry, model = track("rerank", "shared-1", result)
+
+        result.model_info.should be(model)
+        entry.cost.total.not_nil!.should be_close(0.001, 1e-12)
+        result.cost.total.should eq(entry.cost.total)
+      end
+    end
+
     describe "failures" do
       it "records zero tokens for attempts that never reached the provider" do
         [Socket::ConnectError.new("Connection refused"), Socket::Addrinfo::Error.from_os_error("getaddrinfo", Errno::ENOENT),
@@ -450,6 +651,33 @@ describe CrystalLLM::Accounting::Usage do
 
         tracker.entries.map(&.status).should eq(%w[failed failed])
       end
+
+      it "prices a chat whose first attempt failed with a server error" do
+        chat = ChatSpec.chat
+        tracker = tracker("chat", chat.model)
+        failed = tracker.start
+        tracker.fail_attempt(failed, CrystalLLM::ServerError.new("Internal server error", response: http_response(500)))
+        tracker.start
+        result = CrystalLLM::Message.new(role: :assistant, content: "hi", model: "fake-1", input_tokens: 10,
+          output_tokens: 4)
+        tracker.succeed(result)
+        chat.usage_entries = tracker.entries
+
+        failed.tokens.to_h.should eq(json_hash(%({"input_tokens": 0, "output_tokens": 0})))
+        total = chat.cost.total.not_nil!
+        total.should be > 0
+        total.should eq(result.cost.total)
+      end
+
+      it "keeps stream tokens observed before a never-sent classification" do
+        tracker = tracker()
+        entry = tracker.start
+        tracker.observe(CrystalLLM::Chunk.new(role: :assistant, content: "partial", input_tokens: 7))
+
+        tracker.fail_attempt(entry, Socket::ConnectError.new("reset"))
+
+        entry.tokens.to_h.should eq(json_hash(%({"input_tokens": 7})))
+      end
     end
 
     describe "streaming" do
@@ -463,6 +691,17 @@ describe CrystalLLM::Accounting::Usage do
         entry.pending?.should be_true
         entry.tokens.input.should eq(10)
         entry.tokens.output.should eq(7)
+      end
+
+      it "prices a streaming attempt only when its cost is read" do
+        tracker = tracker()
+        entry = tracker.start
+        3.times { tracker.observe(CrystalLLM::Chunk.new(role: :assistant, content: "part", output_tokens: 4)) }
+
+        entry.@cost.should be_nil
+        entry.cost.total.should be_nil
+        entry.cost.should be(entry.cost)
+        entry.@cost.should_not be_nil
       end
 
       it "ignores a chunk when nothing is in flight, and an observation that carries no tokens" do
@@ -561,6 +800,56 @@ describe CrystalLLM::Accounting::Usage do
       end
     end
 
+    it "applies the ambient owner to an operation, lets the keyword win, and restores outer owners" do
+      outer, keyword, inner = %w[outer keyword inner].map { |name| SpecOwner.new(name) }
+      FakeOps.with_server(FakeLLM.json({model: "embed-1", vectors: [[0.1]], usage: {input: 3}})) do |_requests|
+        recorder = FakeOps.record
+        embed = ->(owner : SpecOwner?) { CrystalLLM.embed("Ruby", model: "embed-1", provider: :fakeops, owner: owner) }
+
+        CrystalLLM.with_owner(outer) do
+          embed.call(nil)
+          embed.call(keyword)
+          CrystalLLM.with_owner(inner) { embed.call(nil) }
+          embed.call(nil)
+        end
+        embed.call(nil)
+
+        recorder.named("usage.crystal_llm").map { |event| owner_name(event.payload["owner"]) }
+          .should eq(["outer", "keyword", "inner", "outer", nil])
+      end
+    end
+
+    it "keeps each of several interleaved fibers to its own owner" do
+      ready = Channel(Nil).new
+      proceed = Channel(Nil).new
+      seen = Channel({String, String?}).new
+      %w[fiber-1 fiber-2].each do |name|
+        spawn do
+          CrystalLLM.with_owner(SpecOwner.new(name)) do
+            ready.send(nil)
+            proceed.receive
+            seen.send({name, owner_name(tracker().start.owner)})
+          end
+        end
+      end
+      2.times { ready.receive }
+      tracker().start.owner.should be_nil
+      2.times { proceed.send(nil) }
+
+      Array.new(2) { seen.receive }.each { |name, owner| owner.should eq(name) }
+      tracker().start.owner.should be_nil
+    end
+
+    it "passes the owner to a fiber that inherits the storage of the block" do
+      parent = SpecOwner.new("parent")
+      seen = Channel(Usage::Owner?).new
+      CrystalLLM.with_owner(parent) do
+        snapshot = CrystalLLM::Support::FiberStorage.snapshot
+        spawn { CrystalLLM::Support::FiberStorage.inherit(snapshot) { seen.send(tracker().start.owner) } }
+        seen.receive.should be(parent)
+      end
+    end
+
     it "warns about the old name" do
       output = capture_log { CrystalLLM.with_usage_owner(SpecOwner.new("a")) { Usage.owner.should_not be_nil } }
       output.should contain("CrystalLLM.with_usage_owner is deprecated")
@@ -582,6 +871,69 @@ describe CrystalLLM::Accounting::Usage do
       CrystalLLM::Support::Instrumentation.with_workflow(finishing) { tracker.succeed(SpecMessage.new) }
 
       instrumenter.events.last[1]["workflow_id"].should eq("submitted")
+    end
+  end
+
+  describe "workflows of an operation" do
+    it "reports the workflow and step an attempt ran in" do
+      FakeOps.with_server(FakeLLM.json({model: "embed-1", vectors: [[0.1]], usage: {input: 3}})) do |_requests|
+        recorder = FakeOps.record
+        CrystalLLM.workflow("Search", id: "search-1") do |workflow|
+          workflow.step("Embed", id: "step-1") { CrystalLLM.embed("Ruby", model: "embed-1", provider: :fakeops) }
+        end
+        CrystalLLM.embed("Ruby", model: "embed-1", provider: :fakeops)
+
+        first, last = recorder.named("usage.crystal_llm").map(&.payload)
+        %w[workflow_id workflow_name workflow_step_id workflow_step_name].map { |key| first[key] }
+          .should eq(%w[search-1 Search step-1 Embed])
+        last.has_key?("workflow_id").should be_false
+      end
+    end
+
+    it "attributes the attempt of a child fiber to its workflow and step exactly once" do
+      FakeOps.with_server(FakeLLM.json({model: "embed-1", vectors: [[0.1]], usage: {input: 3}})) do |_requests|
+        recorder = FakeOps.record
+        done = Channel(Nil).new
+        CrystalLLM.workflow("Search", id: "search-1") do |workflow|
+          workflow.step("Embed", id: "embed-1") do
+            snapshot = CrystalLLM::Support::FiberStorage.snapshot
+            spawn do
+              CrystalLLM::Support::FiberStorage.inherit(snapshot) do
+                CrystalLLM.embed("Ruby", model: "embed-1", provider: :fakeops)
+              end
+              done.send(nil)
+            end
+            done.receive
+          end
+        end
+        CrystalLLM.embed("Ruby", model: "embed-1", provider: :fakeops)
+
+        events = recorder.named("usage.crystal_llm").map(&.payload)
+        events.size.should eq(2)
+        %w[workflow_id workflow_step_id status].map { |key| events.first[key] }
+          .should eq(%w[search-1 embed-1 succeeded])
+        events.last.has_key?("workflow_id").should be_false
+      end
+    end
+
+    it "reports the workflow a job was submitted in when it finishes in another one" do
+      FakeOps.configure
+      recorder = FakeOps.record
+      video, research = CrystalLLM.workflow("Launch", id: "launch-1") do
+        {CrystalLLM::VideoJob.new(id: "operations/op-1", protocol: FinishedVideos.new(FakeOps.provider),
+          model: "veo-3.1-fast-generate-preview"),
+         CrystalLLM::ResearchJob.new(id: "job-1", provider: :fakeops, agent: "agent-id",
+           protocol: FinishedResearch.new(FakeOps.provider), status: :pending)}
+      end
+
+      CrystalLLM.workflow("Poll", id: "poll-1") do
+        video.refresh
+        research.refresh
+      end
+
+      recorder.named("usage.crystal_llm").map(&.payload)
+        .map { |event| %w[operation workflow_id workflow_name].map { |key| event[key].as(String) } }
+        .should eq([%w[video launch-1 Launch], %w[research launch-1 Launch]])
     end
   end
 

@@ -22,6 +22,23 @@ private class OperationSpecOwner
   include CrystalLLM::Accounting::Usage::Owner
 end
 
+# A provider that moderates without a model, as Bedrock does.
+private class ModelFreeProvider < CrystalLLM::Provider
+  protocol :ops, FakeOps::Protocol
+
+  def self.model_required?(*, operation : String) : Bool
+    operation != "moderate"
+  end
+
+  def api_base : String
+    CrystalLLM.config.fakeops_api_base || "http://127.0.0.1:9/v1"
+  end
+
+  def headers : Hash(String, String)
+    {} of String => String
+  end
+end
+
 private def expect_common(event : FakeOps::Recorder::Event, model : String?) : Nil
   event.payload["provider"].should eq("fakeops")
   event.payload["provider_class"].should eq("FakeOps")
@@ -261,6 +278,20 @@ describe CrystalLLM::Accounting::Operation do
         event.payload["flagged"].should eq(true)
         expect_usage_of(event, returned)
         FakeOps.body(requests.first).should eq(JSON.parse(%({"model": "default-moderator", "input": "Text", "a": 1})))
+      end
+    end
+
+    it "reports no model id for a provider that moderates without one" do
+      FakeOps.with_server(FakeLLM.json({id: "m-1", results: [{flagged: false}]})) do |requests|
+        CrystalLLM::Provider.register(:modelfree, ModelFreeProvider)
+        recorder = FakeOps.record
+
+        CrystalLLM.moderate("Text", provider: :modelfree)
+
+        event = recorder.event("moderation.crystal_llm")
+        event.payload["model"].should be_nil
+        event.payload["model_info"].should be_nil
+        FakeOps.body(requests.first).should eq(JSON.parse(%({"input": "Text"})))
       end
     end
 
