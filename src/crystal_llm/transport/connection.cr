@@ -255,7 +255,7 @@ module CrystalLLM
       # block returns, a timeout or a failed connection is not retried on
       # the same model, nor an error whose retry hint asks for a wait
       # longer than FALLBACK_WAIT, when *ready* accepts the error.
-      def self.with_fallback_ready(ready : Proc(Error, Bool), &)
+      def self.with_fallback_ready(ready : Proc(Error, Bool)?, &)
         FALLBACK.with(ready) { yield }
       end
 
