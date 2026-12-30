@@ -1,4 +1,4 @@
-# ported from lib/ruby_llm/protocols/vertexai/batch_prediction.rb @ ruby_llm 2.2.3
+# ported from lib/ruby_llm/protocols/vertexai/batch_prediction.rb @ ruby_llm 2.3.0
 require "json"
 require "random/secure"
 
@@ -164,19 +164,23 @@ module CrystalLLM
 
         private def vertex_batch_response(line : JSON::Any) : JSON::Any?
           response = Support::JSONValue.dig?(line, "response")
-          if body = response.try(&.as_h?).try(&.["body"]?)
-            response = body if Support::JSONValue.truthy?(body)
-          end
-          response unless response.nil? || response.raw.nil? || response.as_h?.try(&.empty?)
+          response = Support::JSONValue.dig?(response, "body") || response if response.try(&.as_h?)
+          empty = case raw = response.try(&.raw)
+                  when Hash, Array, String then raw.empty?
+                  else                          raw.nil?
+                  end
+          response unless empty
         end
 
         # Prediction rows carry status as a plain string, empty on success
         # and the error text on failure, or as an error with a message.
         private def vertex_batch_status_message(line : JSON::Any) : String?
           status = Support::JSONValue.dig?(line, "status")
-          message = Support::JSONValue.string?(status.try(&.as_h?) ? Support::JSONValue.dig?(status, "message") : status)
+          message = status.try(&.as_h?) ? Support::JSONValue.dig?(status, "message") : status
 
-          message.to_s.empty? ? batch_error_message(line) : message
+          text = Support::JSONValue.string?(message)
+
+          text.nil? || text.empty? ? batch_error_message(line) : text
         end
 
         private def vertex_output_uri(job : JSON::Any) : String?
