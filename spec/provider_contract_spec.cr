@@ -66,6 +66,11 @@ describe CrystalLLM::Provider do
   it_behaves_like_a_provider CrystalLLM::Providers::Perplexity
   it_behaves_like_a_provider CrystalLLM::Providers::VertexAI
   it_behaves_like_a_provider CrystalLLM::Providers::Bedrock
+  it_behaves_like_a_provider CrystalLLM::Providers::Antigravity
+  it_behaves_like_a_provider CrystalLLM::Providers::ChatGPT
+  it_behaves_like_a_provider CrystalLLM::Providers::ClaudeCode
+  it_behaves_like_a_provider CrystalLLM::Providers::Codex
+  it_behaves_like_a_provider CrystalLLM::Providers::Copilot
 
   it "keeps every operation in the protocol registry" do
     CrystalLLM::Provider.responds_to?(:batch_protocols).should be_false
