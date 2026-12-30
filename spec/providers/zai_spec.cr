@@ -76,7 +76,8 @@ end
 describe CrystalLLM::Providers::ZAI do
   it "speaks Z.ai's dialect of Chat Completions" do
     CrystalLLM::Providers::ZAI.protocols.should eq({"chat_completions" => CrystalLLM::Providers::ZAI::ChatCompletions,
-                                                    "files"            => CrystalLLM::Protocols::ZAI::Files})
+                                                    "files"            => CrystalLLM::Protocols::ZAI::Files,
+                                                    "web"              => CrystalLLM::Protocols::ZAI::Web})
     {{ CrystalLLM::Providers::ZAI::ChatCompletions.superclass.stringify }}
       .should eq("CrystalLLM::Protocols::ChatCompletions")
   end

@@ -21,9 +21,9 @@ describe CrystalLLM::Providers::XAI::Responses do
     aliases = XAISpec.responses.server_tool_aliases.not_nil!
 
     aliases["mcp"].should eq(CrystalLLM::Protocols::Responses::SERVER_TOOL_ALIASES["mcp"])
-    aliases.keys.should eq(%w[web_search x_search code_execution code_interpreter file_search collections_search
-      image_generation mcp])
-    aliases["collections_search"].should eq(XAISpec.json(%({"tool": {"type": "file_search"}})))
+    aliases.keys.should eq(%w[web_search x_search code_execution code_interpreter image_generation
+      file_search collections_search mcp])
+    aliases["collections_search"].should eq(CrystalLLM::Protocols::Responses::SERVER_TOOL_ALIASES["file_search"])
   end
 
   it "brings its own tool search and sends document URLs as they stand" do

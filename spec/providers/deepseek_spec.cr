@@ -31,6 +31,7 @@ describe CrystalLLM::Providers::DeepSeek do
       "chat_completions" => CrystalLLM::Providers::DeepSeek::ChatCompletions,
       "responses"        => CrystalLLM::Providers::DeepSeek::Responses,
       "files"            => CrystalLLM::Protocols::DeepSeek::Files,
+      "web"              => CrystalLLM::Protocols::DeepSeek::Web,
     })
     CrystalLLM::Providers::DeepSeek.default_protocol.should eq("chat_completions")
     provider.files?.should be_true

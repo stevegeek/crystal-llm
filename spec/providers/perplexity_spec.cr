@@ -15,7 +15,7 @@ describe CrystalLLM::Providers::Perplexity do
     CrystalLLM::Providers::Perplexity.slug.should eq("perplexity")
     CrystalLLM::Providers::Perplexity.default_protocol.should eq("chat_completions")
     CrystalLLM::Providers::Perplexity.protocols.keys.should eq(%w[chat_completions router_chat_completions files
-      agent_responses])
+      agent_responses web])
     CrystalLLM::Providers::Perplexity.protocols["router_chat_completions"]
       .should eq(CrystalLLM::Protocols::Perplexity::Router)
   end

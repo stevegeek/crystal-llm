@@ -16,7 +16,7 @@ end
 describe CrystalLLM::Providers::Mistral do
   describe "registration" do
     it "registers its protocols, chat completions first" do
-      CrystalLLM::Providers::Mistral.protocols.keys.should eq(%w[chat_completions conversations files])
+      CrystalLLM::Providers::Mistral.protocols.keys.should eq(%w[chat_completions conversations files vector_stores voices])
       CrystalLLM::Providers::Mistral.default_protocol.should eq("chat_completions")
       (CrystalLLM::Providers::Mistral.protocols["chat_completions"] <= CrystalLLM::Providers::Mistral::ChatCompletions)
         .should be_true

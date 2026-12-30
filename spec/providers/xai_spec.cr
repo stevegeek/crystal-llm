@@ -16,7 +16,7 @@ describe CrystalLLM::Providers::XAI do
   it "registers Responses first, then Chat Completions with batches, and files" do
     protocols = CrystalLLM::Providers::XAI.protocols
 
-    protocols.keys.should eq(%w[responses chat_completions files])
+    protocols.keys.should eq(%w[responses chat_completions files vector_stores voices])
     CrystalLLM::Providers::XAI.default_protocol.should eq("responses")
     protocols["responses"].should eq(CrystalLLM::Providers::XAI::Responses)
     protocols["chat_completions"].batches?.should be_true
@@ -25,7 +25,7 @@ describe CrystalLLM::Providers::XAI do
   end
 
   it "declares its configuration and names" do
-    CrystalLLM::Providers::XAI.configuration_options.should eq(%w[xai_api_key xai_api_base])
+    CrystalLLM::Providers::XAI.configuration_options.should eq(%w[xai_api_key xai_api_base xai_management_api_key])
     CrystalLLM::Providers::XAI.configuration_requirements.should eq(%w[xai_api_key])
     CrystalLLM::Providers::XAI.open_telemetry_name.should eq("x_ai")
     CrystalLLM::Providers::XAI.models_dev_provider_ids.should eq(%w[xai])

@@ -498,6 +498,7 @@ private UNSUPPORTED_CALLS = {
   "embed"                  => ->(protocol : CrystalLLM::Protocol) { protocol.embed("hi", model: "x", dimensions: nil); nil },
   "moderate"               => ->(protocol : CrystalLLM::Protocol) { protocol.moderate("hi", model: "x"); nil },
   "paint"                  => ->(protocol : CrystalLLM::Protocol) { protocol.paint("a ruby", model: "x", size: nil); nil },
+  "compose"                => ->(protocol : CrystalLLM::Protocol) { protocol.compose("a beat", model: "x"); nil },
   "animate_later"          => ->(protocol : CrystalLLM::Protocol) { protocol.animate_later("a ruby", model: "x"); nil },
   "find_video_job"         => ->(protocol : CrystalLLM::Protocol) { protocol.find_video_job("id", model: "x"); nil },
   "refresh_video_job"      => ->(protocol : CrystalLLM::Protocol) {
@@ -586,6 +587,11 @@ describe CrystalLLM::Protocol do
       seam("render_speech_payload") { bare.render_speech_payload("hi", model: "x", voice: nil, format: nil) }
       seam("speech_url") { bare.speech_url(model: "x") }
       seam("parse_speech_response") { bare.parse_speech_response(response, model: "x", voice: nil, format: nil) }
+      seam("render_composition_payload") { bare.render_composition_payload("a beat", model: "x") }
+      seam("composition_url") { bare.composition_url(model: "x") }
+      seam("parse_composition_response") do
+        bare.parse_composition_response(response, model: "x", duration: nil, format: nil)
+      end
       seam("render_transcription_payload") { bare.render_transcription_payload(part, model: "x", language: nil) }
       seam("transcription_url") { bare.transcription_url }
       seam("parse_transcription_response") { bare.parse_transcription_response(response, model: "x") }

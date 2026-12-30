@@ -107,7 +107,7 @@ describe CrystalLLM::Providers::Moonshot do
     protocols = CrystalLLM::Providers::Moonshot.protocols
     (protocols["chat_completions"] < CrystalLLM::Providers::Moonshot::ChatCompletions).should be_true
     {{ CrystalLLM::Providers::Moonshot::ChatCompletions.superclass.stringify }}.should eq("CrystalLLM::Protocols::ChatCompletions")
-    protocols.keys.should eq(%w[chat_completions responses files])
+    protocols.keys.should eq(%w[chat_completions responses files web])
     protocols["responses"].should eq(CrystalLLM::Providers::Moonshot::Responses)
     protocols["files"].should eq(CrystalLLM::Protocols::Moonshot::Files)
     provider.batches?.should be_true

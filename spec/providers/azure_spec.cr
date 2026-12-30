@@ -101,7 +101,7 @@ describe CrystalLLM::Providers::Azure do
   describe "registration" do
     it "registers its protocols, chat completions first" do
       CrystalLLM::Providers::Azure.protocols.keys
-        .should eq(%w[chat_completions responses files cohere mistral decisions speech])
+        .should eq(%w[chat_completions responses files vector_stores cohere mistral decisions speech])
       CrystalLLM::Providers::Azure.default_protocol.should eq("chat_completions")
       CrystalLLM::Providers::Azure.protocols["files"].should eq(CrystalLLM::Protocols::Azure::Files)
       CrystalLLM::Providers::Azure.protocols["speech"].should eq(CrystalLLM::Protocols::Azure::Speech)

@@ -1,5 +1,5 @@
 # ported from spec/ruby_llm/protocols/files_spec.rb and
-# spec/ruby_llm/protocols/files_provider_options_spec.rb @ ruby_llm 2.2.3
+# spec/ruby_llm/protocols/files_provider_options_spec.rb @ ruby_llm 2.3.0
 #
 # The upstream examples of other providers' Files APIs move here with their
 # protocols. The private seams ruby_llm calls with `send` are exercised

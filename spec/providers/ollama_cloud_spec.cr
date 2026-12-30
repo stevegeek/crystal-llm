@@ -49,6 +49,7 @@ describe CrystalLLM::Providers::OllamaCloud do
     CrystalLLM::Providers::OllamaCloud.protocols.should eq({
       "chat_completions" => CrystalLLM::Providers::OllamaCloud::ChatCompletions,
       "system_one"       => CrystalLLM::Providers::OllamaCloud::SystemOne,
+      "web"              => CrystalLLM::Protocols::Ollama::Web,
     })
     (CrystalLLM::Providers::OllamaCloud::ChatCompletions < CrystalLLM::Providers::Ollama::ChatCompletions)
       .should be_true
