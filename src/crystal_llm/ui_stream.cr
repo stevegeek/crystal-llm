@@ -55,7 +55,10 @@ module CrystalLLM
   # - The chat is a Chat, an Agent, or an `Agent::ChatRecord` (ruby_llm: an
   #   Active Record chat). A record that answers `messages`, whose items
   #   answer `id` and `to_llm`, gives a page the ids of its rows. Behind an
-  #   Agent the messages are those of its `chat`, which have none.
+  #   Agent the messages are those of its `chat`, which have none. A record
+  #   that keeps its questions and decisions is asked for them, and given
+  #   the person's answers (see `Agent::ChatRecord`), as in ruby_llm; for
+  #   any other the chat behind it is.
   # - `UIStream.messages` returns `Hash(String, JSON::Any)` objects.
   class UIStream
     # :nodoc:
@@ -91,7 +94,7 @@ module CrystalLLM
 
       conversation = conversation(chat)
       denied = ->(ids : Array(String)) { conversation.denied_tool_call_ids(ids).compact }
-      AISDK.messages(entries, conversation.pending_questions, denied: denied)
+      AISDK.messages(entries, target(chat).pending_questions, denied: denied)
     end
 
     # The Chat behind *chat*.
@@ -186,12 +189,16 @@ module CrystalLLM
       @lock = Mutex.new
     end
 
-    # What `ask` and `complete` run on.
-    protected def self.target(chat : Chat | Agent | Agent::RecordHandle) : Chat | Agent | Agent::RecordHandle
+    # What answers for *chat*: runs it, lists its questions, and takes the
+    # person's answers to them.
+    #
+    # :nodoc:
+    def self.target(chat : Chat | Agent | Agent::RecordHandle) : Chat | Agent | Agent::RecordHandle
       chat
     end
 
-    protected def self.target(chat) : Agent::RecordHandle
+    # :ditto:
+    def self.target(chat) : Agent::RecordHandle
       Agent::RecordHandle.for(chat)
     end
 
@@ -259,12 +266,14 @@ module CrystalLLM
     end
 
     private def answer(input : Input, stream : ChunkHandler) : Nil
-      input.apply(conversation)
+      input.apply(@target)
       if message = input.message
         @target.ask(message, with: input.attachments, &stream)
       else
         @target.complete(&stream)
       end
+    rescue Agent::NoReply
+      # The record left the run to another process, which `finish` tells.
     end
 
     private def conversation : Chat
@@ -291,8 +300,8 @@ module CrystalLLM
     end
 
     private def finish : Nil
-      questions = conversation.pending_questions
-      if questions.empty? && conversation.pending_tasks.empty? && conversation.waiting?
+      questions = @target.pending_questions
+      if questions.empty? && conversation.pending_tasks.empty? && @target.waiting?
         return emit(@encoder.error(BUSY))
       end
 

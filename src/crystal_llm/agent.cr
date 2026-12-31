@@ -21,7 +21,8 @@ module CrystalLLM
   # Configuration that depends on runtime state goes in blocks or `-> { }`
   # literals. Most blocks run after a chat is built, with `chat` and any
   # declared inputs available as methods. The `model` block runs before a
-  # chat exists, and so does a deferred `context` block:
+  # chat exists, and so does a deferred `context` block, which sees the
+  # `record` that `Agent.create` is saving, or the one `Agent.find` found:
   #
   #     class WorkAssistant < CrystalLLM::Agent
   #       inputs workspace : Workspace
@@ -68,10 +69,9 @@ module CrystalLLM
   #   compile errors where the declaration shows them (a block where none
   #   is taken, a callback with both a method name and a block, an unknown
   #   option); values are checked when they are declared, as upstream.
-  # - ruby_llm applies the `context` declaration while `create` builds the
-  #   record, so the record's own creation hooks see it. Here `create` runs
-  #   the class's `create` first, and applies the context with the rest of
-  #   the configuration, once the record is saved.
+  # - `create` applies the `context` declaration before the record is saved,
+  #   as ruby_llm's does, when its class takes part (see `ChatRecord`); for
+  #   any other class it applies the context once the record is created.
   # - Every Crystal class has a name, so ruby_llm's anonymous-agent cases
   #   (no conventional prompt, `to_tool` refused) do not arise.
   class Agent
@@ -90,7 +90,8 @@ module CrystalLLM
     THINKING_OPTIONS = %w[effort budget display]
 
     # The chat options an agent passes to `CrystalLLM.chat`: the `model`
-    # macro's and a caller's.
+    # macro's and a caller's. A caller may give a `context` too, which is
+    # not listed, since an input may take that name.
     #
     # :nodoc:
     CHAT_OPTIONS = %w[model provider protocol assume_model_exists]
@@ -206,8 +207,8 @@ module CrystalLLM
     # :nodoc:
     def self.chat_options(options : T) : Hash(String, ChatOption) forall T
       {% for key in T.keys %}
-        {% unless CHAT_OPTIONS.includes?(key.stringify) %}
-          {% raise "Unknown chat option: #{key}. An agent's chat takes #{CHAT_OPTIONS.join(", ").id}, or a declared input" %}
+        {% unless CHAT_OPTIONS.includes?(key.stringify) || key.stringify == "context" %}
+          {% raise "Unknown chat option: #{key}. An agent's chat takes #{CHAT_OPTIONS.join(", ").id}, context, or a declared input" %}
         {% end %}
       {% end %}
       kwargs = {} of String => ChatOption
@@ -218,7 +219,7 @@ module CrystalLLM
     end
 
     # :nodoc:
-    def self.chat_option(key : String, value : String | Model | Bool | Nil) : ChatOption
+    def self.chat_option(key : String, value : String | Model | Context | Bool | Nil) : ChatOption
       value
     end
 
@@ -1000,8 +1001,10 @@ module CrystalLLM
     # argument creates an isolated Context when the agent class is defined.
     # A block without arguments, or a `-> { }` literal, defers evaluation
     # until a chat is built or configured, with declared inputs available
-    # as methods; `chat` is not built yet. Called with no argument or block,
-    # returns the configured context or deferred value.
+    # as methods; `chat` is not built yet. `Agent.create` evaluates it once,
+    # after the record passed its validation and before its model is
+    # resolved, with `record` the record being saved. Called with no
+    # argument or block, returns the configured context or deferred value.
     #
     #     context SharedContext
     #     context { |config| config.request_timeout = 180 }
@@ -1164,11 +1167,15 @@ module CrystalLLM
 
     # Creates a `chat_class` record, applies this agent's configuration to
     # it, and returns it. Keywords matching declared inputs become runtime
-    # inputs; the rest are forwarded to the class's `create`.
+    # inputs; the rest (`model`, `provider`, `protocol`,
+    # `assume_model_exists`, `context`) are forwarded to the class's
+    # `create`. The record is saved with the model the agent's `context`
+    # resolves, which comes before a `context:` given here.
     #
     #     chat = WorkAssistant.create(user: current_user)
     #
-    # Raises ArgumentError if `chat_class` is not configured.
+    # Raises ArgumentError if `chat_class` is not configured, or for a
+    # `context:` its `create` does not take.
     def self.create(**kwargs) : ChatRecord
       with_chat_record(kwargs, bang: false).record
     end
@@ -1185,12 +1192,33 @@ module CrystalLLM
 
       agent = allocate
       options = agent.__agent_take_inputs(kwargs)
-      record = chat_class.create(agent.resolved_chat_kwargs(options), bang: bang)
-      if record.persisted?
-        agent.__agent_bind(record)
-        agent.apply_configuration(record, persist_instructions: true, chat_options: options)
+      resolved_context = Unresolved.new.as(Context? | Unresolved)
+      created = nil.as(RecordHandle?)
+      begin
+        record = chat_class.create(agent.resolved_chat_kwargs(options), bang: bang) do |handle|
+          created = handle
+          handle.defer_context { resolved_context = agent.__agent_creation_context(handle) }
+        end
+        if record.persisted?
+          agent.__agent_bind(record)
+          agent.apply_configuration(record, persist_instructions: true, resolved_context: resolved_context,
+            chat_options: options)
+        end
+        record
+      ensure
+        created.try(&.discard_deferred_context)
       end
-      record
+    end
+
+    # Resolves the context of *record*, which is about to be saved, and
+    # gives it to the record.
+    #
+    # :nodoc:
+    def __agent_creation_context(record : RecordHandle) : Context?
+      __agent_bind(record)
+      value = resolved_context
+      record.with_context(value) if value
+      value
     end
 
     # Finds the `chat_class` record with *id* and applies this agent's
@@ -1334,8 +1362,9 @@ module CrystalLLM
 
     # Builds a Chat configured with this agent's declarations and returns
     # it. Keywords matching declared inputs become runtime inputs; the rest
-    # (`model`, `provider`, `protocol`, `assume_model_exists`) are
-    # forwarded to `CrystalLLM.chat`.
+    # (`model`, `provider`, `protocol`, `assume_model_exists`, `context`)
+    # are forwarded to `CrystalLLM.chat`. The agent's own `context` comes
+    # before one given here.
     #
     #     chat = WorkAssistant.chat
     #     chat.ask "Hello"
@@ -1601,6 +1630,7 @@ module CrystalLLM
       protocol = kwargs["protocol"]?.as?(String)
       assume = kwargs["assume_model_exists"]? == true
       model_id = model.as?(String)
+      context_value ||= kwargs["context"]?.as?(Context)
       if context_value
         context_value.chat(model: model_id, provider: provider, protocol: protocol, assume_model_exists: assume)
       else
@@ -1658,7 +1688,7 @@ module CrystalLLM
     private def apply_context(target : Chat | RecordHandle, resolved : Context? | Unresolved) : Nil
       value = resolved.is_a?(Unresolved) ? evaluate(self.class.declared_context) : resolved
       if target.is_a?(RecordHandle)
-        target.with_context(value) if value
+        target.with_context(value) if value && !target.context.same?(value)
         return if value.nil? && self.class.declarations.owner.nil?
 
         target = target.to_llm
@@ -1879,15 +1909,54 @@ module CrystalLLM
     delegate with_instructions, with_tools, with_mcp, with_provider_tools, with_tool_options, with_model,
       with_temperature, with_max_output_tokens, with_thinking, with_citations, with_context_budget,
       with_end_user, with_owner, with_compaction, with_caching, with_skills, with_file_store, with_context,
-      with_provider_options, with_headers, with_schema, with_fallbacks, with_code_execution, cancel, approve,
-      answer, decline, cache_until_here, to: chat
+      with_provider_options, with_headers, with_schema, with_fallbacks, with_code_execution, cancel, cache_until_here,
+      to: chat
 
     delegate model, model_id, provider, messages, tools, deferred_tools, mcp, provider_tools, tool_options,
       provider_options, headers, schema, concurrency, caching, citations, compaction, context_budget, context,
       end_user, fallbacks, thinking, temperature, max_output_tokens, skills, file_store, code_execution, complete?,
       cancelled?,
-      waiting?, pending_questions, pending_tasks, add_message, add_completion, tokens, cost, render, queue,
+      pending_tasks, add_message, add_completion, tokens, cost, render, queue,
       queued_messages, withdraw, join_queued_messages, to: chat
+
+    # Delegates to `Chat#waiting?`. An agent bound to a record sends this
+    # and the four methods below to the record when it answers them (see
+    # `ChatRecord`), as ruby_llm's does, so the questions are those any
+    # process recorded, and the decisions are saved.
+    def waiting? : Bool
+      operations.waiting?
+    end
+
+    # Delegates to `Chat#pending_questions`.
+    def pending_questions : Array(Question)
+      operations.pending_questions
+    end
+
+    # Delegates to `Chat#approve`, and returns the wrapped chat.
+    def approve(question : Question | ToolCall | String, *, remember : Bool = false, arguments = nil) : Chat
+      operations.approve(question, remember: remember, arguments: Chat::ToolCallState.arguments_hash(arguments))
+      chat
+    end
+
+    # Delegates to `Chat#answer`, and returns the wrapped chat.
+    def answer(question : Question | String, value = nil, **values) : Chat
+      given = value.nil? ? nil : Support::JSONValue.any(value)
+      answer(question, given, Support::JSONValue.object(**values))
+    end
+
+    # The form `Question#answer` calls, with the answer as JSON values.
+    #
+    # :nodoc:
+    def answer(question : Question | String, value : JSON::Any?, values : Hash(String, JSON::Any)) : Chat
+      operations.answer(question, value, values)
+      chat
+    end
+
+    # Delegates to `Chat#decline`, and returns the wrapped chat.
+    def decline(question : Question | ToolCall | String, note = nil) : Chat
+      operations.decline(question, note)
+      chat
+    end
 
     # Delegates to `Chat#each`, which is deprecated: iterate `messages`.
     def each(& : Message ->) : Nil

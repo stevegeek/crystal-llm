@@ -7,7 +7,19 @@ module CrystalLLM
     # class methods, `create(*, model : String?, provider : String?,
     # protocol : String?, assume_model_exists : Bool) : self`, the same
     # `create!`, which raises when the record is invalid, and `find(id) :
-    # self`.
+    # self`. A caller's `context:` is given to a `create` that takes
+    # `context : Context?`; without it, one is refused.
+    #
+    # A class takes part in the agent's `context` before a record is saved,
+    # so the record resolves its model with it, when its `create` and
+    # `create!` also take a block, which they give the new record before
+    # they save it, and its records answer `defer_context(& : ->)`, which
+    # keeps the block and calls it once, when the record is valid and before
+    # it resolves its model, and `discard_deferred_context`, which drops a
+    # block not called yet and, for a record that was not saved, puts back
+    # the context and the model the block replaced. The agent calls
+    # `discard_deferred_context` when `create` returns or raises. For any
+    # other class the context applies once the record is created.
     #
     # The agent configures the record's `to_llm` chat; the record keeps
     # the instructions, which it persists unless told not to. It sets the
@@ -25,7 +37,14 @@ module CrystalLLM
     # ruby_llm's agent does with its record; the others run on `to_llm` (see
     # `RecordHandle.for`). `ask`, `say`, and `generate` may return nil (a
     # record that leaves a run to another process does): the agent raises
-    # CrystalLLM::Error then, since its own return a Message.
+    # `NoReply` then, since its own return a Message.
+    #
+    # A record that keeps the questions and decisions of its calls answers
+    # `pending_questions : Array(Question)`, `waiting? : Bool`,
+    # `answer(question, value : JSON::Any?, values : Hash(String,
+    # JSON::Any))`, `decline(question, note)`, and `approve(question, *,
+    # remember, arguments)`, as `Chat` does. The agent and `UIStream` then
+    # ask the record, so a decision is saved for every process.
     #
     # A record that keeps its files itself answers `with_file_store(*,
     # inline_limit : Int32 | Bool, tools : Array(String))`, with no store
@@ -61,6 +80,11 @@ module CrystalLLM
       # cache_until_here}`, as its last system messages, so applying them
       # again would only rewrite them.
       abstract def system_instructions_persisted?(instructions : Array({String, Bool | Hash(String, JSON::Any)})) : Bool
+    end
+
+    # A record's `ask`, `say`, or `generate` returned no Message, as one
+    # that leaves the run to another process does.
+    class NoReply < Error
     end
 
     # The record an agent wraps, as procs over it built where its class is
@@ -101,7 +125,15 @@ module CrystalLLM
         step_stream : Proc(Proc(CrystalLLM::Chunk, Nil), Message?)? = nil,
         compact : Proc(String?, String | Model | Nil, Message?)? = nil,
         count_tokens : Proc(String?, Int64)? = nil,
-        with_file_store : Proc(Int32 | Bool, Array(String), Nil)? = nil
+        with_file_store : Proc(Int32 | Bool, Array(String), Nil)? = nil,
+        context : Proc(Context?)? = nil,
+        defer_context : Proc(Proc(Nil), Nil)? = nil,
+        discard_deferred_context : Proc(Nil)? = nil,
+        waiting : Proc(Bool)? = nil,
+        pending_questions : Proc(Array(Question))? = nil,
+        answer : Proc(Question | String, JSON::Any?, Hash(String, JSON::Any), Nil)? = nil,
+        decline : Proc(Question | ToolCall | String, JSON::Any?, Nil)? = nil,
+        approve : Proc(Question | ToolCall | String, Bool, Hash(String, JSON::Any)?, Nil)? = nil
 
       # The record's `ask` or `say`: the message and its attachments.
       #
@@ -148,6 +180,9 @@ module CrystalLLM
                       (method.args.empty? || method.splat_index == 0 || method.args[0].default_value) %}
                 {% store = true %}
               {% end %}
+              {% if name == "answer" && method.args.size < 3 %}
+                {% name = "" %}
+              {% end %}
               {% if !%w[ask say ask_later].includes?(name) || method.args.any? { |arg| arg.name.stringify == "with" } %}
                 {% if method.accepts_block? %}
                   {% streaming[name] = true %}
@@ -179,7 +214,7 @@ module CrystalLLM
             {{ name.id }}: {% if plain[name] %}
               ->(message : String | MCP::Prompt | Nil, attachments : QueuedMessage::Attachments) do
                 record.{{ name.id }}(message, with: attachments).as(Message?) ||
-                  raise Error.new("#{T}" + {{ "#" + name + " returned no Message" }})
+                  raise NoReply.new("#{T}" + {{ "#" + name + " returned no Message" }})
               end,
             {% else %}
               nil,
@@ -188,7 +223,7 @@ module CrystalLLM
               ->(message : String | MCP::Prompt | Nil, attachments : QueuedMessage::Attachments,
                  stream : Proc(CrystalLLM::Chunk, Nil)) do
                 record.{{ name.id }}(message, with: attachments, &stream).as(Message?) ||
-                  raise Error.new("#{T}" + {{ "#" + name + " returned no Message" }})
+                  raise NoReply.new("#{T}" + {{ "#" + name + " returned no Message" }})
               end,
             {% else %}
               nil,
@@ -207,7 +242,7 @@ module CrystalLLM
             {{ name.id }}: {% if plain[name] %}
               -> do
                 {% if required %}
-                  record.{{ name.id }}.as(Message?) || raise Error.new("#{T}" + {{ "#" + name + " returned no Message" }})
+                  record.{{ name.id }}.as(Message?) || raise NoReply.new("#{T}" + {{ "#" + name + " returned no Message" }})
                 {% else %}
                   record.{{ name.id }}.as(Message?)
                 {% end %}
@@ -218,7 +253,7 @@ module CrystalLLM
             {{ name.id }}_stream: {% if streaming[name] %}
               ->(stream : Proc(CrystalLLM::Chunk, Nil)) do
                 {% if required %}
-                  record.{{ name.id }}(&stream).as(Message?) || raise Error.new("#{T}" + {{ "#" + name + " returned no Message" }})
+                  record.{{ name.id }}(&stream).as(Message?) || raise NoReply.new("#{T}" + {{ "#" + name + " returned no Message" }})
                 {% else %}
                   record.{{ name.id }}(&stream).as(Message?)
                 {% end %}
@@ -250,6 +285,44 @@ module CrystalLLM
           with_file_store: {% if store %}
             ->(inline_limit : Int32 | Bool, tools : Array(String)) do
               record.with_file_store(inline_limit: inline_limit, tools: tools)
+              nil
+            end,
+          {% else %}
+            nil,
+          {% end %}
+          context: {% if plain["context"] %} -> { record.context.as?(Context) }, {% else %} nil, {% end %}
+          defer_context: {% if streaming["defer_context"] %}
+            ->(block : Proc(Nil)) { record.defer_context { block.call }; nil },
+          {% else %}
+            nil,
+          {% end %}
+          discard_deferred_context: {% if plain["discard_deferred_context"] %}
+            -> { record.discard_deferred_context; nil },
+          {% else %}
+            nil,
+          {% end %}
+          waiting: {% if plain["waiting?"] %} -> { record.waiting? == true }, {% else %} nil, {% end %}
+          pending_questions: {% if plain["pending_questions"] %}
+            -> { record.pending_questions.as(Array(Question)) },
+          {% else %}
+            nil,
+          {% end %}
+          answer: {% if plain["answer"] %}
+            ->(question : Question | String, value : JSON::Any?, values : Hash(String, JSON::Any)) do
+              record.answer(question, value, values)
+              nil
+            end,
+          {% else %}
+            nil,
+          {% end %}
+          decline: {% if plain["decline"] %}
+            ->(question : Question | ToolCall | String, note : JSON::Any?) { record.decline(question, note); nil },
+          {% else %}
+            nil,
+          {% end %}
+          approve: {% if plain["approve"] %}
+            ->(question : Question | ToolCall | String, remember : Bool, arguments : Hash(String, JSON::Any)?) do
+              record.approve(question, remember: remember, arguments: arguments)
               nil
             end,
           {% else %}
@@ -314,6 +387,73 @@ module CrystalLLM
       # answers one; does nothing otherwise.
       def with_context(context : Context) : Nil
         @procs.with_context.try(&.call(context))
+      end
+
+      # The context the record builds its chat with, or nil, also for a
+      # record without a `context`.
+      def context : Context?
+        @procs.context.try(&.call)
+      end
+
+      # Has the record call the block once, before it resolves its model,
+      # when it answers `defer_context`; does nothing otherwise.
+      #
+      # :nodoc:
+      def defer_context(&block : -> _) : Nil
+        @procs.defer_context.try(&.call(-> { block.call; nil }))
+      end
+
+      # Drops a block `defer_context` gave the record.
+      #
+      # :nodoc:
+      def discard_deferred_context : Nil
+        @procs.discard_deferred_context.try(&.call)
+      end
+
+      # The record's `waiting?`, or `to_llm.waiting?` for a record without
+      # one.
+      def waiting? : Bool
+        operation = @procs.waiting
+        operation ? operation.call : to_llm.waiting?
+      end
+
+      # The record's `pending_questions`, or `to_llm.pending_questions` for a
+      # record without one.
+      def pending_questions : Array(Question)
+        operation = @procs.pending_questions
+        operation ? operation.call : to_llm.pending_questions
+      end
+
+      # The record's `answer`, or `to_llm.answer` for a record without one.
+      def answer(question : Question | String, value : JSON::Any?, values : Hash(String, JSON::Any)) : Nil
+        if operation = @procs.answer
+          operation.call(question, value, values)
+        else
+          to_llm.answer(question, value, values)
+          nil
+        end
+      end
+
+      # The record's `decline`, or `to_llm.decline` for a record without one.
+      def decline(question : Question | ToolCall | String, note = nil) : Nil
+        given = note.nil? ? nil : Support::JSONValue.any(note)
+        if operation = @procs.decline
+          operation.call(question, given)
+        else
+          to_llm.decline(question, given)
+          nil
+        end
+      end
+
+      # The record's `approve`, or `to_llm.approve` for a record without one.
+      def approve(question : Question | ToolCall | String, *, remember : Bool = false,
+                  arguments : Hash(String, JSON::Any)? = nil) : Nil
+        if operation = @procs.approve
+          operation.call(question, remember, arguments)
+        else
+          to_llm.approve(question, remember: remember, arguments: arguments)
+          nil
+        end
       end
 
       # The record's `ask`, or `to_llm.ask` for a record without one.
@@ -383,7 +523,7 @@ module CrystalLLM
       end
 
       # The record's `generate`, or `to_llm.generate` for a record without
-      # one. Raises CrystalLLM::Error when the record's returns nil.
+      # one. Raises NoReply when the record's returns nil.
       def generate : Message
         if operation = @procs.generate
           operation.call
@@ -481,31 +621,46 @@ module CrystalLLM
       # The class, or its name, as `chat_class` was given it.
       getter declared : String
 
-      def initialize(@declared : String, @create : Proc(Hash(String, ChatOption), Bool, RecordHandle),
+      def initialize(@declared : String, @create : Proc(Hash(String, ChatOption), Bool, Proc(RecordHandle, Nil), RecordHandle),
                      @find : Proc(String | Int64, RecordHandle), @matches : Proc(ChatRecord, Bool))
       end
 
       def self.for(declared : String, klass : T.class) : ChatClass forall T
-        create = ->(options : Hash(String, ChatOption), bang : Bool) do
-          model = options["model"]?
-          model = model.id if model.is_a?(Model)
-          model_id = model.as?(String)
-          provider = options["provider"]?.as?(String)
-          protocol = options["protocol"]?.as?(String)
-          assume = options["assume_model_exists"]? == true
-          record = if bang
-                     klass.create!(model: model_id, provider: provider, protocol: protocol, assume_model_exists: assume)
-                   else
-                     klass.create(model: model_id, provider: provider, protocol: protocol, assume_model_exists: assume)
-                   end
+        create = ->(options : Hash(String, ChatOption), bang : Bool, prepare : Proc(RecordHandle, Nil)) do
+          record = bang ? create_with_bang(klass, options, prepare) : create_without_bang(klass, options, prepare)
           RecordHandle.for(record)
         end
         find = ->(id : String | Int64) { RecordHandle.for(klass.find(id)) }
         new(declared, create, find, ->(record : ChatRecord) { record.is_a?(T) })
       end
 
-      def create(options : Hash(String, ChatOption), *, bang : Bool) : RecordHandle
-        @create.call(options, bang)
+      # Calls the `create` or `create!` of *klass*, and gives *prepare* the
+      # record before it is saved when that takes a block.
+      {% for helper, name in {create_without_bang: "create", create_with_bang: "create!"} %}
+        private def self.{{ helper }}(klass : T.class, options : Hash(String, ChatOption),
+                                      prepare : Proc(RecordHandle, Nil)) : T forall T
+          \{% begin %}
+            \{% methods = ([T] + T.ancestors).reduce([] of Nil) { |all, type| all + type.class.methods }.select(&.name.stringify.==({{ name }})) %}
+            \{% takes_block = methods.any?(&.accepts_block?) %}
+            \{% takes_context = methods.any?(&.args.any?(&.name.stringify.==("context"))) %}
+            model = options["model"]?
+            model = model.id if model.is_a?(Model)
+            context = options["context"]?.as?(Context)
+            \{% unless takes_context %}
+              raise ArgumentError.new("#{T}.{{ name.id }} takes no context:") if context
+            \{% end %}
+            klass.{{ name.id }}(model: model.as?(String), provider: options["provider"]?.as?(String),
+              protocol: options["protocol"]?.as?(String), assume_model_exists: options["assume_model_exists"]? == true,
+              \{% if takes_context %} context: context, \{% end %}
+            ) \{% if takes_block %} { |record| prepare.call(RecordHandle.for(record)) } \{% end %}
+          \{% end %}
+        end
+      {% end %}
+
+      # Creates a record with *options*. The block receives a handle over it
+      # before it is saved, when the class's `create` takes a block.
+      def create(options : Hash(String, ChatOption), *, bang : Bool, &prepare : RecordHandle ->) : RecordHandle
+        @create.call(options, bang, prepare)
       end
 
       def find(id : String | Int64) : RecordHandle

@@ -189,6 +189,39 @@ private class SpecRecord
   end
 end
 
+# A record that keeps its questions and decisions, which its chat does not
+# know until the record carries them over, and that another process may run.
+private class DecidingRecord < SpecRecord
+  getter decided = [] of String
+  property running_elsewhere = false
+
+  def pending_questions : Array(CrystalLLM::Question)
+    running_elsewhere ? [] of CrystalLLM::Question : to_llm.pending_questions.reject { |question| decided.includes?(question.id) }
+  end
+
+  def waiting? : Bool
+    running_elsewhere || to_llm.waiting?
+  end
+
+  def answer(question : CrystalLLM::Question | String, value : JSON::Any?, values : Hash(String, JSON::Any)) : self
+    decided << (question.is_a?(String) ? question : question.id)
+    to_llm.answer(question, value, values)
+    self
+  end
+
+  def decline(question : CrystalLLM::Question | CrystalLLM::ToolCall | String, note = nil) : self
+    decided << question.as(CrystalLLM::Question).id
+    to_llm.decline(question, note)
+    self
+  end
+
+  # Leaves the run to the other process.
+  def ask(message : String | CrystalLLM::MCP::Prompt | Nil = nil, *, with attachments = nil,
+          &block : CrystalLLM::Chunk ->) : CrystalLLM::Message?
+    running_elsewhere ? nil : super(message, with: attachments, &block)
+  end
+end
+
 describe CrystalLLM::UIStream do
   before_each { UI.reset }
 
@@ -935,6 +968,52 @@ describe CrystalLLM::UIStream do
       record.asked.should eq(["Hi"])
       UIStream.messages(record, format: :ai_sdk).map(&.["id"]).should eq(%w[101 102])
       UIStream.messages(record, format: :ag_ui).map(&.["id"]).should eq(%w[101 102])
+    end
+
+    {true, false}.each do |approved|
+      it "gives the record the person's #{approved ? "approval" : "decline"}, and shows the questions it keeps" do
+        record = DecidingRecord.new(refund_chat)
+        question = pending(record)
+        parts = UIStream.messages(record, format: :ai_sdk).last["parts"].as_a
+        parts.count(&.["state"]?.==("approval-requested")).should eq(1)
+        body = decision(record, approved: approved)
+
+        found = UI.events(stream_for(record, body))
+
+        record.decided.should eq([question.id])
+        UI.types(found).should contain(approved ? "tool-output-available" : "tool-output-denied")
+        UI.runs.should eq(approved ? ["42"] : [] of String)
+      end
+    end
+
+    it "asks the record, not its chat, what a page that reloads waits on" do
+      record = DecidingRecord.new(refund_chat)
+      record.decided << pending(record).id
+
+      parts = UIStream.messages(record, format: :ai_sdk).last["parts"].as_a
+
+      parts.none?(&.["state"]?.==("approval-requested")).should be_true
+    end
+
+    it "says so when the record leaves the run to another process" do
+      record = DecidingRecord.new(UI.chat)
+      record.running_elsewhere = true
+
+      found = UI.events(stream_for(record, user_message("Hi")))
+
+      UI.types(found).should eq(%w[start error])
+      found.last["errorText"].should eq(UIStream::BUSY)
+    end
+
+    it "gives the answers to the record an agent is bound to" do
+      record = DecidingRecord.new(refund_chat)
+      agent = CrystalLLM::Agent.new(chat: record)
+      question = pending(record)
+
+      UI.read(stream_for(agent, decision(record, approved: true)))
+
+      record.decided.should eq([question.id])
+      UI.runs.should eq(["42"])
     end
   end
 end

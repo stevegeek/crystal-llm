@@ -265,6 +265,41 @@ module AgentRecordHandleSpec
     end
   end
 
+  # Answers the questions of its calls, as a persistence library's record
+  # does, which reads and writes them in its rows.
+  class ChatG < FakeModel
+    include MemoryRecord
+    include CrystalLLM::Agent::ChatRecord
+
+    getter calls = [] of String
+    getter question = CrystalLLM::Question.new("answer", {"message" => JSON::Any.new("Aisle?")}, id: "q1")
+
+    def waiting? : Bool
+      calls << "waiting?"
+      true
+    end
+
+    def pending_questions : Array(CrystalLLM::Question)
+      [question]
+    end
+
+    def answer(question : CrystalLLM::Question | String, value : JSON::Any?, values : Hash(String, JSON::Any)) : self
+      calls << "answer #{question.is_a?(String) ? question : question.id} #{value.to_json} #{values.to_json}"
+      self
+    end
+
+    def decline(question : CrystalLLM::Question | CrystalLLM::ToolCall | String, note = nil) : self
+      calls << "decline #{question} #{note}"
+      self
+    end
+
+    def approve(question : CrystalLLM::Question | CrystalLLM::ToolCall | String, *, remember : Bool = false,
+                arguments = nil) : self
+      calls << "approve #{question} #{remember} #{arguments.to_json}"
+      self
+    end
+  end
+
   # The store a record keeps its files in, as a persistence library's is.
   class RecordStore < CrystalLLM::FileStore::Memory
     getter chat : FakeModel
@@ -508,6 +543,37 @@ describe "CrystalLLM::Agent bound to a record" do
 
     expect_raises(CrystalLLM::Error, "AgentRecordHandleSpec::ChatC#generate returned no Message") { agent.generate }
     agent.compact.should be_nil
+  end
+
+  it "asks a record that keeps its questions for them, and gives it the decisions" do
+    record = AgentRecordHandleSpec::ChatG.new("scripted-1", "scripted", nil, 1_i64)
+    agent = CrystalLLM::Agent.new(chat: record)
+
+    agent.waiting?.should be_true
+    agent.pending_questions.should eq([record.question])
+    agent.answer(record.question, "yes").should be(record.to_llm)
+    agent.answer("q1", latitude: 1).should be(record.to_llm)
+    agent.decline("q1", "No").should be(record.to_llm)
+    agent.approve("call-1", remember: true, arguments: {"amount" => 20}).should be(record.to_llm)
+
+    record.calls.should eq(["waiting?", %(answer q1 "yes" {}), %(answer q1 null {"latitude":1}), "decline q1 No",
+                            %(approve call-1 true {"amount":20})])
+  end
+
+  it "asks the chat of any other record" do
+    record = AgentRecordHandleSpec::ChatD.new("scripted-1", "scripted", nil, 1_i64)
+    agent = CrystalLLM::Agent.new(chat: record)
+
+    agent.waiting?.should be_false
+    agent.pending_questions.should be_empty
+    expect_raises(ArgumentError) { agent.answer("q1", "yes") }
+    expect_raises(ArgumentError) { agent.decline("q1") }
+  end
+
+  it "refuses a caller's context for a class whose create takes none" do
+    expect_raises(ArgumentError, "AgentRecordHandleSpec::ChatA.create! takes no context:") do
+      AgentRecordHandleSpec::AgentA.create!(context: CrystalLLM.context)
+    end
   end
 
   it "runs the forms a record does not define on its to_llm chat" do

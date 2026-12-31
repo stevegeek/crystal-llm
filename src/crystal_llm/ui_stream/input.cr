@@ -74,13 +74,13 @@ module CrystalLLM
       # question the chat waits on, and can't send a message while it waits,
       # as the protocol asks.
       def apply(chat) : self
-        conversation = UIStream.conversation(chat)
+        target = UIStream.target(chat)
         pending = {} of String => Question
-        conversation.pending_questions.each { |question| pending[question.id] = question }
+        target.pending_questions.each { |question| pending[question.id] = question }
         check(pending) if @strict
         decisions = answers.compact_map { |answer| decision(pending[answer.id]?, answer) }
         decisions.each do |question, action, value|
-          record_decision(conversation, question, action, value)
+          record_decision(target, question, action, value)
           note_decision(question)
         end
         self
@@ -149,9 +149,10 @@ module CrystalLLM
         {approved ? "approve" : "deny", fields["reason"]?}
       end
 
-      private def record_decision(chat : Chat, question : Question, action : String, value : JSON::Any?) : Nil
+      private def record_decision(chat : Chat | Agent | Agent::RecordHandle, question : Question, action : String,
+                                  value : JSON::Any?) : Nil
         case action
-        when "approve" then chat.answer(question)
+        when "approve" then chat.answer(question, nil, {} of String => JSON::Any)
         when "answer"  then chat.answer(question, value, {} of String => JSON::Any)
         else                chat.decline(question, value)
         end

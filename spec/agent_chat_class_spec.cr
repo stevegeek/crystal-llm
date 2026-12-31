@@ -3,7 +3,8 @@
 # work: its model and provider, its system message rows (replaced, appended,
 # or left alone as ruby_llm's record does), the instructions applied
 # without persisting them, and the protocol, `assume_model_exists`, and
-# context it is given but does not save. `chat` inside the agent is the
+# context it is given but does not save, and it calls the block
+# `defer_context` gave it once it is valid, before it resolves its model. `chat` inside the agent is the
 # record's `to_llm` and `record` the record, so blocks that read the
 # record's id or class in ruby_llm read `record` here, and prompt
 # templates, which see the Chat, print its model id where ruby_llm's print
@@ -14,6 +15,10 @@
 # offline fakes on the scripted, fake, OpenAI, Anthropic, and OpenRouter
 # providers; a model missing from the registry is removed from it, where
 # ruby_llm stubs `Models.find`.
+#
+# Of 2.3.0's examples of the context `create` gives a record before it is
+# saved, the ones here check the agent's side; the rest need a persistence
+# library's callbacks and are ported in crystal-llm-marten.
 #
 # Not ported: what ActiveRecord itself does (saving the messages a chat
 # adds, so the `messages_association` check of "applies callback macros to
@@ -64,6 +69,7 @@ module AgentChatClassSpec
     @saved : Saved
     @chat : CrystalLLM::Chat?
     @stale = false
+    @deferred_context : Proc(Nil)? = nil
     @unpersisted = [] of {String, Bool, Bool | Hash(String, JSON::Any)}
 
     def initialize(*, model_id : String? = nil, provider : String? = nil, @protocol : String? = nil,
@@ -71,17 +77,34 @@ module AgentChatClassSpec
       @saved = saved || Saved.new(model_id, provider)
     end
 
-    def self.create(*, model : String?, provider : String?, protocol : String?, assume_model_exists : Bool) : self
+    # The records `create!` refused, since the error does not carry them.
+    class_getter invalid = [] of MemoryChat
+
+    def self.create(*, model : String?, provider : String?, protocol : String?, assume_model_exists : Bool,
+                    context : CrystalLLM::Context? = nil, & : self ->) : self
       record = new(protocol: protocol, assume_model_exists: assume_model_exists)
+      record.with_context(context) if context
+      yield record
       record.save(model, provider)
       record
     end
 
-    def self.create!(*, model : String?, provider : String?, protocol : String?, assume_model_exists : Bool) : self
-      record = create(model: model, provider: provider, protocol: protocol, assume_model_exists: assume_model_exists)
+    def self.create!(*, model : String?, provider : String?, protocol : String?, assume_model_exists : Bool,
+                     context : CrystalLLM::Context? = nil, & : self ->) : self
+      record = create(model: model, provider: provider, protocol: protocol, assume_model_exists: assume_model_exists,
+        context: context) { |chat| yield chat }
+      invalid << record unless record.persisted?
       raise ArgumentError.new("Validation failed: #{record.errors.join(", ")}") unless record.persisted?
 
       record
+    end
+
+    def self.create(**options) : self
+      create(**options) { }
+    end
+
+    def self.create!(**options) : self
+      create!(**options) { }
     end
 
     def self.find(id : String | Int64) : self
@@ -95,6 +118,10 @@ module AgentChatClassSpec
       validate
       return unless errors.empty?
 
+      if deferred = @deferred_context
+        @deferred_context = nil
+        deferred.call
+      end
       resolve(model, provider)
       @id = @@next_id += 1
       @@saved[@id.not_nil!] = @saved
@@ -129,6 +156,16 @@ module AgentChatClassSpec
     def with_context(context : CrystalLLM::Context?) : self
       @context = context
       @chat.try(&.with_context(context))
+      self
+    end
+
+    def defer_context(&block : ->) : self
+      @deferred_context = block
+      self
+    end
+
+    def discard_deferred_context : self
+      @deferred_context = nil
       self
     end
 
@@ -202,13 +239,13 @@ module AgentChatClassSpec
       system_rows.map(&.content)
     end
 
-    # Looks the model up in the registry, as the record does before it has
-    # a context: an unknown one is taken as given when the record assumes
-    # it exists.
+    # Looks the model up in the registry with the record's context: an
+    # unknown one is taken as given when the record assumes it exists.
     private def resolve(model : String?, provider : String?) : Nil
-      model_id = model || CrystalLLM.config.default_model.not_nil!
+      config = context.try(&.config) || CrystalLLM.config
+      model_id = model || config.default_model.not_nil!
       found = begin
-        CrystalLLM::Models.find(model_id, provider: provider)
+        CrystalLLM.models.find_configured(model_id, provider: provider, config: config)
       rescue error : CrystalLLM::ModelNotFoundError
         raise error unless assume_model_exists && provider
 
@@ -255,8 +292,10 @@ module AgentChatClassSpec
   end
 
   class RefusedChat < MemoryChat
+    property? allowed = false
+
     def validate : Nil
-      errors << "Refused"
+      errors << "Refused" unless allowed?
     end
   end
 
@@ -361,6 +400,52 @@ module AgentChatClassSpec
     chat_class RefusedChat
     model OPENAI
     instructions "Be brief"
+  end
+
+  # Picks the model of the chats it creates with its context.
+  class DefaultModelAgent < CrystalLLM::Agent
+    chat_class MemoryChat
+    context do |config|
+      config.default_model = ANTHROPIC
+      config.anthropic_api_key = "agent-anthropic-key"
+    end
+  end
+
+  # Declares neither a model nor a context.
+  class BareAgent < CrystalLLM::Agent
+    chat_class MemoryChat
+  end
+
+  # Notes each evaluation of its context: whether the record was saved.
+  class DeferredContextAgent < CrystalLLM::Agent
+    chat_class MemoryChat
+    inputs api_key : String
+    class_getter saved = [] of Bool
+    context -> do
+      DeferredContextAgent.saved << record.as(MemoryChat).persisted?
+      CrystalLLM.context do |config|
+        config.default_model = ANTHROPIC
+        config.anthropic_api_key = api_key
+      end
+    end
+  end
+
+  class RefusedContextAgent < CrystalLLM::Agent
+    chat_class RefusedChat
+    class_property evaluations = 0
+    context -> do
+      RefusedContextAgent.evaluations += 1
+      CrystalLLM.context
+    end
+  end
+
+  # A context that names the model of the caller, or of nobody.
+  def self.context_on(model : String) : CrystalLLM::Context
+    CrystalLLM.context do |config|
+      config.default_model = model
+      config.openai_api_key = "caller-openai-key"
+      config.anthropic_api_key = "caller-anthropic-key"
+    end
   end
 
   # Renders the conventional prompt with its display_name, given as a
@@ -552,6 +637,70 @@ describe CrystalLLM::Agent do
     agent.find(AgentChatClassSpec.memory(chat).id.not_nil!).to_llm.provider.config.openai_api_base
       .should eq("https://example.com/v1")
     CrystalLLM.config.openai_api_key.should be_nil
+  end
+
+  it "resolves the default model from the agent context when creating a chat" do
+    CrystalLLM.config.default_model = AgentChatClassSpec::OPENAI
+    agent = AgentChatClassSpec::DefaultModelAgent
+
+    {agent.create!, agent.create}.each do |created|
+      {created.model_id, created.provider}.should eq({AgentChatClassSpec::ANTHROPIC, "anthropic"})
+    end
+  end
+
+  it "resolves the model with the agent context over a caller context, as Agent.chat does" do
+    agent = AgentChatClassSpec::DefaultModelAgent
+    caller_context = AgentChatClassSpec.context_on(AgentChatClassSpec::OPENAI)
+
+    created = AgentChatClassSpec.memory(agent.create!(context: caller_context))
+    plain = agent.chat(context: caller_context)
+
+    created.model_id.should eq(plain.model.id)
+    created.model_id.should eq(AgentChatClassSpec::ANTHROPIC)
+    created.context.not_nil!.should be(plain.context)
+  end
+
+  it "keeps a caller context when the agent declares none" do
+    CrystalLLM.config.default_model = AgentChatClassSpec::OPENAI
+    agent = AgentChatClassSpec::BareAgent
+    caller_context = AgentChatClassSpec.context_on(AgentChatClassSpec::ANTHROPIC)
+
+    created = AgentChatClassSpec.memory(agent.create!(context: caller_context))
+
+    created.context.not_nil!.should be(caller_context)
+    created.model_id.should eq(AgentChatClassSpec::ANTHROPIC)
+    created.to_llm.context.not_nil!.should be(caller_context)
+    agent.chat(context: caller_context).context.not_nil!.should be(caller_context)
+    agent.new(context: caller_context).context.not_nil!.should be(caller_context)
+  end
+
+  it "evaluates a deferred context once, before the created record is saved and its model resolved" do
+    CrystalLLM.config.default_model = AgentChatClassSpec::OPENAI
+    agent = AgentChatClassSpec::DeferredContextAgent
+    agent.saved.clear
+
+    created = AgentChatClassSpec.memory(agent.create!(api_key: "tenant-anthropic-key"))
+
+    agent.saved.should eq([false])
+    created.model_id.should eq(AgentChatClassSpec::ANTHROPIC)
+    created.context.not_nil!.config.anthropic_api_key.should eq("tenant-anthropic-key")
+  end
+
+  it "does not evaluate a deferred context for a refused record, nor when it is saved later" do
+    CrystalLLM.config.default_model = AgentChatClassSpec::OPENAI
+    agent = AgentChatClassSpec::RefusedContextAgent
+    agent.evaluations = 0
+
+    refused = AgentChatClassSpec.memory(agent.create)
+    expect_raises(ArgumentError, "Validation failed: Refused") { agent.create! }
+    [refused, AgentChatClassSpec::RefusedChat.invalid.pop].each do |chat|
+      chat.as(AgentChatClassSpec::RefusedChat).allowed = true
+      chat.errors.clear
+      chat.save(nil, nil)
+      chat.persisted?.should be_true
+      chat.context.should be_nil
+    end
+    agent.evaluations.should eq(0)
   end
 
   it "sets the owner of a found record after its context and protocol, before its instructions" do

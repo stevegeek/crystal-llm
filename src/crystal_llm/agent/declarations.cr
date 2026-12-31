@@ -20,8 +20,8 @@ module CrystalLLM
     alias ModelValue = String | Model | Nil
 
     # A chat option the `model` macro or a caller gives: the model, the
-    # provider and protocol names, and `assume_model_exists`.
-    alias ChatOption = String | Bool | Model | Deferred(ModelValue) | Nil
+    # provider and protocol names, `assume_model_exists`, and the `context`.
+    alias ChatOption = String | Bool | Model | Context | Deferred(ModelValue) | Nil
 
     # A `defer:` of `tools` or `mcp`: a value, or one decided for each chat.
     alias DeferValue = Bool | Deferred(Bool?) | Nil

@@ -1789,7 +1789,8 @@ chat.with_tools(SupportAgent.to_tool(workspace: ws))
   callbacks (`Agent.chat`, `Agent.find`, `create`). Blocks therefore also see
   the agent's own methods. A Proc held in a variable is called without the
   agent. The `model` and `context` blocks run before the chat exists:
-  reading `chat` there raises.
+  reading `chat` there raises, except in a `context` block run for a
+  record, whose `record` and `chat` it can read.
 - Called on a class in a variable (`klass.tools(Weather)`), the declarations
   are class methods taking values only; with a Path receiver
   (`SupportAgent.tools`) or in the class body they are the macros, and
@@ -1809,7 +1810,7 @@ chat.with_tools(SupportAgent.to_tool(workspace: ws))
   a method the agent has keeps the method (ruby_llm keeps its delegated
   readers). A keyword to `chat`, `new`, `create`, `find`, or `to_tool` that
   is neither an input nor a chat option (`model`, `provider`, `protocol`,
-  `assume_model_exists`) does not compile; `new(inputs:)` takes a
+  `assume_model_exists`, `context`) does not compile; `new(inputs:)` takes a
   NamedTuple.
 - **Prompts** are the compile-time ECR templates of `Prompt`:
   `<agent_path>/<name>.txt.ecr` (`Support::BillingAgent` ->
@@ -1848,9 +1849,15 @@ chat.with_tools(SupportAgent.to_tool(workspace: ws))
   compile time) whose records include `Agent::ChatRecord` (`to_llm`,
   `persisted?`, `model_id`, `provider`, `protocol`/`protocol=`,
   `assume_model_exists=`, `with_instructions(..., persist:)`,
-  `system_instructions_persisted?`, optionally `with_context`) and whose
-  class answers `create`/`create!(model:, provider:, protocol:,
-  assume_model_exists:)` and `find(id)`. `create`, `create!`, `find`, and
+  `system_instructions_persisted?`, optionally `with_context` and
+  `context`) and whose class answers `create`/`create!(model:, provider:,
+  protocol:, assume_model_exists:)`, optionally with `context:`, and
+  `find(id)`. A `context:` given to `Agent.create` for a class that takes
+  none raises ArgumentError. When `create` also takes a block, which gets
+  the record before it is saved, and the record answers `defer_context` and
+  `discard_deferred_context`, the agent's context applies before the record
+  resolves its model, once it is valid, as upstream; other classes get it
+  once the record is created (`Agent::ChatRecord` describes the contract). `create`, `create!`, `find`, and
   `sync_instructions` follow upstream (instructions persisted unless
   `persist: false`, not rewritten when already persisted, the declared
   model's options applied only to a record on that model). The rest of the
@@ -1876,10 +1883,13 @@ chat.with_tools(SupportAgent.to_tool(workspace: ws))
   and streaming forms): each form the record's class (or an ancestor)
   defines, read at compile time, runs on the record, so it persists what it
   runs; `ask`, `say`, and `ask_later` count only with a `with:` parameter.
-  The other forms run on `to_llm`. Attachments reach the record as a
+  The other forms run on `to_llm`. So do `waiting?`, `pending_questions`,
+  `answer`, `decline`, and `approve` for a record that does not define them;
+  one that does is asked by the agent and by `UIStream`, and saves the
+  decisions. Attachments reach the record as a
   `QueuedMessage::Attachments` (what `with:` was given, kept unread). A
   record's `ask`, `say`, `generate`, or `compact` that returns nil (a
-  record leaving a run to another process) raises CrystalLLM::Error, since
+  record leaving a run to another process) raises `Agent::NoReply`, since
   the Agent's return a Message. `Agent.create`, `create!`, `find`,
   `sync_instructions`, and `Agent#record` (`ChatRecord?`) still return the
   record itself, typed as the contract: cast it to its class before calling
@@ -1932,6 +1942,11 @@ Agent class is an `Agent.class` value whose `new` takes keywords only.
 - A record gives a page the ids of its rows when it answers `messages` and
   each item answers `id` and `to_llm`; otherwise a message is
   `message-<index>`.
+- A stream over a record reaches it through its `Agent::RecordHandle`, so
+  its questions, the person's answers, and whether it waits are the
+  record's, as upstream. A record that leaves the run to another process
+  (`Agent::NoReply`, or `waiting?` with nothing to answer) ends the stream
+  with the message that another request answers the chat.
 
 ### Skills
 
